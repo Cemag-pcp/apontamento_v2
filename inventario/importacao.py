@@ -1,4 +1,5 @@
-"""Leitura da planilha da lista de contagem: Setor | Célula | Código | Descrição.
+"""Leitura da planilha da lista de contagem: Almoxarifado | Lista | Código | Descrição.
+(Os nomes antigos Setor | Célula continuam aceitos; no banco são setor/celula.)
 
 Aceita .xlsx, .xls e .csv (separado por ";" ou ","). O cabeçalho pode estar em
 qualquer uma das primeiras linhas e as colunas podem vir em qualquer ordem; os
@@ -11,8 +12,8 @@ import unicodedata
 import pandas as pd
 
 COLUNAS = {
-    'setor': ('Setor', {'setor'}, 100),
-    'celula': ('Célula', {'celula'}, 100),
+    'setor': ('Almoxarifado', {'almoxarifado', 'almox', 'setor'}, 100),
+    'celula': ('Lista', {'lista', 'celula'}, 100),
     'codigo': ('Código', {'codigo', 'cod', 'codigodapeca', 'codigodoitem', 'item'}, 60),
     'descricao': ('Descrição', {'descricao', 'desc', 'descricaodapeca', 'descricaodoitem'}, 255),
 }
@@ -80,7 +81,7 @@ def _achar_cabecalho(tabela):
         if all(campo in colunas for campo in OBRIGATORIAS):
             return indice, colunas
     raise ErroImportacao(
-        'Cabeçalho não encontrado. A planilha precisa das colunas Setor, Célula, Código e Descrição.'
+        'Cabeçalho não encontrado. A planilha precisa das colunas Almoxarifado, Lista, Código e Descrição.'
     )
 
 

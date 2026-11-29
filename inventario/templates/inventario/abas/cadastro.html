@@ -2,32 +2,38 @@
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title" id="titulo-modal-cadastro-inventario"><i class="bi bi-person-plus"></i> Novo cadastro</h5>
+                <h5 class="modal-title" id="titulo-modal-cadastro-inventario"><i class="bi bi-person-plus"></i> Nova lista</h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
             </div>
             <form id="form-cadastro-inventario" novalidate>
                 <div class="modal-body">
+                    <div class="row g-3 mb-3">
+                        <div class="col-3">
+                            <label for="cadastro-numero" class="form-label mb-1">Nº</label>
+                            <input type="number" class="form-control" id="cadastro-numero" min="1" max="9999" step="1" placeholder="Ex.: 9" autocomplete="off">
+                        </div>
+                        <div class="col-9">
+                            <label for="cadastro-celula" class="form-label mb-1">Lista <span class="text-danger">*</span></label>
+                            <input type="text" class="form-control" id="cadastro-celula" maxlength="100" list="lista-celulas-inventario" placeholder="Ex.: MONT - CHASSI" autocomplete="off" required>
+                            <datalist id="lista-celulas-inventario"></datalist>
+                        </div>
+                    </div>
                     <div class="mb-3">
-                        <label for="cadastro-setor" class="form-label mb-1">Setor <span class="text-danger">*</span></label>
-                        <input type="text" class="form-control" id="cadastro-setor" maxlength="100" list="lista-setores-inventario" placeholder="Ex.: Montagem" autocomplete="off" required>
+                        <label for="cadastro-setor" class="form-label mb-1">Almoxarifado <span class="text-danger">*</span></label>
+                        <input type="text" class="form-control" id="cadastro-setor" maxlength="100" list="lista-setores-inventario" placeholder="Ex.: Almox Mont Carretas" autocomplete="off" required>
                         <datalist id="lista-setores-inventario"></datalist>
                     </div>
-                    <div class="mb-3">
-                        <label for="cadastro-celula" class="form-label mb-1">Célula <span class="text-danger">*</span></label>
-                        <input type="text" class="form-control" id="cadastro-celula" maxlength="100" list="lista-celulas-inventario" placeholder="Ex.: Chassi" autocomplete="off" required>
-                        <datalist id="lista-celulas-inventario"></datalist>
-                    </div>
                     <div class="mb-2">
-                        <label for="cadastro-responsavel" class="form-label mb-1">Responsável <span class="text-danger">*</span></label>
+                        <label for="cadastro-responsavel" class="form-label mb-1">Líder <span class="text-danger">*</span></label>
                         <input type="text" class="form-control" id="cadastro-responsavel" maxlength="150" list="lista-responsaveis-inventario" placeholder="Ex.: 3123 - José" autocomplete="off" required>
                         <datalist id="lista-responsaveis-inventario"></datalist>
                     </div>
-                    <div class="form-text">A mesma combinação de setor + célula + responsável não pode se repetir neste inventário. Se o setor + célula estiver pendente, o responsável é preenchido nele.</div>
+                    <div class="form-text">A mesma combinação de almoxarifado + lista + líder não pode se repetir neste inventário. O nº é da lista: não se repete entre listas e, com outro líder na mesma lista, vale o nº que ela já tem. Se a lista estiver pendente, o líder é preenchido nela.</div>
                     <div id="erro-modal-cadastro" class="alert alert-danger py-2 small mt-3 mb-0 d-none" role="alert"></div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
-                    <button type="submit" class="btn btn-outline-primary botao-salvar-cadastro" data-continuar="1" title="Salva e mantém setor e célula para lançar outro responsável">
+                    <button type="submit" class="btn btn-outline-primary botao-salvar-cadastro" data-continuar="1" title="Salva e mantém almoxarifado e lista para lançar outro líder">
                         <span class="spinner-border spinner-border-sm me-1 d-none" role="status" aria-hidden="true"></span>
                         Salvar e adicionar outro
                     </button>
@@ -52,19 +58,22 @@
                 <input class="form-check-input" type="checkbox" role="switch" id="so-pendentes-inventario">
                 <label class="form-check-label small" for="so-pendentes-inventario">Só pendentes</label>
             </div>
-            <input type="search" class="form-control form-control-sm" id="busca-cadastro-inventario" placeholder="Buscar setor, célula ou responsável" style="max-width: 280px;">
+            <input type="search" class="form-control form-control-sm" id="busca-cadastro-inventario" placeholder="Buscar nº, lista, almoxarifado ou líder" style="max-width: 280px;">
+            {% if pode_editar %}
             <button type="button" class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#modal-cadastro-inventario">
-                <i class="bi bi-plus-lg"></i> Novo cadastro
+                <i class="bi bi-plus-lg"></i> Nova lista
             </button>
+            {% endif %}
         </div>
     </div>
     <div class="table-responsive">
         <table class="table table-hover align-middle mb-0">
             <thead class="table-light">
                 <tr>
-                    <th>Setor</th>
-                    <th>Célula</th>
-                    <th>Responsável</th>
+                    <th style="width: 1%;">Nº</th>
+                    <th>Lista</th>
+                    <th>Almoxarifado</th>
+                    <th>Líder</th>
                     <th class="d-none d-md-table-cell">Cadastrado por</th>
                     <th class="text-end" style="width: 1%;"></th>
                 </tr>
@@ -80,6 +89,8 @@
     const URL_CRIAR = "{% url 'inventario:criar_cadastro' inventario.id %}";
     const URL_EXCLUIR = "{% url 'inventario:excluir_cadastro' 0 %}";
     const URL_RESPONSAVEL = "{% url 'inventario:definir_responsavel' 0 %}";
+    // só quem criou o inventário altera; os demais só consultam
+    const PODE_EDITAR = {{ pode_editar|yesno:"true,false" }};
     const csrf = () => document.querySelector("[name=csrfmiddlewaretoken]").value;
 
     let cadastros = JSON.parse(document.getElementById("dados-cadastros-inventario").textContent);
@@ -105,6 +116,7 @@
     };
     const normalizar = (texto) => (texto || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
     const ordenar = (a, b) =>
+        (a.numero ?? Infinity) - (b.numero ?? Infinity) ||
         a.setor.localeCompare(b.setor, "pt-BR", { sensitivity: "base" }) ||
         a.celula.localeCompare(b.celula, "pt-BR", { sensitivity: "base" }) ||
         a.responsavel.localeCompare(b.responsavel, "pt-BR", { sensitivity: "base" });
@@ -122,7 +134,7 @@
         const termo = normalizar(busca.value.trim());
         const visiveis = cadastros.filter((c) =>
             (!soPendentes.checked || c.pendente) &&
-            (!termo || normalizar(`${c.setor} ${c.celula} ${c.responsavel}`).includes(termo)));
+            (!termo || normalizar(`${c.numero ?? ""} ${c.setor} ${c.celula} ${c.responsavel}`).includes(termo)));
         document.getElementById("total-cadastros-inventario").textContent = cadastros.length;
         const pendentes = cadastros.filter((c) => c.pendente).length;
         const seloPendentes = document.getElementById("total-pendentes-inventario");
@@ -131,24 +143,25 @@
 
         if (visiveis.length === 0) {
             const mensagem = !cadastros.length ? "Nenhum cadastro ainda."
-                : soPendentes.checked && !termo ? "Nenhum setor + célula pendente."
+                : soPendentes.checked && !termo ? "Nenhuma lista pendente."
                 : "Nenhum cadastro encontrado na busca.";
-            corpo.innerHTML = `<tr><td colspan="5" class="text-center text-muted py-4">${mensagem}</td></tr>`;
+            corpo.innerHTML = `<tr><td colspan="6" class="text-center text-muted py-4">${mensagem}</td></tr>`;
             return;
         }
         corpo.innerHTML = visiveis.map((c) => `
             <tr class="${c.pendente ? "table-warning" : ""}">
-                <td>${escapar(c.setor)}</td>
+                <td class="fw-semibold">${c.numero ?? '<span class="text-muted fw-normal">—</span>'}</td>
                 <td>${escapar(c.celula)}</td>
+                <td>${escapar(c.setor)}</td>
                 <td>${c.pendente ? '<span class="badge bg-warning text-dark">Pendente</span>' : escapar(c.responsavel)}</td>
                 <td class="d-none d-md-table-cell small text-muted">${escapar(c.criado_por)}${c.criado_por ? " · " : ""}${escapar(c.criado_em)}</td>
-                <td class="text-end text-nowrap">
-                    <button type="button" class="btn btn-sm ${c.pendente ? "btn-warning" : "btn-outline-secondary"} definir-responsavel" data-id="${c.id}" title="${c.pendente ? "Definir responsável" : "Trocar responsável"}">
+                <td class="text-end text-nowrap">${!PODE_EDITAR ? "" : `
+                    <button type="button" class="btn btn-sm ${c.pendente ? "btn-warning" : "btn-outline-secondary"} definir-responsavel" data-id="${c.id}" title="${c.pendente ? "Definir líder" : "Editar líder e nº"}">
                         <i class="bi ${c.pendente ? "bi-person-plus" : "bi-pencil"}"></i>${c.pendente ? " Definir" : ""}
                     </button>
                     <button type="button" class="btn btn-sm btn-outline-danger excluir-cadastro" data-id="${c.id}" title="Excluir">
                         <i class="bi bi-trash"></i>
-                    </button>
+                    </button>`}
                 </td>
             </tr>`).join("");
     }
@@ -179,7 +192,7 @@
         mostrarErroModal("");
         Object.values(campos).forEach((campo) => campo.classList.remove("is-invalid"));
     });
-    elementoModal.addEventListener("shown.bs.modal", () => campos.setor.focus());
+    elementoModal.addEventListener("shown.bs.modal", () => document.getElementById("cadastro-numero").focus());
 
     const carregando = (ativo, clicado) => botoesSalvar.forEach((b) => {
         b.disabled = ativo;
@@ -193,6 +206,7 @@
         const continuar = clicado.dataset.continuar === "1";
         const valores = Object.fromEntries(Object.entries(campos).map(([chave, campo]) => [chave, campo.value.replace(/\s+/g, " ").trim()]));
         const vazio = Object.entries(valores).find(([, valor]) => !valor);
+        const campoNumero = document.getElementById("cadastro-numero");
         if (vazio) {
             campos[vazio[0]].classList.add("is-invalid");
             campos[vazio[0]].focus();
@@ -202,9 +216,10 @@
         const repetido = cadastros.some((c) =>
             ["setor", "celula", "responsavel"].every((k) => c[k].toLocaleLowerCase("pt-BR") === valores[k].toLocaleLowerCase("pt-BR")));
         if (repetido) {
-            mostrarErroModal("Essa combinação de setor + célula + responsável já existe neste inventário.");
+            mostrarErroModal("Essa combinação de almoxarifado + lista + líder já existe neste inventário.");
             return;
         }
+        valores.numero = campoNumero.value.trim();
 
         carregando(true, clicado);
         try {
@@ -218,13 +233,13 @@
 
             substituirOuIncluir(dados.cadastro);
             if (continuar) {
-                // mantém setor e célula para lançar vários responsáveis seguidos
+                // mantém almoxarifado, lista e nº para lançar vários líderes seguidos
                 campos.responsavel.value = "";
                 campos.responsavel.focus();
             } else {
                 modal().hide();
             }
-            const titulo = dados.preencheu_pendente ? "Responsável definido no pendente" : "Cadastro adicionado";
+            const titulo = dados.preencheu_pendente ? "Líder definido na lista pendente" : "Lista cadastrada";
             Swal.fire({ toast: true, position: "bottom-end", icon: "success", title: titulo, showConfirmButton: false, timer: 2000 });
         } catch (erro) {
             mostrarErroModal(erro.message);
@@ -240,31 +255,40 @@
         if (!cadastro) return;
 
         const resultado = await Swal.fire({
-            title: cadastro.pendente ? "Definir responsável" : "Trocar responsável",
-            text: `${cadastro.setor} / ${cadastro.celula}`,
-            input: "text",
-            inputValue: cadastro.responsavel,
-            inputPlaceholder: "Ex.: 3123 - José",
-            inputAttributes: { maxlength: "150", list: "lista-responsaveis-inventario", autocomplete: "off" },
+            title: cadastro.pendente ? "Definir líder" : "Editar líder e nº",
+            html: `
+                <div class="text-muted mb-3">${escapar(cadastro.celula)} · ${escapar(cadastro.setor)}</div>
+                <div class="text-start">
+                    <label class="form-label mb-1" for="swal-lider">Líder</label>
+                    <input id="swal-lider" class="form-control mb-3" maxlength="150" list="lista-responsaveis-inventario" autocomplete="off"
+                           placeholder="Ex.: 3123 - José" value="${escapar(cadastro.responsavel)}">
+                    <label class="form-label mb-1" for="swal-numero">Nº da lista</label>
+                    <input id="swal-numero" class="form-control" type="number" min="1" max="9999" step="1"
+                           placeholder="Sem nº" value="${cadastro.numero ?? ""}">
+                    <div class="form-text">O nº vale para todas as linhas desta lista.</div>
+                </div>`,
+            focusConfirm: false,
+            didOpen: () => document.getElementById("swal-lider").focus(),
             showCancelButton: true,
             confirmButtonText: "Salvar",
             cancelButtonText: "Cancelar",
             showLoaderOnConfirm: true,
             allowOutsideClick: () => !Swal.isLoading(),
-            preConfirm: async (valor) => {
-                const responsavel = (valor || "").replace(/\s+/g, " ").trim();
+            preConfirm: async () => {
+                const responsavel = (document.getElementById("swal-lider").value || "").replace(/\s+/g, " ").trim();
+                const numero = document.getElementById("swal-numero").value.trim();
                 if (!responsavel) {
-                    Swal.showValidationMessage("Informe o responsável.");
+                    Swal.showValidationMessage("Informe o líder.");
                     return false;
                 }
                 try {
                     const resposta = await fetch(URL_RESPONSAVEL.replace("/0/", `/${cadastro.id}/`), {
                         method: "POST",
                         headers: { "Content-Type": "application/json", "X-CSRFToken": csrf() },
-                        body: JSON.stringify({ responsavel }),
+                        body: JSON.stringify({ responsavel, numero }),
                     });
                     const dados = await resposta.json().catch(() => ({}));
-                    if (!resposta.ok) throw new Error(dados.error || "Não foi possível salvar o responsável.");
+                    if (!resposta.ok) throw new Error(dados.error || "Não foi possível salvar.");
                     return dados.cadastro;
                 } catch (erro) {
                     Swal.showValidationMessage(erro.message);
@@ -273,8 +297,13 @@
             },
         });
         if (resultado.isConfirmed && resultado.value) {
-            substituirOuIncluir(resultado.value);
-            Swal.fire({ toast: true, position: "bottom-end", icon: "success", title: "Responsável salvo", showConfirmButton: false, timer: 2000 });
+            // o nº vale para a lista inteira: atualiza as outras linhas dela
+            const salvo = resultado.value;
+            cadastros.forEach((c) => {
+                if (c.setor.toLowerCase() === salvo.setor.toLowerCase() && c.celula.toLowerCase() === salvo.celula.toLowerCase()) c.numero = salvo.numero;
+            });
+            substituirOuIncluir(salvo);
+            Swal.fire({ toast: true, position: "bottom-end", icon: "success", title: "Lista salva", showConfirmButton: false, timer: 2000 });
         }
     });
 
@@ -287,7 +316,7 @@
         const confirmacao = await Swal.fire({
             icon: "question",
             title: "Excluir cadastro?",
-            text: `${cadastro.setor} / ${cadastro.celula} / ${cadastro.responsavel}`,
+            text: `${cadastro.numero ? cadastro.numero + " - " : ""}${cadastro.celula} / ${cadastro.setor} / ${cadastro.responsavel || "sem líder"}`,
             showCancelButton: true,
             confirmButtonText: "Excluir",
             cancelButtonText: "Cancelar",

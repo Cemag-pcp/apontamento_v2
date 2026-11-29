@@ -1,0 +1,161 @@
+{% load static %}<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Listas de contagem - {{ inventario.nome }}</title>
+<style>
+    /* Modelo impresso da lista de contagem (A4 retrato). Uma lista por
+       setor + célula; cada lista começa numa folha nova e o cabeçalho se
+       repete nas folhas seguintes (thead). */
+    :root {
+        --marrom: #7a3e12;
+        --laranja: #b8611b;
+        --borda: #4a4a4a;
+    }
+    @page { size: A4 portrait; margin: 10mm 9mm; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    body {
+        font-family: Arial, Helvetica, sans-serif;
+        font-size: 9pt;
+        color: #111;
+        background: #e9ecef;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+    }
+
+    /* Barra da tela (não sai na impressão) */
+    .barra {
+        position: sticky; top: 0; z-index: 10;
+        display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+        padding: 10px 16px; background: #fff; border-bottom: 1px solid #ccc;
+        font-size: 14px;
+    }
+    .barra button {
+        font-size: 14px; padding: 7px 16px; border: 0; border-radius: 6px;
+        background: var(--laranja); color: #fff; cursor: pointer; font-weight: bold;
+    }
+    .vazio { margin: 40px auto; max-width: 600px; text-align: center; font-size: 15px; }
+
+    /* Folha (na tela imita o A4) */
+    .folha {
+        width: 210mm; margin: 12px auto; padding: 10mm 9mm;
+        background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .25);
+    }
+
+    table.lista { width: 100%; border-collapse: collapse; table-layout: fixed; }
+    table.lista td, table.lista th { border: 1px solid var(--borda); padding: 0 5px; }
+
+    /* Cabeçalho do modelo */
+    .logo { text-align: center; height: 15mm; padding: 2px 4px; }
+    /* QR code do link de contagem desta lista (setor + célula) */
+    .qrcode { text-align: center; vertical-align: middle; padding: 1mm; }
+    .qrcode svg { width: 19mm; height: 19mm; display: block; margin: 0 auto; }
+    .qrcode svg path { fill: #000; }
+    .logo img { max-height: 11mm; max-width: 100%; }
+    .titulo {
+        background: var(--marrom); color: #fff; font-weight: bold;
+        text-align: center; font-size: 11pt; text-transform: uppercase;
+    }
+    .rotulo {
+        background: var(--laranja); color: #fff; font-weight: bold;
+        text-align: center; height: 6.5mm;
+    }
+    .valor { font-weight: bold; height: 6.5mm; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    tr.espaco td { border-left: 0; border-right: 0; height: 2.5mm; padding: 0; }
+    .colunas th {
+        background: var(--laranja); color: #fff; font-size: 8pt;
+        height: 7mm; text-align: center;
+    }
+
+    /* Linhas dos itens: altura para escrever à mão */
+    tbody td { height: 7mm; font-size: 8.5pt; }
+    tbody td.codigo { white-space: nowrap; }
+    tbody td.descricao { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    tbody tr { page-break-inside: avoid; break-inside: avoid; }
+
+    .rodape { margin-top: 3mm; font-size: 7.5pt; color: #555; display: flex; justify-content: space-between; }
+
+    @media print {
+        body { background: #fff; }
+        .barra { display: none; }
+        .folha { width: auto; margin: 0; padding: 0; box-shadow: none; }
+        .folha + .folha { break-before: page; page-break-before: always; }
+        thead { display: table-header-group; }
+    }
+</style>
+</head>
+<body>
+<div class="barra">
+    <div>
+        <strong>{{ inventario.nome }}</strong> &mdash;
+        {{ listas|length }} lista{{ listas|length|pluralize }}, {{ total_itens }} ite{{ total_itens|pluralize:"m,ns" }}.
+        Cada lista sai em folha separada (A4).
+    </div>
+    <button type="button" onclick="window.print()">Imprimir</button>
+</div>
+
+{% for lista in listas %}
+<div class="folha">
+    <table class="lista">
+        <colgroup>
+            <col style="width: 19%;">
+            <col style="width: 15%;">
+            <col style="width: 34%;">
+            <col style="width: 9%;">
+            <col style="width: 12%;">
+            <col style="width: 11%;">
+        </colgroup>
+        <thead>
+            <tr>
+                <td class="logo" colspan="2"><img src="{% static 'img/logo-cemagL_1.png' %}" alt="CEMAG"></td>
+                <td class="titulo" colspan="2">{{ titulo }}</td>
+                <td class="qrcode" colspan="2" rowspan="2" title="{{ lista.link }}">{{ lista.qrcode|safe }}</td>
+            </tr>
+            <tr>
+                <td class="rotulo">Líder</td>
+                <td class="valor" colspan="3">{{ lista.lider }}</td>
+            </tr>
+            <tr class="espaco"><td colspan="6"></td></tr>
+            <tr>
+                <td class="rotulo">Almoxarifado</td>
+                <td class="valor" colspan="2">{{ lista.setor }}</td>
+                <td class="rotulo">Lista</td>
+                <td class="valor" colspan="2">{% if lista.numero %}{{ lista.numero }} - {% endif %}{{ lista.celula }}</td>
+            </tr>
+            <tr class="espaco"><td colspan="6"></td></tr>
+            <tr class="colunas">
+                <th>CÓDIGO</th>
+                <th colspan="3">DESCRIÇÃO</th>
+                <th>CONTAGEM</th>
+                <th>ESTANTE</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for item in lista.itens %}
+            <tr>
+                <td class="codigo">{{ item.codigo }}</td>
+                <td class="descricao" colspan="3" title="{{ item.descricao }}">{{ item.descricao }}</td>
+                <td></td>
+                <td></td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    <div class="rodape">
+        <span>{% if lista.numero %}Lista {{ lista.numero }} &mdash; {% endif %}{{ lista.setor }} / {{ lista.celula }} &mdash; {{ lista.itens|length }} ite{{ lista.itens|length|pluralize:"m,ns" }}</span>
+    </div>
+</div>
+{% empty %}
+<div class="vazio">Nenhuma lista para imprimir. Importe a lista de contagem ou escolha ao menos uma lista.</div>
+{% endfor %}
+
+{% if listas %}
+<script>
+    // Abre a caixa de impressão assim que o logo carregar
+    window.addEventListener("load", () => setTimeout(() => window.print(), 300));
+</script>
+{% endif %}
+</body>
+</html>

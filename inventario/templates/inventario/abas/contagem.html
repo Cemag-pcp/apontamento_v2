@@ -15,8 +15,8 @@
                         </button>
                     </div>
                     <div class="form-text">
-                        Colunas: <strong>Setor | Célula | Código | Descrição</strong>. Cada setor + célula novo entra no Cadastro como
-                        <span class="badge bg-warning text-dark">Pendente</span>, faltando só o responsável.
+                        Colunas: <strong>Almoxarifado | Lista | Código | Descrição</strong> (Setor | Célula também é aceito). Cada almoxarifado + lista novo entra no Cadastro como
+                        <span class="badge bg-warning text-dark">Pendente</span>, faltando só o líder.
                         Itens que já estão na lista têm a descrição atualizada; nada é apagado. Se alguma linha tiver erro, nada é importado.
                     </div>
                     <div class="alert alert-info py-2 small mt-3 mb-0 d-none" id="aviso-lista-existente"></div>
@@ -34,7 +34,52 @@
     </div>
 </div>
 
+<!-- Imprimir listas de contagem (uma por almoxarifado + lista, no modelo impresso) -->
+<div class="modal fade" id="modal-imprimir-listas" tabindex="-1" aria-labelledby="titulo-modal-imprimir-listas" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="titulo-modal-imprimir-listas"><i class="bi bi-printer"></i> Imprimir listas de contagem</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <!-- form entre .modal-content e .modal-body: precisa ser flex para a rolagem funcionar -->
+            <form id="form-imprimir-listas" class="form-modal-rolavel" method="post" target="_blank"
+                  action="{% url 'inventario:home' %}?id={{ inventario.id }}&imprimir=listas">
+                {% csrf_token %}
+                <div class="modal-body">
+                    <p class="small text-muted mb-2">
+                        Cada lista sai numa folha A4 com Código e Descrição; Contagem e Estante ficam em branco para preencher à mão.
+                        Nº e Líder vêm do Cadastro. Itens fora da lista não entram.
+                    </p>
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                        <div class="form-check mb-0">
+                            <input class="form-check-input" type="checkbox" id="imprimir-todas-listas" checked>
+                            <label class="form-check-label fw-semibold" for="imprimir-todas-listas">Todas as listas</label>
+                        </div>
+                        <input type="search" class="form-control form-control-sm" id="busca-imprimir-listas" placeholder="Buscar almoxarifado ou lista" style="max-width: 260px;">
+                    </div>
+                    <div id="opcoes-imprimir-listas"></div>
+                </div>
+                <div class="modal-footer">
+                    <span class="me-auto small text-muted" id="resumo-imprimir-listas"></span>
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn btn-primary" id="botao-imprimir-listas">
+                        <i class="bi bi-printer"></i> Gerar impressão
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
 <style>
+    /* modal-dialog-scrollable com <form> no meio: o form vira a coluna flex
+       para o corpo rolar e o rodapé (botão Gerar impressão) ficar visível */
+    .form-modal-rolavel { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+    .form-modal-rolavel > .modal-body { overflow-y: auto; }
+    .grupo-imprimir-setor { border: 1px solid #e2e8f0; border-radius: .375rem; margin-bottom: .5rem; }
+    .grupo-imprimir-setor > .cabecalho { background: #f8fafc; padding: .35rem .75rem; border-bottom: 1px solid #e2e8f0; }
+    .grupo-imprimir-setor .celulas { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: .15rem .75rem; padding: .4rem .75rem; }
     .barra-selecao {
         display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem;
         padding: .5rem 1rem; background: #fff8e1; border-bottom: 1px solid #ffe08a;
@@ -53,7 +98,7 @@
         </span>
         <div class="d-flex flex-wrap align-items-center gap-2">
             <select class="form-select form-select-sm" id="filtro-setor-contagem" style="max-width: 200px;">
-                <option value="">Todos os setores</option>
+                <option value="">Todos os almoxarifados</option>
             </select>
             <select class="form-select form-select-sm" id="filtro-situacao-contagem" style="max-width: 200px;">
                 <option value="">Todos</option>
@@ -64,13 +109,20 @@
                 <option value="recontados">Recontados</option>
                 <option value="divergentes">Recontagem divergente</option>
             </select>
-            <input type="search" class="form-control form-control-sm" id="busca-contagem" placeholder="Buscar célula, código ou descrição" style="max-width: 280px;">
+            <input type="search" class="form-control form-control-sm" id="busca-contagem" placeholder="Buscar lista, código ou descrição" style="max-width: 280px;">
+            {% if pode_editar %}
             <button type="button" class="btn btn-sm btn-outline-danger" id="limpar-contagem" title="Apagar a lista de contagem">
                 <i class="bi bi-trash"></i> Limpar lista
             </button>
+            {% endif %}
+            <button type="button" class="btn btn-sm btn-outline-primary" id="abrir-imprimir-listas" title="Imprimir as listas de contagem">
+                <i class="bi bi-printer"></i> Imprimir listas
+            </button>
+            {% if pode_editar %}
             <button type="button" class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#modal-importar-contagem">
                 <i class="bi bi-upload"></i> Importar planilha
             </button>
+            {% endif %}
         </div>
     </div>
     <!-- Ações nos itens marcados -->
@@ -90,11 +142,11 @@
         <table class="table table-hover table-sm align-middle mb-0">
             <thead class="table-light">
                 <tr>
-                    <th style="width: 1%;">
+                    <th style="width: 1%;" class="{% if not pode_editar %}d-none{% endif %}">
                         <input class="form-check-input" type="checkbox" id="marcar-todos-contagem" title="Marcar todos os itens filtrados" aria-label="Marcar todos os itens filtrados">
                     </th>
-                    <th>Setor</th>
-                    <th>Célula</th>
+                    <th>Almoxarifado</th>
+                    <th>Lista</th>
                     <th>Código</th>
                     <th>Descrição</th>
                     <th class="text-end">Contagem</th>
@@ -117,6 +169,8 @@
     const URL_RECONTAGEM = "{% url 'inventario:alterar_recontagem' inventario.id %}";
     const URL_CADASTRO = "{% url 'inventario:home' %}?id={{ inventario.id }}&aba=cadastro";
     const LIMITE_LINHAS = 500;
+    // só quem criou o inventário altera (importar, limpar, recontagem); os demais consultam e imprimem
+    const PODE_EDITAR = {{ pode_editar|yesno:"true,false" }};
     const csrf = () => document.querySelector("[name=csrfmiddlewaretoken]").value;
 
     let itens = JSON.parse(document.getElementById("dados-itens-contagem").textContent);
@@ -182,7 +236,7 @@
     function atualizarSetores() {
         const atual = filtroSetor.value;
         const setores = [...new Set(itens.map((i) => i.setor))].sort((a, b) => a.localeCompare(b, "pt-BR"));
-        filtroSetor.innerHTML = '<option value="">Todos os setores</option>' +
+        filtroSetor.innerHTML = '<option value="">Todos os almoxarifados</option>' +
             setores.map((s) => `<option value="${escapar(s)}">${escapar(s)}</option>`).join("");
         filtroSetor.value = setores.includes(atual) ? atual : "";
     }
@@ -207,7 +261,7 @@
         document.getElementById("total-fora-contagem").textContent = fora ? `${fora} fora da lista` : "";
 
         if (visiveis.length === 0) {
-            corpo.innerHTML = `<tr><td colspan="9" class="text-center text-muted py-4">${itens.length ? "Nenhum item encontrado." : "Nenhuma lista importada ainda."}</td></tr>`;
+            corpo.innerHTML = `<tr><td colspan="${PODE_EDITAR ? 9 : 8}" class="text-center text-muted py-4">${itens.length ? "Nenhum item encontrado." : "Nenhuma lista importada ainda."}</td></tr>`;
             aviso.classList.add("d-none");
             atualizarSelecao();
             return;
@@ -215,7 +269,7 @@
         // listas grandes: mostra só o começo; a busca/filtro acha o resto
         corpo.innerHTML = visiveis.slice(0, LIMITE_LINHAS).map((i) => `
             <tr class="${selecionados.has(i.id) ? "table-active" : i.fora_da_lista ? "table-info" : ""}">
-                <td><input class="form-check-input marcar-item" type="checkbox" data-id="${i.id}" ${selecionados.has(i.id) ? "checked" : ""} aria-label="Marcar ${escapar(i.codigo)}"></td>
+                <td class="${PODE_EDITAR ? "" : "d-none"}"><input class="form-check-input marcar-item" type="checkbox" data-id="${i.id}" ${selecionados.has(i.id) ? "checked" : ""} aria-label="Marcar ${escapar(i.codigo)}"></td>
                 <td>${escapar(i.setor)}</td>
                 <td>${i.fora_da_lista
                     ? `<span class="badge bg-info text-dark">Fora da lista</span>
@@ -231,13 +285,13 @@
             </tr>`).join("");
         atualizarSelecao();
         const cortou = visiveis.length > LIMITE_LINHAS;
-        aviso.textContent = cortou ? `Mostrando ${LIMITE_LINHAS} de ${visiveis.length} itens. Use a busca ou o filtro de setor para achar os demais.` : "";
+        aviso.textContent = cortou ? `Mostrando ${LIMITE_LINHAS} de ${visiveis.length} itens. Use a busca ou o filtro de almoxarifado para achar os demais.` : "";
         aviso.classList.toggle("d-none", !cortou);
     }
 
     function mostrarResultado(dados) {
         const pendentes = dados.celulas_pendentes
-            ? `<li><strong>${dados.celulas_pendentes}</strong> setor + célula novo${dados.celulas_pendentes === 1 ? "" : "s"} no Cadastro, pendente${dados.celulas_pendentes === 1 ? "" : "s"} de responsável. <a href="${URL_CADASTRO}">Definir responsáveis</a></li>`
+            ? `<li><strong>${dados.celulas_pendentes}</strong> lista${dados.celulas_pendentes === 1 ? "" : "s"} nova${dados.celulas_pendentes === 1 ? "" : "s"} no Cadastro, pendente${dados.celulas_pendentes === 1 ? "" : "s"} de líder. <a href="${URL_CADASTRO}">Definir líderes</a></li>`
             : "";
         Swal.fire({
             icon: "success",
@@ -388,7 +442,7 @@
 
     document.getElementById("baixar-modelo-contagem").addEventListener("click", () => {
         // ";" e BOM para o Excel em português abrir já separado e com acentos
-        const conteudo = "﻿Setor;Célula;Código;Descrição\r\nMontagem;Chassi;123456;Exemplo de peça\r\n";
+        const conteudo = "﻿Almoxarifado;Lista;Código;Descrição\r\nAlmox Mont Carretas;MONT - CHASSI;123456;Exemplo de peça\r\n";
         const link = document.createElement("a");
         link.href = URL.createObjectURL(new Blob([conteudo], { type: "text/csv;charset=utf-8" }));
         link.download = "modelo_lista_contagem.csv";
@@ -396,12 +450,12 @@
         URL.revokeObjectURL(link.href);
     });
 
-    document.getElementById("limpar-contagem").addEventListener("click", async () => {
+    document.getElementById("limpar-contagem")?.addEventListener("click", async () => {
         if (!itens.length) return;
         const confirmacao = await Swal.fire({
             icon: "warning",
             title: "Apagar a lista de contagem?",
-            text: `Os ${itens.length} itens deste inventário serão apagados, junto com as quantidades já contadas. Os cadastros de setor, célula e responsável continuam.`,
+            text: `Os ${itens.length} itens deste inventário serão apagados, junto com as quantidades já contadas. Os cadastros de almoxarifado, lista e líder continuam.`,
             showCancelButton: true,
             confirmButtonText: "Apagar",
             cancelButtonText: "Cancelar",
@@ -418,6 +472,116 @@
         } catch (erro) {
             Swal.fire({ icon: "error", title: "Erro", text: erro.message });
         }
+    });
+
+    // ---------- Imprimir listas ----------
+    const SEPARADOR_LISTA = "\t";  // setor<TAB>célula (o servidor separa pelo TAB)
+    const elementoModalImprimir = document.getElementById("modal-imprimir-listas");
+    const opcoesImprimir = document.getElementById("opcoes-imprimir-listas");
+    const todasListas = document.getElementById("imprimir-todas-listas");
+    const buscaImprimir = document.getElementById("busca-imprimir-listas");
+    const resumoImprimir = document.getElementById("resumo-imprimir-listas");
+    const botaoImprimir = document.getElementById("botao-imprimir-listas");
+
+    function listasDeContagem() {
+        // setor + célula da lista importada, com a quantidade de itens
+        const mapa = new Map();
+        itens.filter((i) => !i.fora_da_lista).forEach((i) => {
+            const chave = `${i.setor.toLowerCase()}${SEPARADOR_LISTA}${i.celula.toLowerCase()}`;
+            const lista = mapa.get(chave) || { setor: i.setor, celula: i.celula, total: 0 };
+            lista.total += 1;
+            mapa.set(chave, lista);
+        });
+        return [...mapa.values()].sort((a, b) =>
+            a.setor.localeCompare(b.setor, "pt-BR") || a.celula.localeCompare(b.celula, "pt-BR"));
+    }
+
+    function atualizarResumoImprimir() {
+        const marcadas = [...opcoesImprimir.querySelectorAll(".marcar-lista:checked")];
+        const totalItens = marcadas.reduce((soma, c) => soma + Number(c.dataset.total), 0);
+        const todas = opcoesImprimir.querySelectorAll(".marcar-lista").length;
+        resumoImprimir.textContent = `${marcadas.length} lista${marcadas.length === 1 ? "" : "s"} (folhas), ${totalItens} ite${totalItens === 1 ? "m" : "ns"}`;
+        todasListas.checked = marcadas.length === todas && todas > 0;
+        todasListas.indeterminate = marcadas.length > 0 && marcadas.length < todas;
+        botaoImprimir.disabled = marcadas.length === 0;
+    }
+
+    function montarOpcoesImprimir() {
+        const porSetor = new Map();
+        listasDeContagem().forEach((l) => {
+            if (!porSetor.has(l.setor)) porSetor.set(l.setor, []);
+            porSetor.get(l.setor).push(l);
+        });
+        opcoesImprimir.innerHTML = [...porSetor.entries()].map(([setor, listas], indice) => `
+            <div class="grupo-imprimir-setor" data-busca="${escapar(normalizar(setor + " " + listas.map((l) => l.celula).join(" ")))}">
+                <div class="cabecalho form-check mb-0 ps-5">
+                    <input class="form-check-input marcar-setor" type="checkbox" checked id="imprimir-setor-${indice}">
+                    <label class="form-check-label fw-semibold" for="imprimir-setor-${indice}">${escapar(setor)}</label>
+                    <span class="badge bg-secondary ms-1">${listas.length}</span>
+                </div>
+                <div class="celulas">
+                    ${listas.map((l) => `
+                        <label class="form-check mb-0 item-lista" data-busca="${escapar(normalizar(setor + " " + l.celula))}">
+                            <input class="form-check-input marcar-lista" type="checkbox" name="lista" checked
+                                   value="${escapar(l.setor + SEPARADOR_LISTA + l.celula)}" data-total="${l.total}">
+                            <span class="form-check-label">${escapar(l.celula)} <span class="text-muted small">(${l.total})</span></span>
+                        </label>`).join("")}
+                </div>
+            </div>`).join("") || '<p class="text-muted mb-0">Nenhuma lista importada ainda.</p>';
+        atualizarResumoImprimir();
+    }
+
+    function atualizarCaixasSetor() {
+        opcoesImprimir.querySelectorAll(".grupo-imprimir-setor").forEach((grupo) => {
+            const caixas = [...grupo.querySelectorAll(".marcar-lista")];
+            const marcadas = caixas.filter((c) => c.checked).length;
+            const caixaSetor = grupo.querySelector(".marcar-setor");
+            caixaSetor.checked = marcadas === caixas.length;
+            caixaSetor.indeterminate = marcadas > 0 && marcadas < caixas.length;
+        });
+    }
+
+    document.getElementById("abrir-imprimir-listas").addEventListener("click", () => {
+        buscaImprimir.value = "";
+        montarOpcoesImprimir();
+        bootstrap.Modal.getOrCreateInstance(elementoModalImprimir).show();
+    });
+    opcoesImprimir.addEventListener("change", (event) => {
+        if (event.target.classList.contains("marcar-setor")) {
+            event.target.closest(".grupo-imprimir-setor").querySelectorAll(".marcar-lista")
+                .forEach((c) => { c.checked = event.target.checked; });
+        }
+        atualizarCaixasSetor();
+        atualizarResumoImprimir();
+    });
+    todasListas.addEventListener("change", () => {
+        opcoesImprimir.querySelectorAll(".marcar-lista").forEach((c) => { c.checked = todasListas.checked; });
+        atualizarCaixasSetor();
+        atualizarResumoImprimir();
+    });
+    buscaImprimir.addEventListener("input", () => {
+        // só esconde da tela; o que está marcado continua indo para a impressão
+        const termo = normalizar(buscaImprimir.value.trim());
+        opcoesImprimir.querySelectorAll(".grupo-imprimir-setor").forEach((grupo) => {
+            let algum = false;
+            grupo.querySelectorAll(".item-lista").forEach((item) => {
+                const mostra = !termo || item.dataset.busca.includes(termo) || grupo.querySelector(".cabecalho").textContent.toLowerCase().includes(termo);
+                item.classList.toggle("d-none", !mostra);
+                algum = algum || mostra;
+            });
+            grupo.classList.toggle("d-none", !algum);
+        });
+    });
+    document.getElementById("form-imprimir-listas").addEventListener("submit", (event) => {
+        const marcadas = opcoesImprimir.querySelectorAll(".marcar-lista:checked");
+        if (!marcadas.length) {
+            event.preventDefault();
+            return;
+        }
+        // todas marcadas: não manda a lista (o servidor imprime todas)
+        const todas = marcadas.length === opcoesImprimir.querySelectorAll(".marcar-lista").length;
+        opcoesImprimir.querySelectorAll(".marcar-lista").forEach((c) => { c.disabled = todas; });
+        setTimeout(() => opcoesImprimir.querySelectorAll(".marcar-lista").forEach((c) => { c.disabled = false; }), 0);
     });
 
     atualizarSetores();
