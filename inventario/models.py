@@ -43,9 +43,14 @@ class Inventario(models.Model):
 
 
 class CadastroInventario(models.Model):
-    """Setor + célula + responsável de um inventário (ex.: Montagem / Chassi /
-    3123 - José). A combinação não se repete no mesmo inventário, sem
+    """Lista de contagem de um inventário: almoxarifado + lista + líder.
+    Nas telas: Almoxarifado = setor, Lista = celula, Líder = responsavel (os
+    nomes dos campos ficaram os antigos). Ex.: Almox Mont Carretas / MONT -
+    CHASSI / Rafael. A combinação não se repete no mesmo inventário, sem
     diferenciar maiúsculas (os espaços extras são tirados ao salvar).
+
+    numero = nº da lista (o mesmo em todas as linhas do mesmo almoxarifado +
+    lista; não se repete entre listas diferentes do inventário).
 
     Responsável vazio = pendente: setor/célula criados pela importação da
     lista de contagem, esperando alguém definir o responsável."""
@@ -54,6 +59,7 @@ class CadastroInventario(models.Model):
     setor = models.CharField(max_length=100)
     celula = models.CharField(max_length=100)
     responsavel = models.CharField(max_length=150, blank=True, default='')
+    numero = models.PositiveIntegerField('Nº da lista', null=True, blank=True)
     criado_por = models.ForeignKey(
         User,
         on_delete=models.SET_NULL,
@@ -64,7 +70,7 @@ class CadastroInventario(models.Model):
     criado_em = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        ordering = ['setor', 'celula', 'responsavel']
+        ordering = [models.F('numero').asc(nulls_last=True), 'setor', 'celula', 'responsavel']
         verbose_name = 'Cadastro do inventário'
         verbose_name_plural = 'Cadastros do inventário'
         constraints = [

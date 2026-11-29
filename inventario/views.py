@@ -2,6 +2,7 @@ import json
 import logging
 import re
 from decimal import Decimal, InvalidOperation
+from urllib.parse import quote, urlencode
 
 from django.contrib.auth.decorators import login_required
 from django.db import IntegrityError, transaction
@@ -15,12 +16,17 @@ from django.utils import timezone
 from django.utils.timezone import localtime
 from django.views.decorators.http import require_POST
 
+from core.permissoes import tem_subacesso
+
 from .importacao import ErroImportacao, ler_planilha_contagem
 from .models import CadastroInventario, Inventario, ItemContagem
 
 logger = logging.getLogger(__name__)
 
 ROTA_INVENTARIO = 'inventario'
+# Sub-acesso da tela de acessos: quem pode criar inventário (PCP/admin sempre)
+SUBACESSO_CRIAR = 'inventario#criar'
+MENSAGEM_SO_CRIADOR = 'Só quem criou o inventário pode alterá-lo.'
 
 # Menu de dentro do inventário: aba -> (rótulo, ícone, template)
 ABAS_INVENTARIO = {
@@ -42,6 +48,28 @@ def tem_acesso_inventario(user):
     if (profile.tipo_acesso or '').lower() in {'admin', 'pcp'}:
         return True
     return profile.tem_acesso(ROTA_INVENTARIO)
+
+
+def pode_criar_inventario(user):
+    return tem_acesso_inventario(user) and tem_subacesso(user, SUBACESSO_CRIAR)
+
+
+def pode_editar_inventario(user, inventario):
+    """Só quem criou o inventário altera (cadastro, lista, recontagem,
+    status). Os demais com acesso à tela só consultam e imprimem. Inventário
+    sem criador (usuário apagado): quem pode criar inventário assume."""
+    if not tem_acesso_inventario(user):
+        return False
+    if inventario.criado_por_id is None:
+        return pode_criar_inventario(user)
+    return inventario.criado_por_id == user.id
+
+
+def _negar_edicao(user, inventario):
+    """Resposta 403 se o usuário não pode alterar este inventário."""
+    if pode_editar_inventario(user, inventario):
+        return None
+    return JsonResponse({'error': MENSAGEM_SO_CRIADOR}, status=403)
 
 
 def _texto(valor):
@@ -74,10 +102,39 @@ def _serializar_cadastro(cadastro):
         'setor': cadastro.setor,
         'celula': cadastro.celula,
         'responsavel': cadastro.responsavel,
+        'numero': cadastro.numero,
         'pendente': cadastro.pendente,
         'criado_por': cadastro.criado_por.username if cadastro.criado_por else '',
         'criado_em': localtime(cadastro.criado_em).strftime('%d/%m/%Y %H:%M'),
     }
+
+
+def _ler_numero_lista(valor):
+    """Nº da lista: vazio -> None; inteiro de 1 a 9999 -> int; senão erro."""
+    if valor in (None, ''):
+        return None, None
+    try:
+        numero = int(str(valor).strip())
+    except (TypeError, ValueError):
+        return None, 'O nº da lista deve ser um número inteiro.'
+    if not 1 <= numero <= 9999:
+        return None, 'O nº da lista deve ser entre 1 e 9999.'
+    return numero, None
+
+
+def _erro_numero_lista(inventario, setor, celula, numero):
+    """O nº não pode estar em outra lista (outro almoxarifado + lista) do
+    mesmo inventário. Devolve a mensagem de erro ou None."""
+    if numero is None:
+        return None
+    outra = (
+        inventario.cadastros.filter(numero=numero)
+        .exclude(setor__iexact=setor, celula__iexact=celula)
+        .first()
+    )
+    if outra:
+        return f'O nº {numero} já é da lista {outra.celula} ({outra.setor}).'
+    return None
 
 
 def _formatar_quantidade(valor):
@@ -195,11 +252,18 @@ def inventario_home(request):
     id_inventario = request.GET.get('id')
     if not id_inventario:
         inventarios = Inventario.objects.select_related('criado_por')
-        return render(request, 'inventario/inventarios.html', {'inventarios': inventarios})
+        return render(request, 'inventario/inventarios.html', {
+            'inventarios': inventarios,
+            'pode_criar': pode_criar_inventario(request.user),
+        })
 
     if not id_inventario.isdigit():
         return redirect('inventario:home')
     inventario = get_object_or_404(Inventario.objects.select_related('criado_por'), pk=id_inventario)
+
+    # Listas de contagem para imprimir (página própria, sem o menu do sistema)
+    if request.GET.get('imprimir') == 'listas':
+        return _imprimir_listas(request, inventario)
 
     aba = request.GET.get('aba', 'geral')
     if aba not in ABAS_INVENTARIO:
@@ -216,6 +280,7 @@ def inventario_home(request):
         'total_contados': inventario.itens_contagem.filter(fora_da_lista=False, quantidade__isnull=False).count(),
         'total_fora_da_lista': inventario.itens_contagem.filter(fora_da_lista=True).count(),
         'link_contagem': _link_contagem(request, inventario),
+        'pode_editar': pode_editar_inventario(request.user, inventario),
     }
     if aba == 'cadastro':
         contexto['cadastros'] = [
@@ -229,11 +294,76 @@ def inventario_home(request):
     return render(request, 'inventario/inventario_detalhe.html', contexto)
 
 
+SEPARADOR_LISTA = '	'  # setor<TAB>célula no formulário de impressão
+
+
+def _listas_para_impressao(inventario, escolhidas=None):
+    """Uma lista por setor + célula, com os itens da planilha importada (os
+    lotes fora da lista não entram). Líder = responsável(is) do Cadastro.
+    escolhidas: conjunto de (setor, célula) em minúsculas; None = todas."""
+    lideres, numeros = {}, {}
+    for cadastro in inventario.cadastros.all():
+        chave = (cadastro.setor.lower(), cadastro.celula.lower())
+        if cadastro.numero is not None:
+            numeros.setdefault(chave, cadastro.numero)
+        if cadastro.responsavel:
+            lideres.setdefault(chave, []).append(cadastro.responsavel)
+
+    listas = {}
+    itens = inventario.itens_contagem.filter(fora_da_lista=False).only('setor', 'celula', 'codigo', 'descricao')
+    for item in itens:
+        chave = (item.setor.lower(), item.celula.lower())
+        if escolhidas is not None and chave not in escolhidas:
+            continue
+        lista = listas.setdefault(chave, {
+            'setor': item.setor,
+            'celula': item.celula,
+            'lider': ' / '.join(sorted(lideres.get(chave, []), key=str.lower)),
+            'numero': numeros.get(chave),
+            'itens': [],
+        })
+        lista['itens'].append(item)
+
+    # pelo nº da lista; as sem nº vão no fim
+    resultado = sorted(listas.values(), key=lambda l: (
+        l['numero'] is None, l['numero'] or 0, l['setor'].lower(), l['celula'].lower()))
+    for lista in resultado:
+        lista['itens'].sort(key=lambda i: i.codigo.lower())
+    return resultado
+
+
+def _imprimir_listas(request, inventario):
+    """Página A4 com as listas de contagem no modelo impresso (Líder,
+    Almoxarifado = setor, Lista = célula; Contagem e Estante em branco para
+    preencher à mão). POST 'lista' = setor<TAB>célula escolhidos (vários);
+    sem nenhum = todas as listas."""
+    escolhidas = None
+    valores = request.POST.getlist('lista') if request.method == 'POST' else request.GET.getlist('lista')
+    if valores:
+        escolhidas = set()
+        for valor in valores:
+            setor, _, celula = valor.partition(SEPARADOR_LISTA)
+            escolhidas.add((setor.lower(), celula.lower()))
+
+    listas = _listas_para_impressao(inventario, escolhidas)
+    # QR code de cada folha: link público de contagem já no setor e na célula
+    link = _link_contagem(request, inventario)
+    for lista in listas:
+        lista['link'] = f"{link}?{urlencode({'celula': lista['celula']})}#{quote(lista['setor'])}"
+        lista['qrcode'] = _qrcode_svg(lista['link'])
+    return render(request, 'inventario/imprimir_listas.html', {
+        'inventario': inventario,
+        'titulo': f'LISTA DE CONTAGEM - {inventario.nome.upper()}',
+        'listas': listas,
+        'total_itens': sum(len(l['itens']) for l in listas),
+    })
+
+
 @login_required
 @require_POST
 def criar_inventario(request):
-    if not tem_acesso_inventario(request.user):
-        return JsonResponse({'error': 'Sem permissão para criar inventário.'}, status=403)
+    if not pode_criar_inventario(request.user):
+        return JsonResponse({'error': 'Sem permissão para criar inventário. Peça a liberação na tela de acessos.'}, status=403)
 
     dados = _ler_json(request)
     if dados is None:
@@ -255,18 +385,19 @@ def criar_inventario(request):
 @login_required
 @require_POST
 def criar_cadastro(request, inventario_id):
-    if not tem_acesso_inventario(request.user):
-        return JsonResponse({'error': 'Sem permissão para alterar o inventário.'}, status=403)
     inventario = get_object_or_404(Inventario, pk=inventario_id)
+    negado = _negar_edicao(request.user, inventario)
+    if negado:
+        return negado
 
     dados = _ler_json(request)
     if dados is None:
         return JsonResponse({'error': 'Dados inválidos.'}, status=400)
 
     campos = {
-        'setor': (_texto(dados.get('setor')), 'Setor', 100),
-        'celula': (_texto(dados.get('celula')), 'Célula', 100),
-        'responsavel': (_texto(dados.get('responsavel')), 'Responsável', 150),
+        'setor': (_texto(dados.get('setor')), 'Almoxarifado', 100),
+        'celula': (_texto(dados.get('celula')), 'Lista', 100),
+        'responsavel': (_texto(dados.get('responsavel')), 'Líder', 150),
     }
     for valor, rotulo, limite in campos.values():
         if not valor:
@@ -275,6 +406,21 @@ def criar_cadastro(request, inventario_id):
             return JsonResponse({'error': f'{rotulo} pode ter no máximo {limite} caracteres.'}, status=400)
 
     setor, celula, responsavel = (campos[c][0] for c in ('setor', 'celula', 'responsavel'))
+    numero, erro = _ler_numero_lista(dados.get('numero'))
+    if erro:
+        return JsonResponse({'error': erro}, status=400)
+    # mesma lista (outro líder): segue o nº que a lista já tem
+    numero_da_lista = (
+        inventario.cadastros.filter(setor__iexact=setor, celula__iexact=celula, numero__isnull=False)
+        .values_list('numero', flat=True).first()
+    )
+    if numero is None:
+        numero = numero_da_lista
+    elif numero_da_lista is not None and numero != numero_da_lista:
+        return JsonResponse({'error': f'A lista {celula} já tem o nº {numero_da_lista}.'}, status=400)
+    erro = _erro_numero_lista(inventario, setor, celula, numero)
+    if erro:
+        return JsonResponse({'error': erro}, status=400)
     mensagem_repetido = f'Já existe o cadastro {setor} / {celula} / {responsavel} neste inventário.'
     if inventario.cadastros.filter(
         setor__iexact=setor, celula__iexact=celula, responsavel__iexact=responsavel
@@ -289,6 +435,9 @@ def criar_cadastro(request, inventario_id):
     if pendente:
         pendente.responsavel = responsavel
         pendente.save(update_fields=['responsavel'])
+        if numero is not None:
+            inventario.cadastros.filter(setor__iexact=setor, celula__iexact=celula).update(numero=numero)
+            pendente.numero = numero
         return JsonResponse({'cadastro': _serializar_cadastro(pendente), 'preencheu_pendente': True})
 
     try:
@@ -299,6 +448,7 @@ def criar_cadastro(request, inventario_id):
                 setor=setor,
                 celula=celula,
                 responsavel=responsavel,
+                numero=numero,
                 criado_por=request.user,
             )
     except IntegrityError:
@@ -310,20 +460,30 @@ def criar_cadastro(request, inventario_id):
 @login_required
 @require_POST
 def definir_responsavel(request, cadastro_id):
-    """Define (ou troca) o responsável de um setor + célula, usado
-    principalmente para resolver os pendentes da importação."""
-    if not tem_acesso_inventario(request.user):
-        return JsonResponse({'error': 'Sem permissão para alterar o inventário.'}, status=403)
-    cadastro = get_object_or_404(CadastroInventario, pk=cadastro_id)
+    """Define (ou troca) o líder de uma lista, usado principalmente para
+    resolver os pendentes da importação. Com 'numero' no corpo, troca também o
+    nº da lista (em todas as linhas da mesma lista)."""
+    cadastro = get_object_or_404(CadastroInventario.objects.select_related('inventario'), pk=cadastro_id)
+    negado = _negar_edicao(request.user, cadastro.inventario)
+    if negado:
+        return negado
 
     dados = _ler_json(request)
     if dados is None:
         return JsonResponse({'error': 'Dados inválidos.'}, status=400)
     responsavel = _texto(dados.get('responsavel'))
     if not responsavel:
-        return JsonResponse({'error': 'Informe o responsável.'}, status=400)
+        return JsonResponse({'error': 'Informe o líder.'}, status=400)
     if len(responsavel) > 150:
-        return JsonResponse({'error': 'Responsável pode ter no máximo 150 caracteres.'}, status=400)
+        return JsonResponse({'error': 'Líder pode ter no máximo 150 caracteres.'}, status=400)
+    trocar_numero = 'numero' in dados
+    numero, erro = _ler_numero_lista(dados.get('numero'))
+    if erro:
+        return JsonResponse({'error': erro}, status=400)
+    if trocar_numero:
+        erro = _erro_numero_lista(cadastro.inventario, cadastro.setor, cadastro.celula, numero)
+        if erro:
+            return JsonResponse({'error': erro}, status=400)
 
     mensagem_repetido = (
         f'Já existe o cadastro {cadastro.setor} / {cadastro.celula} / {responsavel} neste inventário.'
@@ -340,6 +500,13 @@ def definir_responsavel(request, cadastro_id):
     try:
         with transaction.atomic():
             cadastro.save(update_fields=['responsavel'])
+            if trocar_numero:
+                CadastroInventario.objects.filter(
+                    inventario_id=cadastro.inventario_id,
+                    setor__iexact=cadastro.setor,
+                    celula__iexact=cadastro.celula,
+                ).update(numero=numero)
+                cadastro.numero = numero
     except IntegrityError:
         return JsonResponse({'error': mensagem_repetido}, status=400)
     return JsonResponse({'cadastro': _serializar_cadastro(cadastro)})
@@ -348,9 +515,10 @@ def definir_responsavel(request, cadastro_id):
 @login_required
 @require_POST
 def excluir_cadastro(request, cadastro_id):
-    if not tem_acesso_inventario(request.user):
-        return JsonResponse({'error': 'Sem permissão para alterar o inventário.'}, status=403)
-    cadastro = get_object_or_404(CadastroInventario, pk=cadastro_id)
+    cadastro = get_object_or_404(CadastroInventario.objects.select_related('inventario'), pk=cadastro_id)
+    negado = _negar_edicao(request.user, cadastro.inventario)
+    if negado:
+        return negado
     cadastro.delete()
     return JsonResponse({'ok': True})
 
@@ -366,9 +534,10 @@ def importar_contagem(request, inventario_id):
     - Cada setor + célula que ainda não tem cadastro vira um cadastro
       pendente (sem responsável).
     - Se a planilha tiver qualquer erro, nada é importado."""
-    if not tem_acesso_inventario(request.user):
-        return JsonResponse({'error': 'Sem permissão para alterar o inventário.'}, status=403)
     inventario = get_object_or_404(Inventario, pk=inventario_id)
+    negado = _negar_edicao(request.user, inventario)
+    if negado:
+        return negado
 
     arquivo = request.FILES.get('arquivo')
     if not arquivo:
@@ -447,9 +616,10 @@ def importar_contagem(request, inventario_id):
 @require_POST
 def limpar_contagem(request, inventario_id):
     """Apaga a lista de contagem do inventário (os cadastros ficam)."""
-    if not tem_acesso_inventario(request.user):
-        return JsonResponse({'error': 'Sem permissão para alterar o inventário.'}, status=403)
     inventario = get_object_or_404(Inventario, pk=inventario_id)
+    negado = _negar_edicao(request.user, inventario)
+    if negado:
+        return negado
     for item in inventario.itens_contagem.exclude(foto='').exclude(foto__isnull=True):
         _apagar_foto(item)
     apagados, _ = inventario.itens_contagem.all().delete()
@@ -464,9 +634,10 @@ def alterar_recontagem(request, inventario_id):
     - habilitar: só itens já contados. Começa uma recontagem nova (apaga a
       recontagem anterior, se houver); a primeira contagem fica.
     - cancelar: tira o item da recontagem e apaga o que foi recontado."""
-    if not tem_acesso_inventario(request.user):
-        return JsonResponse({'error': 'Sem permissão para alterar o inventário.'}, status=403)
     inventario = get_object_or_404(Inventario, pk=inventario_id)
+    negado = _negar_edicao(request.user, inventario)
+    if negado:
+        return negado
 
     dados = _ler_json(request)
     if dados is None:
@@ -495,9 +666,10 @@ def alterar_recontagem(request, inventario_id):
 def alterar_status(request, inventario_id):
     """Abre ou finaliza o inventário. Finalizado, o link de contagem para de
     aceitar lançamentos."""
-    if not tem_acesso_inventario(request.user):
-        return JsonResponse({'error': 'Sem permissão para alterar o inventário.'}, status=403)
     inventario = get_object_or_404(Inventario, pk=inventario_id)
+    negado = _negar_edicao(request.user, inventario)
+    if negado:
+        return negado
     dados = _ler_json(request)
     status = (dados or {}).get('status')
     if status not in dict(Inventario.STATUS_CHOICES):
@@ -661,7 +833,7 @@ def contagem_publica_fora_da_lista(request, token):
         .values_list('setor', flat=True).first()
     )
     if not setor:
-        return JsonResponse({'error': 'Setor não encontrado neste inventário.'}, status=400)
+        return JsonResponse({'error': 'Almoxarifado não encontrado neste inventário.'}, status=400)
 
     codigo = _texto(dados.get('codigo'))
     observacao = _texto(dados.get('observacao'))
