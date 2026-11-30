@@ -29,8 +29,8 @@ document.addEventListener('DOMContentLoaded', function() {
     measurementRowsWrapper.id = 'measurementRowsWrapper';
     measurementRowsWrapper.innerHTML = `
         <div class="col-md-4">
-            <label for="measurementRowsCount" class="form-label">Quantidade de linhas por tabela</label>
-            <small class="d-block text-muted mb-2">Ajuste quantas linhas devem aparecer nas tabelas de medi&ccedil;&atilde;o.</small>
+            <label for="measurementRowsCount" class="form-label">Quantidade de pe&ccedil;as medidas</label>
+            <small class="d-block text-muted mb-2" id="measurementRowsAjuda">Uma linha por pe&ccedil;a nas tabelas de medi&ccedil;&atilde;o.</small>
         </div>
     `;
     measurementRowsInput.type = 'number';
@@ -65,9 +65,20 @@ document.addEventListener('DOMContentLoaded', function() {
             Math.min(maxRows, parseInt(desiredRows, 10) || getDefaultNumberOfRows())
         );
 
-        measurementRowsInput.min = '1';
+        // Até 3 peças: uma linha por peça, fixa. Acima disso começa com 3 e
+        // o usuário ajusta (de 1 até a quantidade de peças).
+        const fixo = maxRows <= 3;
+        const linhas = fixo ? maxRows : sanitizedRows;
+        measurementRowsInput.min = fixo ? String(maxRows) : '1';
         measurementRowsInput.max = String(maxRows);
-        measurementRowsInput.value = String(sanitizedRows);
+        measurementRowsInput.value = String(linhas);
+        measurementRowsInput.disabled = fixo;
+        const ajuda = document.getElementById('measurementRowsAjuda');
+        if (ajuda) {
+            ajuda.textContent = fixo
+                ? `Uma linha por peça (${maxRows} peça${maxRows > 1 ? 's' : ''}).`
+                : `Uma linha por peça; ajuste de 1 a ${maxRows}.`;
+        }
 
         if (shouldRender) {
             updateMeasurementSections();
