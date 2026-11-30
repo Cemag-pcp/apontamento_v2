@@ -6,7 +6,8 @@ from urllib.parse import quote, urlencode
 
 from django.contrib.auth.decorators import login_required
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Q
+from django.core.paginator import Paginator
+from django.db.models import Count, F, Q
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -289,7 +290,8 @@ def inventario_home(request):
             _serializar_cadastro(c) for c in inventario.cadastros.select_related('criado_por')
         ]
     elif aba == 'contagem':
-        contexto['itens'] = [_serializar_item(i) for i in inventario.itens_contagem.all()]
+        # os itens vêm paginados pela API (contagem_itens); aqui só o resumo
+        contexto['resumo_contagem'] = _resumo_contagem(inventario)
     elif aba == 'geral':
         contexto['qrcode_contagem'] = _qrcode_svg(contexto['link_contagem'])
         contexto['progresso'] = _progresso_contagem(inventario)
@@ -333,7 +335,8 @@ def _listas_para_impressao(inventario, escolhidas=None):
     resultado = sorted(listas.values(), key=lambda l: (
         l['numero'] is None, l['numero'] or 0, l['setor'].lower(), l['celula'].lower()))
     for lista in resultado:
-        # um bloco por etapa/subdivisão; os itens sem nenhuma das duas no fim
+        # agrupado por etapa/subdivisão (a subdivisão sai na coluna Estante);
+        # os itens sem nenhuma das duas no fim
         grupos = {}
         for item in lista['itens']:
             grupos.setdefault((item.etapa, item.subdivisao), []).append(item)
@@ -631,8 +634,104 @@ def importar_contagem(request, inventario_id):
         'atualizados': len(alterados),
         'sem_alteracao': len(linhas) - len(novos) - len(alterados),
         'celulas_pendentes': len(pendentes),
-        'itens': [_serializar_item(i) for i in inventario.itens_contagem.all()],
+        # a tela recarrega a página de itens pela API (lista grande pesa no JSON)
+        'resumo': _resumo_contagem(inventario),
     })
+
+
+POR_PAGINA_CONTAGEM = 100
+MAXIMO_IDS_SELECAO = 50000
+
+# filtro "situação" da aba Lista de contagem
+FILTROS_SITUACAO = {
+    'contados': Q(fora_da_lista=False, quantidade__isnull=False),
+    'faltam': Q(fora_da_lista=False, quantidade__isnull=True),
+    'fora': Q(fora_da_lista=True),
+    'recontar': Q(recontagem_habilitada=True, recontagem__isnull=True),
+    'recontados': Q(recontagem_habilitada=True, recontagem__isnull=False),
+    'divergentes': Q(recontagem_habilitada=True, recontagem__isnull=False) & ~Q(recontagem=F('quantidade')),
+}
+CAMPOS_BUSCA = ('setor', 'celula', 'codigo', 'descricao', 'etapa', 'subdivisao', 'observacao')
+
+
+def _resumo_contagem(inventario):
+    """Contadores do topo, almoxarifados do filtro e listas (com total de
+    itens) do modal de impressão. Tudo agregado no banco."""
+    itens = inventario.itens_contagem
+    da_lista = itens.filter(fora_da_lista=False)
+    listas = [
+        {'setor': l['setor'], 'celula': l['celula'], 'total': l['total']}
+        for l in da_lista.values('setor', 'celula').annotate(total=Count('id')).order_by('setor', 'celula')
+    ]
+    return {
+        'total': da_lista.count(),
+        'contados': da_lista.filter(quantidade__isnull=False).count(),
+        'fora': itens.filter(fora_da_lista=True).count(),
+        'recontar': itens.filter(FILTROS_SITUACAO['recontar']).count(),
+        'total_geral': itens.count(),
+        'setores': sorted(set(itens.values_list('setor', flat=True)), key=str.lower),
+        'listas': listas,
+    }
+
+
+def _filtrar_itens_contagem(inventario, params):
+    itens = inventario.itens_contagem.all()
+    setor = (params.get('setor') or '').strip()
+    if setor:
+        itens = itens.filter(setor=setor)
+    situacao = params.get('situacao') or ''
+    if situacao in FILTROS_SITUACAO:
+        itens = itens.filter(FILTROS_SITUACAO[situacao])
+    # cada palavra precisa aparecer em algum campo (ordem livre)
+    for palavra in (params.get('busca') or '').split()[:8]:
+        condicao = Q()
+        for campo in CAMPOS_BUSCA:
+            condicao |= Q(**{f'{campo}__icontains': palavra})
+        itens = itens.filter(condicao)
+    return itens
+
+
+@login_required
+@require_GET
+def contagem_itens(request, inventario_id):
+    """Itens da aba Lista de contagem, paginados no servidor (?pagina=,
+    ?setor=, ?situacao=, ?busca=). Com ?apenas_ids=1 devolve só o necessário
+    para marcar todos os itens do filtro (seleção para recontagem)."""
+    if not tem_acesso_inventario(request.user):
+        return JsonResponse({'error': 'Sem permissão.'}, status=403)
+    inventario = get_object_or_404(Inventario, pk=inventario_id)
+    itens = _filtrar_itens_contagem(inventario, request.GET)
+
+    if request.GET.get('apenas_ids'):
+        selecao = list(
+            itens.values('id', 'quantidade', 'recontagem_habilitada', 'recontagem')[:MAXIMO_IDS_SELECAO]
+        )
+        return JsonResponse({'itens': [
+            {
+                'id': i['id'],
+                'contado': i['quantidade'] is not None,
+                'recontagem_habilitada': i['recontagem_habilitada'],
+                'recontado': i['recontagem'] is not None,
+            }
+            for i in selecao
+        ]})
+
+    try:
+        por_pagina = min(max(int(request.GET.get('por_pagina', POR_PAGINA_CONTAGEM)), 10), 500)
+    except ValueError:
+        por_pagina = POR_PAGINA_CONTAGEM
+    paginador = Paginator(itens, por_pagina)
+    pagina = paginador.get_page(request.GET.get('pagina') or 1)
+    dados = {
+        'itens': [_serializar_item(i) for i in pagina.object_list],
+        'pagina': pagina.number,
+        'total_paginas': paginador.num_pages,
+        'total_filtrado': paginador.count,
+        'por_pagina': por_pagina,
+    }
+    if request.GET.get('resumo'):
+        dados['resumo'] = _resumo_contagem(inventario)
+    return JsonResponse(dados)
 
 
 @login_required
