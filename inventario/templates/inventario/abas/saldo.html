@@ -1,0 +1,331 @@
+<!-- Saldo do estoque (ERP) x contagem. Os dados vêm paginados da API cruzamento_saldo. -->
+<div class="modal fade" id="modal-importar-saldo" tabindex="-1" aria-labelledby="titulo-modal-importar-saldo" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="titulo-modal-importar-saldo"><i class="bi bi-upload"></i> Importar saldo do estoque (ERP)</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <form id="form-importar-saldo" novalidate>
+                <div class="modal-body">
+                    <label for="arquivo-saldo" class="form-label mb-1">Planilha (.xlsx, .xls ou .csv)</label>
+                    <input type="file" class="form-control" id="arquivo-saldo" accept=".xlsx,.xlsm,.xls,.csv" required>
+                    <div class="form-text">
+                        Colunas: <strong>Depósito - Almoxarifado | Classe Recursos | Recursos (Código - Descrição) | Unid. Medida | Etapa | Saldo | Custo Total | Custo Médio</strong>.
+                        O cruzamento com a contagem é por <strong>almoxarifado + código + etapa</strong>; linhas repetidas dessa chave são somadas.
+                        Cada importação <strong>substitui</strong> o saldo anterior. Se alguma linha tiver erro, nada é importado.
+                    </div>
+                    <div class="alert alert-info py-2 small mt-3 mb-0 {% if not saldo_info.linhas %}d-none{% endif %}" id="aviso-saldo-existente">
+                        Já existe um saldo importado ({{ saldo_info.linhas }} linhas, {{ saldo_info.importado_em }}). Ele será substituído.
+                    </div>
+                    <div id="resultado-importacao-saldo" class="mt-3"></div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn btn-primary" id="botao-importar-saldo">
+                        <span class="spinner-border spinner-border-sm me-1 d-none" role="status" aria-hidden="true"></span>
+                        <i class="bi bi-upload"></i> Importar
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<style>
+    .cartao-situacao { cursor: pointer; border: 1px solid #e2e8f0; border-radius: .5rem; padding: .5rem .75rem; background: #fff; min-width: 130px; text-align: left; }
+    .cartao-situacao:hover { border-color: #94a3b8; }
+    .cartao-situacao.ativo { border-color: #0d6efd; box-shadow: 0 0 0 2px rgba(13, 110, 253, .2); }
+    .cartao-situacao .numero { font-size: 1.35rem; font-weight: 700; line-height: 1.1; }
+    .situacao-divergente { color: #b91c1c; }
+    .situacao-ok { color: #15803d; }
+    .situacao-parcial { color: #b45309; }
+    .situacao-nao_contado { color: #475569; }
+    .situacao-sem_saldo { color: #7c3aed; }
+    .situacao-fora_lista { color: #0e7490; }
+</style>
+
+<div class="card mb-3">
+    <div class="card-body d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div>
+            <div class="fw-semibold"><i class="bi bi-database"></i> Saldo do ERP</div>
+            <div class="small text-muted" id="info-saldo">
+                {% if saldo_info.linhas %}
+                    {{ saldo_info.linhas }} linhas · importado em {{ saldo_info.importado_em }}{% if saldo_info.importado_por %} por {{ saldo_info.importado_por }}{% endif %}
+                {% else %}
+                    Nenhum saldo importado ainda.
+                {% endif %}
+            </div>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            <a class="btn btn-sm btn-outline-success" id="exportar-cruzamento" href="#"><i class="bi bi-filetype-csv"></i> Exportar CSV</a>
+            {% if pode_editar %}
+            <button type="button" class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#modal-importar-saldo">
+                <i class="bi bi-upload"></i> Importar saldo
+            </button>
+            {% endif %}
+        </div>
+    </div>
+</div>
+
+<!-- Resumo por situação (clique filtra) -->
+<div class="d-flex flex-wrap gap-2 mb-3" id="cartoes-situacao"></div>
+
+<div class="card">
+    <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <span class="fw-semibold">
+            Saldo x Contagem <span class="badge bg-secondary" id="total-cruzamento">0</span>
+            <span class="small text-muted fw-normal" id="valores-cruzamento"></span>
+        </span>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <select class="form-select form-select-sm" id="filtro-setor-saldo" style="max-width: 220px;">
+                <option value="">Todos os almoxarifados</option>
+            </select>
+            <select class="form-select form-select-sm" id="filtro-situacao-saldo" style="max-width: 200px;">
+                <option value="">Todas as situações</option>
+                {% for chave, rotulo in situacoes_saldo %}<option value="{{ chave }}">{{ rotulo }}</option>{% endfor %}
+            </select>
+            <input type="search" class="form-control form-control-sm" id="busca-saldo" placeholder="Buscar código, descrição, etapa ou lista" style="max-width: 280px;">
+        </div>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-hover table-sm align-middle mb-0">
+            <thead class="table-light">
+                <tr>
+                    <th>Almoxarifado</th>
+                    <th>Código</th>
+                    <th>Descrição</th>
+                    <th>Unid.</th>
+                    <th class="text-end">Saldo ERP</th>
+                    <th class="text-end">Contado</th>
+                    <th class="text-end">Diferença</th>
+                    <th class="text-end">Valor dif.</th>
+                    <th>Situação</th>
+                    <th>Listas</th>
+                </tr>
+            </thead>
+            <tbody id="tabela-cruzamento"></tbody>
+        </table>
+    </div>
+    <div class="card-footer small text-muted d-none" id="paginacao-saldo"></div>
+</div>
+
+<script>
+(() => {
+    const URL_CRUZAMENTO = "{% url 'inventario:cruzamento_saldo' inventario.id %}";
+    const URL_IMPORTAR_SALDO = "{% url 'inventario:importar_saldo' inventario.id %}";
+    const csrf = () => document.querySelector("[name=csrfmiddlewaretoken]").value;
+    const SITUACOES = {
+        {% for chave, rotulo in situacoes_saldo %}"{{ chave }}": "{{ rotulo }}",{% endfor %}
+    };
+    const DICAS = {
+        divergente: "Tudo contado e diferente do saldo do ERP",
+        ok: "Tudo contado e igual ao saldo do ERP",
+        parcial: "Parte das linhas da contagem ainda falta",
+        nao_contado: "Tem saldo e está nas listas, mas ninguém contou",
+        sem_saldo: "Está nas listas de contagem, mas não tem saldo no ERP",
+        fora_lista: "Tem saldo no ERP, mas não está em nenhuma lista de contagem",
+    };
+
+    const corpo = document.getElementById("tabela-cruzamento");
+    const busca = document.getElementById("busca-saldo");
+    const filtroSetor = document.getElementById("filtro-setor-saldo");
+    const filtroSituacao = document.getElementById("filtro-situacao-saldo");
+    const paginacao = document.getElementById("paginacao-saldo");
+    const cartoes = document.getElementById("cartoes-situacao");
+    let pagina = 1, totalPaginas = 1, totalFiltrado = 0, porPagina = 100, requisicaoAtual = 0;
+
+    const escapar = (texto) => {
+        const div = document.createElement("div");
+        div.textContent = texto ?? "";
+        return div.innerHTML;
+    };
+    const numero = (v, casas = 3) => (v === null || v === undefined ? "" :
+        Number(v).toLocaleString("pt-BR", { maximumFractionDigits: casas }));
+    const moeda = (v) => (v === null || v === undefined ? "" :
+        Number(v).toLocaleString("pt-BR", { style: "currency", currency: "BRL" }));
+
+    function parametros() {
+        const p = new URLSearchParams();
+        if (busca.value.trim()) p.set("busca", busca.value.trim());
+        if (filtroSetor.value) p.set("setor", filtroSetor.value);
+        if (filtroSituacao.value) p.set("situacao", filtroSituacao.value);
+        return p;
+    }
+
+    function atualizarExportar() {
+        const p = parametros();
+        p.set("formato", "csv");
+        document.getElementById("exportar-cruzamento").href = `${URL_CRUZAMENTO}?${p}`;
+    }
+
+    function renderizarResumo(resumo) {
+        document.getElementById("total-cruzamento").textContent = resumo.total.toLocaleString("pt-BR");
+        document.getElementById("valores-cruzamento").textContent = resumo.por_situacao.divergente
+            ? `· sobra ${moeda(resumo.valor_sobra)} · falta ${moeda(resumo.valor_falta)}` : "";
+        cartoes.innerHTML = Object.entries(SITUACOES).map(([chave, rotulo]) => `
+            <button type="button" class="cartao-situacao ${filtroSituacao.value === chave ? "ativo" : ""}" data-situacao="${chave}" title="${escapar(DICAS[chave])}">
+                <div class="numero situacao-${chave}">${(resumo.por_situacao[chave] || 0).toLocaleString("pt-BR")}</div>
+                <div class="small text-muted">${escapar(rotulo)}</div>
+            </button>`).join("");
+        const atual = filtroSetor.value;
+        filtroSetor.innerHTML = '<option value="">Todos os almoxarifados</option>' +
+            resumo.setores.map((s) => `<option value="${escapar(s)}">${escapar(s)}</option>`).join("");
+        filtroSetor.value = resumo.setores.includes(atual) ? atual : "";
+    }
+
+    function renderizarLinhas(linhas) {
+        if (!linhas.length) {
+            corpo.innerHTML = `<tr><td colspan="10" class="text-center text-muted py-4">${totalFiltrado === 0 && !parametros().toString() ? "Importe o saldo do ERP e a lista de contagem para cruzar." : "Nada encontrado."}</td></tr>`;
+            return;
+        }
+        corpo.innerHTML = linhas.map((d) => {
+            const dif = d.diferenca === null ? "" : Number(d.diferenca);
+            return `
+            <tr>
+                <td class="small">${escapar(d.setor)}</td>
+                <td class="text-nowrap">${escapar(d.codigo)}</td>
+                <td>${escapar(d.descricao)}${d.etapa ? `<div class="small text-muted">Etapa ${escapar(d.etapa)}</div>` : ""}</td>
+                <td class="small">${escapar(d.unidade)}</td>
+                <td class="text-end">${d.saldo === null ? '<span class="text-muted">—</span>' : numero(d.saldo)}</td>
+                <td class="text-end fw-semibold">${d.contado === null ? '<span class="text-muted fw-normal">—</span>' : numero(d.contado)}
+                    ${d.situacao === "parcial" ? `<div class="small text-muted fw-normal">${d.linhas_contadas}/${d.linhas_lista} linhas</div>` : ""}</td>
+                <td class="text-end fw-semibold ${dif === "" ? "" : dif > 0 ? "text-primary" : dif < 0 ? "text-danger" : "text-success"}">${dif === "" ? "" : (dif > 0 ? "+" : "") + numero(dif)}</td>
+                <td class="text-end text-nowrap">${d.valor_diferenca === null ? "" : moeda(d.valor_diferenca)}</td>
+                <td class="text-nowrap"><span class="situacao-${d.situacao} fw-semibold small">${escapar(d.situacao_display)}</span></td>
+                <td class="small text-muted">${escapar(d.listas.join(", "))}</td>
+            </tr>`;
+        }).join("");
+    }
+
+    function renderizarPaginacao() {
+        if (!totalFiltrado) {
+            paginacao.classList.add("d-none");
+            return;
+        }
+        paginacao.classList.remove("d-none");
+        const inicio = (pagina - 1) * porPagina + 1;
+        const fim = Math.min(pagina * porPagina, totalFiltrado);
+        const numeros = [...new Set([1, pagina - 2, pagina - 1, pagina, pagina + 1, pagina + 2, totalPaginas])]
+            .filter((n) => n >= 1 && n <= totalPaginas).sort((a, b) => a - b);
+        let anterior = 0;
+        const botoes = numeros.map((n) => {
+            const reticencias = n - anterior > 1 ? '<li class="page-item disabled"><span class="page-link">…</span></li>' : "";
+            anterior = n;
+            return `${reticencias}<li class="page-item ${n === pagina ? "active" : ""}"><button type="button" class="page-link" data-pagina="${n}">${n}</button></li>`;
+        }).join("");
+        paginacao.innerHTML = `
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <span>${inicio.toLocaleString("pt-BR")}–${fim.toLocaleString("pt-BR")} de ${totalFiltrado.toLocaleString("pt-BR")}</span>
+                ${totalPaginas > 1 ? `<ul class="pagination pagination-sm mb-0">
+                    <li class="page-item ${pagina === 1 ? "disabled" : ""}"><button type="button" class="page-link" data-pagina="${pagina - 1}" aria-label="Anterior">‹</button></li>
+                    ${botoes}
+                    <li class="page-item ${pagina === totalPaginas ? "disabled" : ""}"><button type="button" class="page-link" data-pagina="${pagina + 1}" aria-label="Próxima">›</button></li>
+                </ul>` : ""}
+            </div>`;
+    }
+
+    async function carregar(novaPagina = 1) {
+        const minha = ++requisicaoAtual;
+        const p = parametros();
+        p.set("pagina", novaPagina);
+        atualizarExportar();
+        corpo.style.opacity = ".5";
+        try {
+            const resposta = await fetch(`${URL_CRUZAMENTO}?${p}`, { cache: "no-store" });
+            const dados = await resposta.json().catch(() => ({}));
+            if (minha !== requisicaoAtual) return;
+            if (!resposta.ok) throw new Error(dados.error || "Não foi possível carregar o cruzamento.");
+            pagina = dados.pagina;
+            totalPaginas = dados.total_paginas;
+            totalFiltrado = dados.total_filtrado;
+            porPagina = dados.por_pagina;
+            renderizarResumo(dados.resumo);
+            renderizarLinhas(dados.linhas);
+            renderizarPaginacao();
+        } catch (erro) {
+            if (minha !== requisicaoAtual) return;
+            corpo.innerHTML = `<tr><td colspan="10" class="text-center text-danger py-4"><i class="bi bi-exclamation-triangle"></i> ${escapar(erro.message)}</td></tr>`;
+        } finally {
+            if (minha === requisicaoAtual) corpo.style.opacity = "";
+        }
+    }
+
+    paginacao.addEventListener("click", (event) => {
+        const botao = event.target.closest("[data-pagina]");
+        if (!botao || botao.closest(".disabled, .active")) return;
+        carregar(Number(botao.dataset.pagina));
+    });
+    cartoes.addEventListener("click", (event) => {
+        const cartao = event.target.closest("[data-situacao]");
+        if (!cartao) return;
+        filtroSituacao.value = filtroSituacao.value === cartao.dataset.situacao ? "" : cartao.dataset.situacao;
+        carregar(1);
+    });
+    let espera = null;
+    busca.addEventListener("input", () => {
+        clearTimeout(espera);
+        espera = setTimeout(() => carregar(1), 350);
+    });
+    filtroSetor.addEventListener("change", () => carregar(1));
+    filtroSituacao.addEventListener("change", () => carregar(1));
+
+    // ---------- Importar saldo ----------
+    const form = document.getElementById("form-importar-saldo");
+    const arquivo = document.getElementById("arquivo-saldo");
+    const botao = document.getElementById("botao-importar-saldo");
+    const resultado = document.getElementById("resultado-importacao-saldo");
+    const elementoModal = document.getElementById("modal-importar-saldo");
+    elementoModal.addEventListener("show.bs.modal", () => {
+        form.reset();
+        arquivo.classList.remove("is-invalid");
+        resultado.innerHTML = "";
+    });
+    arquivo.addEventListener("change", () => arquivo.classList.remove("is-invalid"));
+
+    form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (!arquivo.files.length) {
+            arquivo.classList.add("is-invalid");
+            return;
+        }
+        const dadosForm = new FormData();
+        dadosForm.append("arquivo", arquivo.files[0]);
+        botao.disabled = true;
+        botao.querySelector(".spinner-border").classList.remove("d-none");
+        resultado.innerHTML = "";
+        try {
+            const resposta = await fetch(URL_IMPORTAR_SALDO, { method: "POST", headers: { "X-CSRFToken": csrf() }, body: dadosForm });
+            const dados = await resposta.json().catch(() => ({}));
+            if (!resposta.ok) {
+                resultado.innerHTML = `
+                    <div class="alert alert-danger mb-0">
+                        <div class="fw-semibold"><i class="bi bi-exclamation-triangle"></i> ${escapar(dados.error || "Não foi possível importar a planilha.")}</div>
+                        ${(dados.detalhes || []).length ? `<ul class="mb-0 mt-1 small">${dados.detalhes.map((d) => `<li>${escapar(d)}</li>`).join("")}</ul>` : ""}
+                    </div>`;
+                return;
+            }
+            bootstrap.Modal.getOrCreateInstance(elementoModal).hide();
+            document.getElementById("info-saldo").textContent =
+                `${dados.info.linhas} linhas · importado em ${dados.info.importado_em}${dados.info.importado_por ? ` por ${dados.info.importado_por}` : ""}`;
+            Swal.fire({
+                icon: "success",
+                title: `Saldo importado: ${dados.linhas.toLocaleString("pt-BR")} linha${dados.linhas === 1 ? "" : "s"}`,
+                html: `<ul class="text-start mb-0">
+                    ${dados.substituidos ? `<li>Substituiu o saldo anterior (${dados.substituidos.toLocaleString("pt-BR")} linhas)</li>` : ""}
+                    ${dados.somadas ? `<li><strong>${dados.somadas}</strong> linha${dados.somadas === 1 ? "" : "s"} com o mesmo almoxarifado + código + etapa foram somadas</li>` : ""}
+                    ${dados.almox_sem_lista.length ? `<li class="text-warning-emphasis">Almoxarifado${dados.almox_sem_lista.length === 1 ? "" : "s"} sem lista de contagem: <strong>${escapar(dados.almox_sem_lista.join(", "))}</strong></li>` : ""}
+                </ul>`,
+            });
+            carregar(1);
+        } catch (erro) {
+            resultado.innerHTML = '<div class="alert alert-danger mb-0">Falha de conexão ao enviar a planilha.</div>';
+        } finally {
+            botao.disabled = false;
+            botao.querySelector(".spinner-border").classList.add("d-none");
+        }
+    });
+
+    carregar(1);
+})();
+</script>

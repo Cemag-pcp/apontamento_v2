@@ -20,7 +20,8 @@ from django.views.decorators.http import require_POST
 from core.permissoes import tem_subacesso
 
 from .importacao import ErroImportacao, chave_item, ler_planilha_contagem
-from .models import CadastroInventario, Inventario, ItemContagem
+from .models import CadastroInventario, Inventario, ItemContagem, SaldoEstoque
+from .saldo import SITUACOES, cruzar, ler_planilha_saldo, resumo_cruzamento
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +35,7 @@ ABAS_INVENTARIO = {
     'geral': ('Visão geral', 'bi-house', 'inventario/abas/geral.html'),
     'cadastro': ('Cadastro', 'bi-person-lines-fill', 'inventario/abas/cadastro.html'),
     'contagem': ('Lista de contagem', 'bi-list-check', 'inventario/abas/contagem.html'),
+    'saldo': ('Saldo x Contagem', 'bi-arrow-left-right', 'inventario/abas/saldo.html'),
 }
 
 TAMANHO_MAXIMO_PLANILHA = 10 * 1024 * 1024  # 10 MB
@@ -292,6 +294,9 @@ def inventario_home(request):
     elif aba == 'contagem':
         # os itens vêm paginados pela API (contagem_itens); aqui só o resumo
         contexto['resumo_contagem'] = _resumo_contagem(inventario)
+    elif aba == 'saldo':
+        contexto['saldo_info'] = _info_saldo(inventario)
+        contexto['situacoes_saldo'] = list(SITUACOES.items())
     elif aba == 'geral':
         contexto['qrcode_contagem'] = _qrcode_svg(contexto['link_contagem'])
         contexto['progresso'] = _progresso_contagem(inventario)
@@ -639,6 +644,167 @@ def importar_contagem(request, inventario_id):
         'repetidas_exemplos': repetidas[:30],
         # a tela recarrega a página de itens pela API (lista grande pesa no JSON)
         'resumo': _resumo_contagem(inventario),
+    })
+
+
+# ---------------------------------------------------------------------------
+# Saldo do estoque (ERP) x contagem
+# ---------------------------------------------------------------------------
+
+def _info_saldo(inventario):
+    ultimo = inventario.saldos.select_related('importado_por').order_by('-importado_em').first()
+    return {
+        'linhas': inventario.saldos.count(),
+        'importado_em': localtime(ultimo.importado_em).strftime('%d/%m/%Y %H:%M') if ultimo else '',
+        'importado_por': ultimo.importado_por.username if ultimo and ultimo.importado_por else '',
+        'almoxarifados': sorted(set(inventario.saldos.values_list('setor', flat=True)), key=str.lower),
+    }
+
+
+@login_required
+@require_POST
+def importar_saldo(request, inventario_id):
+    """Planilha de saldo do ERP. Substitui o saldo anterior do inventário
+    (nada é gravado se a planilha tiver erro)."""
+    inventario = get_object_or_404(Inventario, pk=inventario_id)
+    negado = _negar_edicao(request.user, inventario)
+    if negado:
+        return negado
+    arquivo = request.FILES.get('arquivo')
+    if not arquivo:
+        return JsonResponse({'error': 'Selecione a planilha.'}, status=400)
+    if arquivo.size > TAMANHO_MAXIMO_PLANILHA:
+        return JsonResponse({'error': 'A planilha pode ter no máximo 10 MB.'}, status=400)
+    try:
+        linhas, somadas = ler_planilha_saldo(arquivo)
+    except ErroImportacao as erro:
+        return JsonResponse({'error': erro.mensagem, 'detalhes': erro.detalhes}, status=400)
+
+    # mesma grafia de almoxarifado que já existe no inventário
+    grafia = {
+        s.lower(): s for s in set(inventario.itens_contagem.values_list('setor', flat=True))
+        | set(inventario.cadastros.values_list('setor', flat=True))
+    }
+    sem_lista = set()
+    for linha in linhas:
+        existente = grafia.get(linha['setor'].lower())
+        if existente:
+            linha['setor'] = existente
+        else:
+            sem_lista.add(linha['setor'])
+
+    with transaction.atomic():
+        apagados, _ = inventario.saldos.all().delete()
+        SaldoEstoque.objects.bulk_create(
+            [SaldoEstoque(inventario=inventario, importado_por=request.user, **linha) for linha in linhas],
+            batch_size=1000,
+        )
+    return JsonResponse({
+        'linhas': len(linhas),
+        'somadas': somadas,
+        'substituidos': apagados,
+        'almox_sem_lista': sorted(sem_lista, key=str.lower),
+        'info': _info_saldo(inventario),
+    })
+
+
+def _texto_decimal(valor, casas=3):
+    if valor is None:
+        return None
+    return f'{valor.quantize(Decimal(1).scaleb(-casas)).normalize():f}'
+
+
+def _serializar_cruzamento(dados):
+    return {
+        'setor': dados['setor'],
+        'codigo': dados['codigo'],
+        'descricao': dados['descricao'],
+        'etapa': dados['etapa'],
+        'unidade': dados['unidade'],
+        'classe': dados['classe'],
+        'saldo': _texto_decimal(dados['saldo']),
+        'contado': _texto_decimal(dados['contado']),
+        'diferenca': _texto_decimal(dados['diferenca']),
+        'custo_medio': _texto_decimal(dados['custo_medio'], 6),
+        'valor_diferenca': _texto_decimal(dados['valor_diferenca'], 2),
+        'situacao': dados['situacao'],
+        'situacao_display': SITUACOES[dados['situacao']],
+        'listas': dados['listas'],
+        'linhas_lista': dados['linhas_lista'],
+        'linhas_contadas': dados['linhas_contadas'],
+    }
+
+
+def _filtrar_cruzamento(linhas, params):
+    setor = (params.get('setor') or '').strip()
+    situacao = params.get('situacao') or ''
+    palavras = [p.lower() for p in (params.get('busca') or '').split()[:8]]
+    resultado = []
+    for dados in linhas:
+        if setor and dados['setor'] != setor:
+            continue
+        if situacao and dados['situacao'] != situacao:
+            continue
+        if palavras:
+            texto = ' '.join((dados['setor'], dados['codigo'], dados['descricao'], dados['etapa'], dados['classe'], *dados['listas'])).lower()
+            if not all(p in texto for p in palavras):
+                continue
+        resultado.append(dados)
+    return resultado
+
+
+@login_required
+@require_GET
+def cruzamento_saldo(request, inventario_id):
+    """Saldo do ERP x contagem, paginado (?pagina, ?setor, ?situacao,
+    ?busca). ?formato=csv baixa o filtro inteiro."""
+    if not tem_acesso_inventario(request.user):
+        return JsonResponse({'error': 'Sem permissão.'}, status=403)
+    inventario = get_object_or_404(Inventario, pk=inventario_id)
+    linhas = cruzar(inventario)
+    filtradas = _filtrar_cruzamento(linhas, request.GET)
+
+    if request.GET.get('formato') == 'csv':
+        import csv
+        from django.http import HttpResponse
+        resposta = HttpResponse(content_type='text/csv; charset=utf-8')
+        nome = re.sub(r'[^\w-]+', '_', inventario.nome)
+        resposta['Content-Disposition'] = f'attachment; filename="saldo_x_contagem_{nome}.csv"'
+        resposta.write('\ufeff')  # BOM: Excel em português abre com acentos
+        escritor = csv.writer(resposta, delimiter=';')
+        escritor.writerow([
+            'Almoxarifado', 'Código', 'Descrição', 'Etapa', 'Unid.', 'Classe', 'Saldo ERP', 'Contado',
+            'Diferença', 'Custo médio', 'Valor da diferença', 'Situação', 'Listas',
+        ])
+        br = lambda v: (v or '').replace('.', ',')
+        for d in map(_serializar_cruzamento, filtradas):
+            escritor.writerow([
+                d['setor'], d['codigo'], d['descricao'], d['etapa'], d['unidade'], d['classe'],
+                br(d['saldo']), br(d['contado']), br(d['diferenca']), br(d['custo_medio']),
+                br(d['valor_diferenca']), d['situacao_display'], ' | '.join(d['listas']),
+            ])
+        return resposta
+
+    try:
+        por_pagina = min(max(int(request.GET.get('por_pagina', POR_PAGINA_CONTAGEM)), 10), 500)
+    except ValueError:
+        por_pagina = POR_PAGINA_CONTAGEM
+    paginador = Paginator(filtradas, por_pagina)
+    pagina = paginador.get_page(request.GET.get('pagina') or 1)
+    resumo = resumo_cruzamento(linhas)
+    return JsonResponse({
+        'linhas': [_serializar_cruzamento(d) for d in pagina.object_list],
+        'pagina': pagina.number,
+        'total_paginas': paginador.num_pages,
+        'total_filtrado': paginador.count,
+        'por_pagina': por_pagina,
+        'resumo': {
+            'total': resumo['total'],
+            'por_situacao': resumo['por_situacao'],
+            'valor_sobra': _texto_decimal(resumo['valor_sobra'], 2),
+            'valor_falta': _texto_decimal(resumo['valor_falta'], 2),
+            'setores': sorted({d['setor'] for d in linhas}, key=str.lower),
+        },
     })
 
 
