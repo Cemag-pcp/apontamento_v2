@@ -147,3 +147,41 @@ class ItemContagem(models.Model):
 
     def __str__(self):
         return f'{self.setor} / {self.celula} / {self.codigo}'
+
+
+class SaldoEstoque(models.Model):
+    """Saldo real do estoque (planilha do ERP) importado para o inventário,
+    para cruzar com o que foi contado. Cada importação substitui o saldo
+    anterior do inventário.
+
+    Planilha: Depósito - Almoxarifado | Classe Recursos | Recursos (Código -
+    Descrição) | Unid. Medida | Etapa | Saldo | Custo Total | Custo Médio.
+    O cruzamento com a contagem é por almoxarifado + código + etapa."""
+
+    inventario = models.ForeignKey(Inventario, on_delete=models.CASCADE, related_name='saldos')
+    setor = models.CharField('Almoxarifado', max_length=100)
+    classe = models.CharField(max_length=120, blank=True, default='')
+    codigo = models.CharField(max_length=60)
+    descricao = models.CharField(max_length=255, blank=True, default='')
+    unidade = models.CharField(max_length=20, blank=True, default='')
+    etapa = models.CharField(max_length=100, blank=True, default='')
+    saldo = models.DecimalField(max_digits=16, decimal_places=4, default=0)
+    custo_total = models.DecimalField(max_digits=18, decimal_places=6, null=True, blank=True)
+    custo_medio = models.DecimalField(max_digits=18, decimal_places=6, null=True, blank=True)
+    importado_por = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='saldos_estoque_importados',
+    )
+    importado_em = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['setor', 'codigo', 'etapa']
+        verbose_name = 'Saldo do estoque (ERP)'
+        verbose_name_plural = 'Saldos do estoque (ERP)'
+        indexes = [models.Index(fields=['inventario', 'setor', 'codigo'], name='inv_saldo_setor_codigo_idx')]
+
+    def __str__(self):
+        return f'{self.setor} / {self.codigo} / {self.saldo}'

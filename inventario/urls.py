@@ -17,6 +17,8 @@ urlpatterns = [
     path('api/<int:inventario_id>/contagem/importar/', views.importar_contagem, name='importar_contagem'),
     path('api/<int:inventario_id>/contagem/limpar/', views.limpar_contagem, name='limpar_contagem'),
     path('api/<int:inventario_id>/contagem/itens/', views.contagem_itens, name='contagem_itens'),
+    path('api/<int:inventario_id>/saldo/importar/', views.importar_saldo, name='importar_saldo'),
+    path('api/<int:inventario_id>/saldo/cruzamento/', views.cruzamento_saldo, name='cruzamento_saldo'),
     path('api/<int:inventario_id>/status/', views.alterar_status, name='alterar_status'),
     path('api/<int:inventario_id>/contagem/recontagem/', views.alterar_recontagem, name='alterar_recontagem'),
 

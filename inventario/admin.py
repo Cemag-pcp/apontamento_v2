@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import CadastroInventario, Inventario, ItemContagem
+from .models import CadastroInventario, Inventario, ItemContagem, SaldoEstoque
 
 
 @admin.register(Inventario)
@@ -22,3 +22,10 @@ class ItemContagemAdmin(admin.ModelAdmin):
     list_display = ('inventario', 'setor', 'celula', 'codigo', 'descricao', 'importado_em')
     list_filter = ('inventario',)
     search_fields = ('setor', 'celula', 'codigo', 'descricao')
+
+
+@admin.register(SaldoEstoque)
+class SaldoEstoqueAdmin(admin.ModelAdmin):
+    list_display = ('inventario', 'setor', 'codigo', 'descricao', 'etapa', 'saldo', 'custo_medio', 'importado_em')
+    list_filter = ('inventario', 'setor')
+    search_fields = ('setor', 'codigo', 'descricao', 'etapa')
