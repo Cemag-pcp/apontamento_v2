@@ -112,15 +112,17 @@
         /* Elimina qualquer margin-left no content */
         #layoutSidenav #layoutSidenav_content,
         .sb-sidenav-toggled #layoutSidenav #layoutSidenav_content { margin-left: 0 !important; }
-        /* Cria contexto de contenção para table-responsive funcionar */
-        #layoutSidenav #layoutSidenav_content { overflow-x: hidden; }
-        #layoutSidenav_content > main { min-width: 0; overflow-x: hidden; }
+        /* Corta o que vaza para os lados. "clip" e não "hidden": overflow-x
+           hidden força overflow-y auto e cria uma 2ª barra de rolagem
+           vertical dentro da página (além da do navegador). */
+        #layoutSidenav #layoutSidenav_content { overflow-x: clip; }
+        #layoutSidenav_content > main { min-width: 0; overflow-x: clip; }
         /* Elimina overlay ::before do SB Admin apenas no desktop */
         @media (min-width: 992px) {
             .sb-sidenav-toggled #layoutSidenav #layoutSidenav_content::before { display: none !important; }
         }
 
-        #layoutSidenav { overflow-x: hidden; }
+        #layoutSidenav { overflow-x: clip; }
 
         @media (min-width: 992px) {
             #layoutSidenav #layoutSidenav_content { padding-left: 186px !important; }
