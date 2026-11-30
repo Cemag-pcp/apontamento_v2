@@ -16,7 +16,24 @@ const Toast = Swal.mixin({
 });
 
 const LINHAS_PADRAO_MEDICAO = 5;
+// Até 3 peças: uma linha de medição por peça, fixa. Acima disso começa com 3
+// e o usuário controla (+/-), até a quantidade de peças.
+const LINHAS_FIXAS_ATE = 3;
 let linhasMedicaoSolicitadas = LINHAS_PADRAO_MEDICAO;
+let qtdPecasInspecao = null; // quantidade da ordem; null = desconhecida
+
+function limitesLinhasMedicao() {
+    const qtd = qtdPecasInspecao;
+    if (!Number.isInteger(qtd) || qtd <= 0) return { min: 1, max: Infinity, padrao: LINHAS_PADRAO_MEDICAO };
+    if (qtd <= LINHAS_FIXAS_ATE) return { min: qtd, max: qtd, padrao: qtd };
+    return { min: 1, max: qtd, padrao: LINHAS_FIXAS_ATE };
+}
+
+function definirQtdPecasInspecao(qtd) {
+    const numero = parseInt(qtd, 10);
+    qtdPecasInspecao = Number.isInteger(numero) && numero > 0 ? numero : null;
+    linhasMedicaoSolicitadas = limitesLinhasMedicao().padrao;
+}
 
 function getTabelaMedicaoBody() {
     return document.querySelector("#sectionMedicaoTec table tbody");
@@ -85,17 +102,20 @@ function garantirQuantidadeLinhasMedicao(quantidade) {
 function atualizarContadorLinhasMedicao(linhasVisiveis) {
     const contador = document.getElementById("contadorLinhasMedicao");
     if (contador) {
-        contador.textContent = `${linhasVisiveis} linha(s)`;
+        contador.textContent = `${linhasVisiveis} peça(s)`;
     }
 }
 
 function adicionarLinhaMedicao() {
+    if (linhasMedicaoSolicitadas >= limitesLinhasMedicao().max) {
+        return;
+    }
     linhasMedicaoSolicitadas += 1;
     controlarLinhasTabela();
 }
 
 function removerLinhaMedicao() {
-    if (linhasMedicaoSolicitadas <= 1) {
+    if (linhasMedicaoSolicitadas <= limitesLinhasMedicao().min) {
         return;
     }
 
@@ -310,7 +330,9 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 
 function controlarLinhasTabela() { 
-    const linhasExibidas = Math.max(1, linhasMedicaoSolicitadas);
+    const limites = limitesLinhasMedicao();
+    const linhasExibidas = Math.min(limites.max, Math.max(limites.min, linhasMedicaoSolicitadas));
+    linhasMedicaoSolicitadas = linhasExibidas;
     garantirQuantidadeLinhasMedicao(linhasExibidas);
 
     const linhas = getLinhasMedicao();
@@ -329,7 +351,11 @@ function controlarLinhasTabela() {
 
     const btnRemoverLinha = document.getElementById("btnRemoverLinhaMedicao");
     if (btnRemoverLinha) {
-        btnRemoverLinha.disabled = linhasExibidas <= 1;
+        btnRemoverLinha.disabled = linhasExibidas <= limites.min;
+    }
+    const btnAdicionarLinha = document.getElementById("btnAdicionarLinhaMedicao");
+    if (btnAdicionarLinha) {
+        btnAdicionarLinha.disabled = linhasExibidas >= limites.max;
     }
 
     updateConformityCounts();
@@ -399,6 +425,7 @@ async function preencherCausas_1() {
 
 // Função para resetar o modal
 function resetModal() {
+    limparCamposFaltando();
     // Limpa os campos de texto
     document.getElementById('inspectionForm').reset();
 
@@ -435,7 +462,7 @@ function resetModal() {
         statusBadge.className = 'badge bg-secondary text-dark';
     }
 
-    linhasMedicaoSolicitadas = LINHAS_PADRAO_MEDICAO;
+    linhasMedicaoSolicitadas = limitesLinhasMedicao().padrao;
     controlarLinhasTabela();
 }
 
@@ -678,12 +705,87 @@ function getSelectedCauses(itemId) {
     return selectedCauses;
 }
 
+// ---------------------------------------------------------------------------
+// Campos que faltam: piscam em vermelho até o operador mexer neles
+// ---------------------------------------------------------------------------
+(function injetarEstiloCampoFaltando() {
+    if (document.getElementById("estilo-campo-faltando")) return;
+    const estilo = document.createElement("style");
+    estilo.id = "estilo-campo-faltando";
+    estilo.textContent = `
+        @keyframes piscaCampoFaltando {
+            0%, 100% { box-shadow: 0 0 0 .22rem rgba(220, 53, 69, .9); background-color: #f8d7da; }
+            50% { box-shadow: 0 0 0 .22rem rgba(220, 53, 69, 0); background-color: transparent; }
+        }
+        .campo-faltando {
+            animation: piscaCampoFaltando 1s ease-in-out infinite;
+            border-color: #dc3545 !important;
+            border-radius: .375rem;
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .campo-faltando { animation: none; box-shadow: 0 0 0 .22rem rgba(220, 53, 69, .9); background-color: #f8d7da; }
+        }
+    `;
+    document.head.appendChild(estilo);
+})();
+
+function limparCamposFaltando() {
+    document.querySelectorAll("#inspectionModal .campo-faltando").forEach((el) => el.classList.remove("campo-faltando"));
+}
+
+// Um grupo pisca junto e para junto: ao digitar/marcar em qualquer um deles
+// (ex.: um dos 4 valores da linha, ou Conforme/Não conforme).
+function marcarGrupoFaltando(elementos) {
+    const lista = (Array.isArray(elementos) ? elementos : [elementos]).filter(Boolean);
+    const parar = () => lista.forEach((el) => {
+        el.classList.remove("campo-faltando");
+        el.removeEventListener("input", parar);
+        el.removeEventListener("change", parar);
+    });
+    lista.forEach((el) => {
+        el.classList.add("campo-faltando");
+        el.addEventListener("input", parar);
+        el.addEventListener("change", parar);
+    });
+    return lista;
+}
+
+// Destaca um grupo e rola até o primeiro campo.
+function destacarCamposFaltando(elementos) {
+    const lista = marcarGrupoFaltando(elementos);
+    rolarAteCampo(lista[0]);
+}
+
+function rolarAteCampo(el) {
+    if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+// Uma linha de medição: os 4 valores (se nenhum preenchido) e/ou as células
+// de conformidade (se nenhuma marcada). Ao preencher a linha, tudo dela para.
+function destacarLinhaMedicao(numeroLinha, faltaValor, faltaConformidade) {
+    const alvos = [];
+    if (faltaValor) {
+        const valores = [1, 2, 3, 4].map((j) => document.getElementById(`valor${numeroLinha}_${j}`));
+        alvos.push(...marcarGrupoFaltando(valores));
+    }
+    if (faltaConformidade) {
+        const celulas = ["conforming", "nonConforming"].map((prefixo) => {
+            const radio = document.getElementById(`${prefixo}${numeroLinha}`);
+            return radio && radio.closest("td");
+        });
+        alvos.push(...marcarGrupoFaltando(celulas));
+    }
+    return alvos;
+}
+
 // Função para validar o formulário antes do envio
 function validarFormulario() {
+    limparCamposFaltando();
 
     // Validacao de inspetor
     const inspetor = document.getElementById('inspetor').value;
     if (inspetor === '') {
+        destacarCamposFaltando(document.getElementById('inspetor'));
         Toast.fire({
             icon: "error",
             title: "Por favor, informe o nome do inspetor."
@@ -691,13 +793,32 @@ function validarFormulario() {
         return false;
     }
 
-    // 1. Validação de peças mortas
+    // 1. Validação de peças mortas: as duas perguntas precisam de resposta
+    // (não vêm mais preenchidas, para o operador não pular a etapa)
+    const faltaRespostaPecaMorta = !document.querySelector('input[name="pecaMorta"]:checked');
+    const campoMortaInicio = document.getElementById("qtdMortaInicioOperacao");
+    const valorMortaInicio = campoMortaInicio.value.trim();
+    const faltaMortaInicio = valorMortaInicio === "" || !(parseInt(valorMortaInicio, 10) >= 0);
+    if (faltaRespostaPecaMorta || faltaMortaInicio) {
+        const alvos = [];
+        if (faltaRespostaPecaMorta) alvos.push(...marcarGrupoFaltando(document.getElementById("respostaPecaMorta")));
+        if (faltaMortaInicio) alvos.push(...marcarGrupoFaltando(campoMortaInicio));
+        rolarAteCampo(alvos[0]);
+        Toast.fire({
+            icon: "error",
+            title: faltaRespostaPecaMorta
+                ? "Responda se houve não conformidade no processo anterior (Sim ou Não)."
+                : "Informe a quantidade de peças mortas no início da operação (0 se nenhuma)."
+        });
+        return false;
+    }
     const pecaMortaSim = document.getElementById("pecaMortaSim").checked;
     if (pecaMortaSim) {
         const quantidade = parseInt(document.getElementById("numPecaDefeituosa").value);
         const causasSelecionadas = document.querySelectorAll("#causasPecaMorta .causa-checkbox:checked").length;
 
         if (!quantidade || quantidade <= 0) {
+            destacarCamposFaltando(document.getElementById("numPecaDefeituosa"));
             Toast.fire({
                 icon: "error",
                 title: "Por favor, informe a quantidade de peças mortas."
@@ -706,6 +827,7 @@ function validarFormulario() {
         }
 
         if (causasSelecionadas === 0) {
+            destacarCamposFaltando(document.getElementById("causasPecaMorta"));
             Toast.fire({
                 icon: "error",
                 title: "Por favor, selecione pelo menos uma causa para as peças mortas."
@@ -719,6 +841,8 @@ function validarFormulario() {
     let linhasObrigatorias = linhasVisiveis.length;
     let linhasPreenchidas = 0;
     let somaQuantidadeNaoConforme = 0;
+    const alvosMedicao = [];
+    let primeiraLinhaIncompleta = null;
 
     for (let i = 0; i < linhasVisiveis.length; i++) {
         const numeroLinha = parseInt(linhasVisiveis[i].id.replace("linhaMedicao", ""), 10);
@@ -749,15 +873,19 @@ function validarFormulario() {
             linhasPreenchidas++;
         }
 
-        // Verificar se a linha obrigatória não está preenchida corretamente
+        // Linha obrigatória incompleta: marca o que falta nela
         if ((i + 1) <= linhasObrigatorias && !linhaPreenchida) {
-            Toast.fire({
-                icon: "error",
-                title: `Por favor, preencha pelo menos um campo e marque conformidade na linha ${numeroLinha} da tabela de medições técnicas.`
-            });
-
-            return false;
+            alvosMedicao.push(...destacarLinhaMedicao(numeroLinha, !algumCampoPreenchido, !(conformeMarcado || naoConformeMarcado)));
+            if (primeiraLinhaIncompleta === null) primeiraLinhaIncompleta = numeroLinha;
         }
+    }
+    if (primeiraLinhaIncompleta !== null) {
+        rolarAteCampo(alvosMedicao[0]);
+        Toast.fire({
+            icon: "error",
+            title: `Por favor, preencha pelo menos um campo e marque conformidade nas linhas em vermelho da tabela de medições técnicas (a partir da linha ${primeiraLinhaIncompleta}).`
+        });
+        return false;
     }
     // Verifica se o número de linhas preenchidas é suficiente
     if (linhasPreenchidas < linhasObrigatorias) {
@@ -771,6 +899,7 @@ function validarFormulario() {
     // 3. Validação inspeção 100%
     const inspecao_total = document.getElementById("inspecao_total").value;
     if (inspecao_total === '') {
+        destacarCamposFaltando(document.getElementById("inspecao_total"));
         Toast.fire({
             icon: "error",
             title: `Por favor, informe se será necessário inspeção 100%.`
@@ -782,6 +911,12 @@ function validarFormulario() {
     const conformidadeMarcada = document.querySelectorAll('[name^="conformity"]:checked').length;
 
     if (conformidadeMarcada === 0) {
+        // marcar qualquer uma resolve: todas as células formam um grupo só
+        const celulas = [];
+        getLinhasMedicaoVisiveis().forEach((linha) => {
+            linha.querySelectorAll(".conformity-radio").forEach((radio) => celulas.push(radio.closest("td")));
+        });
+        destacarCamposFaltando(celulas);
         Toast.fire({
             icon: "error",
             title: `Por favor, marque pelo menos uma opção de conformidade (Conforme ou Não Conforme).`
@@ -802,6 +937,7 @@ function validarFormulario() {
 
         if (somaQuantidadeNaoConforme > 0){
             if (!quantidade || quantidade <= 0) {
+                destacarCamposFaltando(document.getElementById(`quantidadeAfetada${id}`));
                 Toast.fire({
                     icon: "error",
                     title: `Por favor, informe a quantidade afetada para a não conformidade #${id}.`
@@ -810,6 +946,7 @@ function validarFormulario() {
             }
 
             if (causasSelecionadas === 0) {
+                destacarCamposFaltando(document.getElementById(`causasContainer${id}`));
                 Toast.fire({
                     icon: "error",
                     title: `Por favor, selecione pelo menos uma causa para a não conformidade #${id}.`
@@ -819,6 +956,7 @@ function validarFormulario() {
             }
 
             if (destinoSelecionado === '') {
+                destacarCamposFaltando(document.getElementById(`destino${id}`));
                 Toast.fire({
                     icon: "error",
                     title: `Por favor, selecione o destino correto para a não conformidade #${id}.`
@@ -835,6 +973,7 @@ function validarFormulario() {
     const totalNaoConformidade = somaQuantidadeNaoConforme;
 
     if (totalNaoConformidade > 0 && totalNaoConformidade !== somaQuantidadesAfetadas) {
+        destacarCamposFaltando(Array.from(document.querySelectorAll('.non-conformity-item input[id^="quantidadeAfetada"]')));
         Toast.fire({
             icon: "error",
             title: `A soma da quantidade de não conformidades tem que ser igual a soma das quantidades afetadas`
@@ -963,6 +1102,7 @@ function abrirModalInspecaoEstamparia(dados) {
     modalInspecao.querySelector('#conjuntoName').disabled = true;
 
     modalInspecao.querySelector('#numPecaDefeituosa').removeAttribute("max");
+    definirQtdPecasInspecao(dados.qtd);
     controlarLinhasTabela();
     resetInspetorSelect();
     carregarRascunhoParcialInspecao(dados.id);
