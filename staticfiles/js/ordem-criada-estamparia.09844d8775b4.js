@@ -505,6 +505,12 @@ export function carregarOrdensIniciadas(container, filtros = {}) {
                 }
             }
 
+            // Ordem que saiu da coluna (finalizada, interrompida...) também é
+            // mudança: sem isso o card dela ficava na tela.
+            if (Object.keys(cardsAtuais).length !== data.ordens.length) {
+                houveMudanca = true;
+            }
+
             // 3. Se não mudou nada, sai
             if (!houveMudanca) return;
 
@@ -671,6 +677,12 @@ export function carregarOrdensInterrompidas(container, filtros = {}) {
                 }
             }
 
+            // Ordem que saiu da coluna (finalizada, interrompida...) também é
+            // mudança: sem isso o card dela ficava na tela.
+            if (Object.keys(cardsAtuais).length !== data.ordens.length) {
+                houveMudanca = true;
+            }
+
             // 3. Se não mudou nada, sai
             if (!houveMudanca) return;
 
@@ -805,6 +817,12 @@ export function carregarOrdensAgProProcesso(container, filtros = {}) {
                     houveMudanca = true;
                     break;
                 }
+            }
+
+            // Ordem que saiu da coluna (finalizada, interrompida...) também é
+            // mudança: sem isso o card dela ficava na tela.
+            if (Object.keys(cardsAtuais).length !== data.ordens.length) {
+                houveMudanca = true;
             }
 
             // 3. Se não mudou nada, sai

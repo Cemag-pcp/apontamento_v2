@@ -178,13 +178,13 @@ function enviarDadosInspecao() {
         },
         body: formData
     })
-    .then(response => {
-        return response.json().then(data => {
-            if (!response.ok) {
-                throw new Error(data.error || `Erro na requisicao HTTP. Status: ${response.status}`);
-            }
-            return data;
-        });
+    .then(async (response) => {
+        // erro do servidor pode vir como página HTML: não tenta ler como JSON
+        const data = await response.json().catch(() => null);
+        if (!response.ok || !data) {
+            throw new Error((data && data.error) || `Não foi possível gravar a inspeção (erro ${response.status} no servidor). Tente de novo.`);
+        }
+        return data;
     })
     .then(data => {
         if (typeof limparRascunhoParcialInspecao === "function") {
