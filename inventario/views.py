@@ -21,7 +21,7 @@ from core.permissoes import tem_subacesso
 
 from .importacao import ErroImportacao, chave_item, ler_planilha_contagem
 from .models import CadastroInventario, Inventario, ItemContagem, SaldoEstoque
-from .saldo import SITUACOES, cruzar, ler_planilha_saldo, resumo_cruzamento
+from .saldo import SITUACOES, cruzar, ler_planilha_saldo, por_local, resumo_cruzamento
 
 logger = logging.getLogger(__name__)
 
@@ -732,6 +732,12 @@ def _serializar_cruzamento(dados):
         'listas': dados['listas'],
         'linhas_lista': dados['linhas_lista'],
         'linhas_contadas': dados['linhas_contadas'],
+        # linha por local: o contado é o do local; saldo/diferença são do item
+        'local': dados['local'],
+        'total_locais': dados['total_locais'],
+        'contado_local': _texto_decimal(dados['contado_local']),
+        'linhas_local': dados['linhas_local'],
+        'contadas_local': dados['contadas_local'],
     }
 
 
@@ -746,7 +752,7 @@ def _filtrar_cruzamento(linhas, params):
         if situacao and dados['situacao'] != situacao:
             continue
         if palavras:
-            texto = ' '.join((dados['setor'], dados['codigo'], dados['descricao'], dados['etapa'], dados['classe'], *dados['listas'])).lower()
+            texto = ' '.join((dados['setor'], dados['codigo'], dados['descricao'], dados['etapa'], dados['classe'], dados['local'])).lower()
             if not all(p in texto for p in palavras):
                 continue
         resultado.append(dados)
@@ -761,8 +767,8 @@ def cruzamento_saldo(request, inventario_id):
     if not tem_acesso_inventario(request.user):
         return JsonResponse({'error': 'Sem permissão.'}, status=403)
     inventario = get_object_or_404(Inventario, pk=inventario_id)
-    linhas = cruzar(inventario)
-    filtradas = _filtrar_cruzamento(linhas, request.GET)
+    linhas = cruzar(inventario)  # uma por item (almox + código + etapa)
+    filtradas = _filtrar_cruzamento(por_local(linhas), request.GET)
 
     if request.GET.get('formato') == 'csv':
         import csv
@@ -773,15 +779,16 @@ def cruzamento_saldo(request, inventario_id):
         resposta.write('\ufeff')  # BOM: Excel em português abre com acentos
         escritor = csv.writer(resposta, delimiter=';')
         escritor.writerow([
-            'Almoxarifado', 'Código', 'Descrição', 'Etapa', 'Unid.', 'Classe', 'Saldo ERP', 'Contado',
-            'Diferença', 'Custo médio', 'Valor da diferença', 'Situação', 'Listas',
+            'Almoxarifado', 'Lista (local)', 'Código', 'Descrição', 'Etapa', 'Unid.', 'Classe',
+            'Contado no local', 'Locais do item', 'Saldo ERP (item)', 'Contado (item)',
+            'Diferença (item)', 'Custo médio', 'Valor da diferença (item)', 'Situação',
         ])
         br = lambda v: (v or '').replace('.', ',')
         for d in map(_serializar_cruzamento, filtradas):
             escritor.writerow([
-                d['setor'], d['codigo'], d['descricao'], d['etapa'], d['unidade'], d['classe'],
-                br(d['saldo']), br(d['contado']), br(d['diferenca']), br(d['custo_medio']),
-                br(d['valor_diferenca']), d['situacao_display'], ' | '.join(d['listas']),
+                d['setor'], d['local'], d['codigo'], d['descricao'], d['etapa'], d['unidade'], d['classe'],
+                br(d['contado_local']), d['total_locais'], br(d['saldo']), br(d['contado']),
+                br(d['diferenca']), br(d['custo_medio']), br(d['valor_diferenca']), d['situacao_display'],
             ])
         return resposta
 

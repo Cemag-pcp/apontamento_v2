@@ -193,6 +193,9 @@ def cruzar(inventario):
                 'descricao': '', 'unidade': '', 'classe': '',
                 'saldo': None, 'custo_medio': None, 'custo_total': None,
                 'contado': Decimal(0), 'linhas_lista': 0, 'linhas_contadas': 0, 'listas': [],
+                # lista (local) -> contado nela; o mesmo código pode estar em
+                # mais de um local do almoxarifado
+                'locais': OrderedDict(),
             }
         return linhas[chave]
 
@@ -216,10 +219,14 @@ def cruzar(inventario):
         lista = 'Fora da lista' if item['fora_da_lista'] else item['celula']
         if lista not in dados['listas']:
             dados['listas'].append(lista)
+        local = dados['locais'].setdefault(lista, {'linhas': 0, 'contadas': 0, 'contado': Decimal(0)})
+        local['linhas'] += 1
         valor = _valor_contado(item)
         if valor is not None:
             dados['linhas_contadas'] += 1
             dados['contado'] += valor
+            local['contadas'] += 1
+            local['contado'] += valor
 
     resultado = []
     for dados in linhas.values():
@@ -248,6 +255,27 @@ def cruzar(inventario):
         )
         resultado.append(dados)
     resultado.sort(key=lambda d: (d['setor'].lower(), d['codigo'].lower(), d['etapa'].lower()))
+    return resultado
+
+
+def por_local(linhas):
+    """Uma linha por local (lista) de cada item: o contado é o do local; o
+    saldo do ERP, a diferença e a situação continuam sendo do item (soma dos
+    locais) e se repetem nas linhas do mesmo item. Item só no ERP (fora das
+    listas) fica numa linha sem local."""
+    resultado = []
+    for dados in linhas:
+        locais = dados['locais'] or {'': None}
+        for lista, local in locais.items():
+            linha = dict(dados)
+            linha.update(
+                local=lista,
+                total_locais=len(dados['locais']),
+                contado_local=(local['contado'] if local and local['contadas'] else None),
+                linhas_local=local['linhas'] if local else 0,
+                contadas_local=local['contadas'] if local else 0,
+            )
+            resultado.append(linha)
     return resultado
 
 
