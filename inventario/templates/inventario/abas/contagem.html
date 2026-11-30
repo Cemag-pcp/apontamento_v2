@@ -15,7 +15,8 @@
                         </button>
                     </div>
                     <div class="form-text">
-                        Colunas: <strong>Almoxarifado | Lista | Código | Descrição</strong> (Setor | Célula também é aceito). Cada almoxarifado + lista novo entra no Cadastro como
+                        Colunas: <strong>Lista | Almoxarifado | Código | Descrição | Etapa | Subdivisão</strong>. Lista pode ser o nome ou o nº cadastrado (ex.: 21);
+                        Etapa e Subdivisão são opcionais, e o mesmo código pode se repetir em subdivisões diferentes. Cada almoxarifado + lista novo entra no Cadastro como
                         <span class="badge bg-warning text-dark">Pendente</span>, faltando só o líder.
                         Itens que já estão na lista têm a descrição atualizada; nada é apagado. Se alguma linha tiver erro, nada é importado.
                     </div>
@@ -109,7 +110,7 @@
                 <option value="recontados">Recontados</option>
                 <option value="divergentes">Recontagem divergente</option>
             </select>
-            <input type="search" class="form-control form-control-sm" id="busca-contagem" placeholder="Buscar lista, código ou descrição" style="max-width: 280px;">
+            <input type="search" class="form-control form-control-sm" id="busca-contagem" placeholder="Buscar lista, código, descrição ou subdivisão" style="max-width: 280px;">
             {% if pode_editar %}
             <button type="button" class="btn btn-sm btn-outline-danger" id="limpar-contagem" title="Apagar a lista de contagem">
                 <i class="bi bi-trash"></i> Limpar lista
@@ -248,7 +249,7 @@
         const visiveis = itens.filter((i) =>
             (!setor || i.setor === setor) &&
             (!situacao || FILTROS[situacao](i)) &&
-            (!termo || normalizar(`${i.setor} ${i.celula} ${i.codigo} ${i.descricao} ${i.observacao}`).includes(termo)));
+            (!termo || normalizar(`${i.setor} ${i.celula} ${i.codigo} ${i.descricao} ${i.etapa} ${i.subdivisao} ${i.observacao}`).includes(termo)));
         visiveisAtuais = visiveis;
         const pendentesRecontagem = itens.filter(recontarPendente).length;
         document.getElementById("total-recontagem-contagem").textContent = pendentesRecontagem ? `${pendentesRecontagem} para recontar` : "";
@@ -275,7 +276,8 @@
                     ? `<span class="badge bg-info text-dark">Fora da lista</span>
                        ${i.foto ? `<a href="${escapar(i.foto)}" target="_blank" rel="noopener" class="ms-1 small" title="Ver foto"><i class="bi bi-camera"></i> foto</a>` : ""}
                        <div class="small text-muted"><i class="bi bi-geo-alt"></i> ${escapar(i.observacao)}</div>`
-                    : escapar(i.celula)}</td>
+                    : `${escapar(i.celula)}${(i.etapa || i.subdivisao)
+                        ? `<div class="small text-muted">${escapar([i.etapa && `Etapa ${i.etapa}`, i.subdivisao].filter(Boolean).join(" · "))}</div>` : ""}`}</td>
                 <td class="text-nowrap">${escapar(i.codigo)}</td>
                 <td>${escapar(i.descricao)}</td>
                 <td class="text-end fw-semibold">${i.quantidade !== null ? formatar(i.quantidade) : '<span class="text-muted fw-normal">—</span>'}</td>
@@ -442,7 +444,7 @@
 
     document.getElementById("baixar-modelo-contagem").addEventListener("click", () => {
         // ";" e BOM para o Excel em português abrir já separado e com acentos
-        const conteudo = "﻿Almoxarifado;Lista;Código;Descrição\r\nAlmox Mont Carretas;MONT - CHASSI;123456;Exemplo de peça\r\n";
+        const conteudo = "﻿Lista;Almoxarifado;Código;Descrição;Etapa;Subdivisão\r\n21;Almox Prod Especiais;035378;Exemplo de peça;;CTH4500 SS RS M25\r\nMONT - CHASSI;Almox Mont Carretas;123456;Outra peça;;\r\n";
         const link = document.createElement("a");
         link.href = URL.createObjectURL(new Blob([conteudo], { type: "text/csv;charset=utf-8" }));
         link.download = "modelo_lista_contagem.csv";

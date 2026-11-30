@@ -18,7 +18,7 @@ from django.views.decorators.http import require_POST
 
 from core.permissoes import tem_subacesso
 
-from .importacao import ErroImportacao, ler_planilha_contagem
+from .importacao import ErroImportacao, chave_item, ler_planilha_contagem
 from .models import CadastroInventario, Inventario, ItemContagem
 
 logger = logging.getLogger(__name__)
@@ -151,6 +151,8 @@ def _serializar_item(item):
         'celula': item.celula,
         'codigo': item.codigo,
         'descricao': item.descricao,
+        'etapa': item.etapa,
+        'subdivisao': item.subdivisao,
         'quantidade': _formatar_quantidade(item.quantidade),
         # horário de Brasília (TIME_ZONE do projeto)
         'contado_em': localtime(item.contado_em).strftime('%d/%m/%Y %H:%M') if item.contado_em else '',
@@ -310,7 +312,10 @@ def _listas_para_impressao(inventario, escolhidas=None):
             lideres.setdefault(chave, []).append(cadastro.responsavel)
 
     listas = {}
-    itens = inventario.itens_contagem.filter(fora_da_lista=False).only('setor', 'celula', 'codigo', 'descricao')
+    # 'inventario' precisa estar no only(): o manager relacionado liga cada item
+    # ao inventário lendo essa chave; deferida, vira 1 consulta por item
+    itens = inventario.itens_contagem.filter(fora_da_lista=False).only(
+        'inventario', 'setor', 'celula', 'codigo', 'descricao', 'etapa', 'subdivisao')
     for item in itens:
         chave = (item.setor.lower(), item.celula.lower())
         if escolhidas is not None and chave not in escolhidas:
@@ -328,7 +333,22 @@ def _listas_para_impressao(inventario, escolhidas=None):
     resultado = sorted(listas.values(), key=lambda l: (
         l['numero'] is None, l['numero'] or 0, l['setor'].lower(), l['celula'].lower()))
     for lista in resultado:
-        lista['itens'].sort(key=lambda i: i.codigo.lower())
+        # um bloco por etapa/subdivisão; os itens sem nenhuma das duas no fim
+        grupos = {}
+        for item in lista['itens']:
+            grupos.setdefault((item.etapa, item.subdivisao), []).append(item)
+        lista['grupos'] = [
+            {
+                'titulo': ' · '.join(filter(None, (
+                    f'Etapa: {etapa}' if etapa else '', subdivisao))) or (
+                    'Sem subdivisão' if len(grupos) > 1 else ''),
+                'itens': sorted(itens, key=lambda i: i.codigo.lower()),
+            }
+            for (etapa, subdivisao), itens in sorted(
+                grupos.items(),
+                key=lambda g: (not (g[0][0] or g[0][1]), g[0][0].lower(), g[0][1].lower()),
+            )
+        ]
     return resultado
 
 
@@ -545,8 +565,12 @@ def importar_contagem(request, inventario_id):
     if arquivo.size > TAMANHO_MAXIMO_PLANILHA:
         return JsonResponse({'error': 'A planilha pode ter no máximo 10 MB.'}, status=400)
 
+    # coluna Lista com o nº: vai para a lista cadastrada com aquele nº
+    listas_por_numero = {}
+    for numero, setor, celula in inventario.cadastros.filter(numero__isnull=False).values_list('numero', 'setor', 'celula'):
+        listas_por_numero.setdefault(numero, (setor, celula))
     try:
-        linhas = ler_planilha_contagem(arquivo)
+        linhas = ler_planilha_contagem(arquivo, listas_por_numero)
     except ErroImportacao as erro:
         return JsonResponse({'error': erro.mensagem, 'detalhes': erro.detalhes}, status=400)
 
@@ -568,14 +592,13 @@ def importar_contagem(request, inventario_id):
     with transaction.atomic():
         # os lançados "fora da lista" ficam de fora: são lotes avulsos
         existentes = {
-            (i.setor.lower(), i.celula.lower(), i.codigo.lower()): i
+            chave_item(vars(i)): i
             for i in inventario.itens_contagem.filter(fora_da_lista=False).select_for_update()
         }
         novos, alterados = [], []
         agora = timezone.now()  # bulk_update não preenche o auto_now
         for linha in linhas:
-            chave = (linha['setor'].lower(), linha['celula'].lower(), linha['codigo'].lower())
-            item = existentes.get(chave)
+            item = existentes.get(chave_item(linha))
             if item is None:
                 novos.append(ItemContagem(inventario=inventario, importado_por=request.user, **linha))
             elif item.descricao != linha['descricao']:

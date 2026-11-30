@@ -89,15 +89,20 @@ class CadastroInventario(models.Model):
 
 
 class ItemContagem(models.Model):
-    """Linha da lista de contagem (Setor | Célula | Código | Descrição),
-    importada por planilha. É onde as quantidades encontradas no inventário
-    serão lançadas. O mesmo código não se repete na mesma célula."""
+    """Linha da lista de contagem, importada por planilha:
+    Lista | Almoxarifado | Código | Descrição | Etapa | Subdivisão
+    (Lista = celula, Almoxarifado = setor). É onde as quantidades encontradas
+    no inventário são lançadas. O mesmo código pode se repetir na mesma lista
+    em etapa/subdivisão diferente (ex.: a mesma arruela em dois produtos);
+    etapa e subdivisão podem ficar vazias."""
 
     inventario = models.ForeignKey(Inventario, on_delete=models.CASCADE, related_name='itens_contagem')
     setor = models.CharField(max_length=100)
     celula = models.CharField(max_length=100)
     codigo = models.CharField(max_length=60)
     descricao = models.CharField(max_length=255, blank=True, default='')
+    etapa = models.CharField(max_length=100, blank=True, default='')
+    subdivisao = models.CharField('Subdivisão', max_length=100, blank=True, default='')
     # Contagem feita pelo link público: só a quantidade e o horário
     # (gravado com fuso; exibido no horário de Brasília). Recontar substitui.
     quantidade = models.DecimalField(max_digits=14, decimal_places=3, null=True, blank=True)
@@ -125,16 +130,18 @@ class ItemContagem(models.Model):
     atualizado_em = models.DateTimeField(auto_now=True)
 
     class Meta:
-        ordering = ['setor', 'celula', 'codigo']
+        ordering = ['setor', 'celula', 'etapa', 'subdivisao', 'codigo']
         verbose_name = 'Item da contagem'
         verbose_name_plural = 'Itens da contagem'
         constraints = [
-            # vale só para a lista importada; fora da lista pode ter vários
-            # lotes do mesmo código
+            # vale só para a lista importada (fora da lista pode ter vários
+            # lotes do mesmo código); o código se repete em etapa/subdivisão
+            # diferente
             models.UniqueConstraint(
                 'inventario', Lower('setor'), Lower('celula'), Lower('codigo'),
+                Lower('etapa'), Lower('subdivisao'),
                 condition=models.Q(fora_da_lista=False),
-                name='inventario_item_setor_celula_codigo_unico',
+                name='inventario_item_lista_codigo_subdivisao_unico',
             ),
         ]
 
