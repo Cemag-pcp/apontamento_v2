@@ -95,7 +95,7 @@ JS: js/estamparia/inspecionar/form-inspecao-estamparia.js + enviar-inspecao.js
                             <div class="row mb-4">
                                 <div class="col-md-12">
                                     <label class="form-label fw-bold">Alguma não conformidade identificada no processo anterior?</label>
-                                    <div class="d-flex mt-2">
+                                    <div class="d-flex mt-2 px-2 py-1" id="respostaPecaMorta">
                                         <div class="form-check form-check-inline me-4">
                                             <input class="form-check-input" type="radio" id="pecaMortaSim" name="pecaMorta" value="sim" 
                                                    onclick="togglePecaMortaSection(true)" style="transform: scale(1.2);">
@@ -106,7 +106,7 @@ JS: js/estamparia/inspecionar/form-inspecao-estamparia.js + enviar-inspecao.js
                                         
                                         <div class="form-check form-check-inline">
                                             <input class="form-check-input" type="radio" id="pecaMortaNao" name="pecaMorta" value="nao" 
-                                                   onclick="togglePecaMortaSection(false)" checked style="transform: scale(1.2);">
+                                                   onclick="togglePecaMortaSection(false)" style="transform: scale(1.2);">
                                             <label class="form-check-label ms-1" for="pecaMortaNao">
                                                 <span class="badge bg-success px-3 py-2">Não</span>
                                             </label>
@@ -121,7 +121,7 @@ JS: js/estamparia/inspecionar/form-inspecao-estamparia.js + enviar-inspecao.js
                                         Informe a quantidade de peças que foram mortas no inicio da operação
                                     </label>
                                     <div class="input-group">
-                                        <input type="number" class="form-control" id="qtdMortaInicioOperacao" min="0" value="0">
+                                        <input type="number" class="form-control" id="qtdMortaInicioOperacao" min="0" placeholder="0 se nenhuma">
                                         <span class="input-group-text bg-secondary text-white">unidades</span>
                                     </div>
                                 </div>
@@ -175,7 +175,7 @@ JS: js/estamparia/inspecionar/form-inspecao-estamparia.js + enviar-inspecao.js
                                     <div class="d-flex align-items-center gap-2">
                                         <button type="button" class="btn btn-sm btn-outline-secondary" id="btnRemoverLinhaMedicao" onclick="removerLinhaMedicao()">- linha</button>
                                         <button type="button" class="btn btn-sm btn-outline-secondary" id="btnAdicionarLinhaMedicao" onclick="adicionarLinhaMedicao()">+ linha</button>
-                                        <span class="badge bg-light text-dark border" id="contadorLinhasMedicao">5 linha(s)</span>
+                                        <span class="badge bg-light text-dark border" id="contadorLinhasMedicao">5 peça(s)</span>
                                     </div>
                                 </div>
                                 <div class="table-responsive">
