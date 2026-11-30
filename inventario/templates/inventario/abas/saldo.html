@@ -93,15 +93,16 @@
             <thead class="table-light">
                 <tr>
                     <th>Almoxarifado</th>
+                    <th>Lista (local)</th>
                     <th>Código</th>
                     <th>Descrição</th>
                     <th>Unid.</th>
-                    <th class="text-end">Saldo ERP</th>
-                    <th class="text-end">Contado</th>
-                    <th class="text-end">Diferença</th>
+                    <th class="text-end" title="Contado nesta lista">Contado no local</th>
+                    <th class="text-end" title="Saldo do ERP do item no almoxarifado">Saldo ERP</th>
+                    <th class="text-end" title="Soma dos locais do item">Contado (item)</th>
+                    <th class="text-end" title="Contado do item - saldo do ERP">Diferença</th>
                     <th class="text-end">Valor dif.</th>
                     <th>Situação</th>
-                    <th>Listas</th>
                 </tr>
             </thead>
             <tbody id="tabela-cruzamento"></tbody>
@@ -176,24 +177,29 @@
 
     function renderizarLinhas(linhas) {
         if (!linhas.length) {
-            corpo.innerHTML = `<tr><td colspan="10" class="text-center text-muted py-4">${totalFiltrado === 0 && !parametros().toString() ? "Importe o saldo do ERP e a lista de contagem para cruzar." : "Nada encontrado."}</td></tr>`;
+            corpo.innerHTML = `<tr><td colspan="11" class="text-center text-muted py-4">${totalFiltrado === 0 && !parametros().toString() ? "Importe o saldo do ERP e a lista de contagem para cruzar." : "Nada encontrado."}</td></tr>`;
             return;
         }
         corpo.innerHTML = linhas.map((d) => {
             const dif = d.diferenca === null ? "" : Number(d.diferenca);
+            // item em mais de um local: saldo e diferença são da soma dos locais
+            const variosLocais = d.total_locais > 1
+                ? `<div class="small text-muted fw-normal">total de ${d.total_locais} locais</div>` : "";
+            const vazio = '<span class="text-muted fw-normal">—</span>';
             return `
             <tr>
                 <td class="small">${escapar(d.setor)}</td>
+                <td class="small">${d.local ? escapar(d.local) : '<span class="text-muted">—</span>'}</td>
                 <td class="text-nowrap">${escapar(d.codigo)}</td>
                 <td>${escapar(d.descricao)}${d.etapa ? `<div class="small text-muted">Etapa ${escapar(d.etapa)}</div>` : ""}</td>
                 <td class="small">${escapar(d.unidade)}</td>
-                <td class="text-end">${d.saldo === null ? '<span class="text-muted">—</span>' : numero(d.saldo)}</td>
-                <td class="text-end fw-semibold">${d.contado === null ? '<span class="text-muted fw-normal">—</span>' : numero(d.contado)}
-                    ${d.situacao === "parcial" ? `<div class="small text-muted fw-normal">${d.linhas_contadas}/${d.linhas_lista} linhas</div>` : ""}</td>
+                <td class="text-end fw-semibold">${d.contado_local === null ? vazio : numero(d.contado_local)}
+                    ${d.contadas_local && d.contadas_local < d.linhas_local ? `<div class="small text-muted fw-normal">${d.contadas_local}/${d.linhas_local} linhas</div>` : ""}</td>
+                <td class="text-end">${d.saldo === null ? '<span class="text-muted">—</span>' : numero(d.saldo)}${d.saldo === null ? "" : variosLocais}</td>
+                <td class="text-end">${d.contado === null ? vazio : numero(d.contado)}${d.contado === null ? "" : variosLocais}</td>
                 <td class="text-end fw-semibold ${dif === "" ? "" : dif > 0 ? "text-primary" : dif < 0 ? "text-danger" : "text-success"}">${dif === "" ? "" : (dif > 0 ? "+" : "") + numero(dif)}</td>
                 <td class="text-end text-nowrap">${d.valor_diferenca === null ? "" : moeda(d.valor_diferenca)}</td>
                 <td class="text-nowrap"><span class="situacao-${d.situacao} fw-semibold small">${escapar(d.situacao_display)}</span></td>
-                <td class="small text-muted">${escapar(d.listas.join(", "))}</td>
             </tr>`;
         }).join("");
     }
@@ -245,7 +251,7 @@
             renderizarPaginacao();
         } catch (erro) {
             if (minha !== requisicaoAtual) return;
-            corpo.innerHTML = `<tr><td colspan="10" class="text-center text-danger py-4"><i class="bi bi-exclamation-triangle"></i> ${escapar(erro.message)}</td></tr>`;
+            corpo.innerHTML = `<tr><td colspan="11" class="text-center text-danger py-4"><i class="bi bi-exclamation-triangle"></i> ${escapar(erro.message)}</td></tr>`;
         } finally {
             if (minha === requisicaoAtual) corpo.style.opacity = "";
         }
