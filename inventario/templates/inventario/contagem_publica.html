@@ -24,6 +24,17 @@
         .chips { display: flex; gap: .5rem; overflow-x: auto; padding-bottom: .25rem; scrollbar-width: none; }
         .chips::-webkit-scrollbar { display: none; }
         .chips .btn { white-space: nowrap; border-radius: 2rem; }
+        /* desktop (mouse): setas nas pontas, roda do mouse rola de lado, arrastar e barra fina visível */
+        .faixa-chips { position: relative; display: flex; align-items: center; gap: .35rem; }
+        .faixa-chips .chips { flex: 1 1 auto; min-width: 0; }
+        .seta-chips { display: none; flex: 0 0 auto; width: 2rem; height: 2rem; padding: 0; border-radius: 50%; line-height: 1; }
+        @media (hover: hover) and (pointer: fine) {
+            .faixa-chips.rolavel .seta-chips { display: inline-flex; align-items: center; justify-content: center; }
+            .chips { scrollbar-width: thin; padding-bottom: .4rem; cursor: grab; }
+            .chips.arrastando { cursor: grabbing; user-select: none; }
+            .chips::-webkit-scrollbar { display: block; height: 6px; }
+            .chips::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+        }
         .item { border: 0; border-radius: .75rem; background: #fff; width: 100%; text-align: left; padding: .8rem .9rem; box-shadow: 0 1px 2px rgba(15, 23, 42, .08); display: flex; align-items: center; gap: .75rem; }
         .item:active { background: #f8fafc; }
         .item.contado { border-left: 5px solid #198754; }
@@ -88,7 +99,11 @@
                     <span class="input-group-text bg-white"><i class="bi bi-search"></i></span>
                     <input type="search" class="form-control" id="busca" placeholder="Código ou descrição" autocomplete="off" enterkeyhint="search">
                 </div>
-                <div class="chips mb-2" id="chips-celulas"></div>
+                <div class="faixa-chips mb-2" id="faixa-chips">
+                    <button type="button" class="btn btn-light border seta-chips" data-rolar="-1" aria-label="Listas anteriores"><i class="bi bi-chevron-left"></i></button>
+                    <div class="chips" id="chips-celulas"></div>
+                    <button type="button" class="btn btn-light border seta-chips" data-rolar="1" aria-label="Próximas listas"><i class="bi bi-chevron-right"></i></button>
+                </div>
                 <div class="d-flex justify-content-between align-items-center gap-2">
                     <span class="small fw-semibold text-muted" id="rotulo-lista">Faltam contar</span>
                     <span class="small text-muted text-end" id="progresso-setor"></span>
@@ -330,7 +345,55 @@
             $("chips-celulas").innerHTML = celulas.length > 1
                 ? chip("", "Todas") + celulas.map((c) => chip(c, c)).join("")
                 : "";
+            atualizarSetasChips();
+            const ativo = $("chips-celulas").querySelector(".btn-primary");
+            if (ativo) ativo.scrollIntoView({ block: "nearest", inline: "nearest" });
         }
+
+        // Rolagem dos chips no desktop: setas, roda do mouse e arrastar
+        const chipsEl = $("chips-celulas");
+        function atualizarSetasChips() {
+            const sobra = chipsEl.scrollWidth - chipsEl.clientWidth;
+            $("faixa-chips").classList.toggle("rolavel", sobra > 2);
+            $("faixa-chips").querySelectorAll("[data-rolar]").forEach((seta) => {
+                seta.disabled = seta.dataset.rolar < 0 ? chipsEl.scrollLeft <= 2 : chipsEl.scrollLeft >= sobra - 2;
+            });
+        }
+        $("faixa-chips").addEventListener("click", (event) => {
+            const seta = event.target.closest("[data-rolar]");
+            if (seta) chipsEl.scrollBy({ left: Number(seta.dataset.rolar) * chipsEl.clientWidth * 0.8, behavior: "smooth" });
+        });
+        chipsEl.addEventListener("scroll", atualizarSetasChips, { passive: true });
+        window.addEventListener("resize", atualizarSetasChips);
+        chipsEl.addEventListener("wheel", (event) => {
+            if (chipsEl.scrollWidth <= chipsEl.clientWidth || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+            event.preventDefault();
+            chipsEl.scrollLeft += event.deltaY;
+        }, { passive: false });
+        let arrasto = null;
+        chipsEl.addEventListener("pointerdown", (event) => {
+            if (event.pointerType !== "mouse" || event.button !== 0) return;
+            arrasto = { x: event.clientX, inicio: chipsEl.scrollLeft, moveu: false };
+        });
+        window.addEventListener("pointermove", (event) => {
+            if (!arrasto) return;
+            const dx = event.clientX - arrasto.x;
+            if (!arrasto.moveu && Math.abs(dx) < 5) return;
+            arrasto.moveu = true;
+            chipsEl.classList.add("arrastando");
+            chipsEl.scrollLeft = arrasto.inicio - dx;
+        });
+        window.addEventListener("pointerup", () => {
+            if (!arrasto) return;
+            // depois de arrastar, o soltar do mouse não escolhe o chip
+            if (arrasto.moveu) {
+                const engolir = (e) => { e.stopPropagation(); e.preventDefault(); };
+                chipsEl.addEventListener("click", engolir, { capture: true, once: true });
+                setTimeout(() => chipsEl.removeEventListener("click", engolir, { capture: true }), 0);
+            }
+            chipsEl.classList.remove("arrastando");
+            arrasto = null;
+        });
 
         // com célula escolhida, os lotes fora da lista (sem célula) só aparecem em "Todas"
         const naCelula = (i) => !celulaAtual || (!i.fora_da_lista && i.celula === celulaAtual);
