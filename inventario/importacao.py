@@ -1,5 +1,10 @@
-"""Leitura da planilha da lista de contagem: Almoxarifado | Lista | Código | Descrição.
-(Os nomes antigos Setor | Célula continuam aceitos; no banco são setor/celula.)
+"""Leitura da planilha da lista de contagem:
+Lista | Almoxarifado | Código | Descrição | Etapa | Subdivisão
+(Etapa e Subdivisão são opcionais; os nomes antigos Setor | Célula continuam
+aceitos; no banco Lista = celula e Almoxarifado = setor.)
+
+A coluna Lista pode trazer o nome da lista ou o nº dela (ex.: 21); com o nº,
+a linha vai para a lista cadastrada com aquele nº no inventário.
 
 Aceita .xlsx, .xls e .csv (separado por ";" ou ","). O cabeçalho pode estar em
 qualquer uma das primeiras linhas e as colunas podem vir em qualquer ordem; os
@@ -16,6 +21,8 @@ COLUNAS = {
     'celula': ('Lista', {'lista', 'celula'}, 100),
     'codigo': ('Código', {'codigo', 'cod', 'codigodapeca', 'codigodoitem', 'item'}, 60),
     'descricao': ('Descrição', {'descricao', 'desc', 'descricaodapeca', 'descricaodoitem'}, 255),
+    'etapa': ('Etapa', {'etapa'}, 100),
+    'subdivisao': ('Subdivisão', {'subdivisao', 'subdiv'}, 100),
 }
 OBRIGATORIAS = ('setor', 'celula', 'codigo')
 LINHAS_PROCURA_CABECALHO = 10
@@ -85,10 +92,23 @@ def _achar_cabecalho(tabela):
     )
 
 
-def ler_planilha_contagem(arquivo):
+def chave_item(valores):
+    """Identidade do item na lista: o mesmo código pode se repetir em
+    etapa/subdivisão diferente."""
+    return tuple(
+        (valores.get(campo) or '').lower()
+        for campo in ('setor', 'celula', 'codigo', 'etapa', 'subdivisao')
+    )
+
+
+def ler_planilha_contagem(arquivo, listas_por_numero=None):
     """Lê e valida a planilha. Devolve uma lista de dicts com setor, celula,
-    codigo e descricao, ou levanta ErroImportacao com os problemas
-    encontrados (nada é importado se houver erro)."""
+    codigo, descricao, etapa e subdivisao, ou levanta ErroImportacao com os
+    problemas encontrados (nada é importado se houver erro).
+
+    listas_por_numero: {nº: (almoxarifado, lista)} das listas cadastradas,
+    para a coluna Lista vir com o nº em vez do nome."""
+    listas_por_numero = listas_por_numero or {}
     tabela = _ler_tabela(arquivo)
     if tabela.empty:
         raise ErroImportacao('A planilha está vazia.')
@@ -109,16 +129,33 @@ def ler_planilha_contagem(arquivo):
         if faltando:
             erros.append(f'Linha {numero}: falta {", ".join(faltando)}.')
             continue
+
+        # Lista pelo nº: troca pelo nome cadastrado (e confere o almoxarifado)
+        if re.fullmatch(r'\d+(\.0)?', valores['celula']):
+            numero_lista = int(float(valores['celula']))
+            cadastrada = listas_por_numero.get(numero_lista)
+            if cadastrada is None:
+                erros.append(f'Linha {numero}: a lista nº {numero_lista} não está cadastrada neste inventário.')
+                continue
+            almox, nome_lista = cadastrada
+            if valores['setor'].lower() != almox.lower():
+                erros.append(
+                    f'Linha {numero}: a lista nº {numero_lista} ({nome_lista}) é do almoxarifado '
+                    f'"{almox}", não "{valores["setor"]}".'
+                )
+                continue
+            valores['setor'], valores['celula'] = almox, nome_lista
         grandes = [f'{COLUNAS[c][0]} (máx. {COLUNAS[c][2]})' for c in COLUNAS if len(valores[c]) > COLUNAS[c][2]]
         if grandes:
             erros.append(f'Linha {numero}: texto grande demais em {", ".join(grandes)}.')
             continue
 
-        chave = (valores['setor'].lower(), valores['celula'].lower(), valores['codigo'].lower())
+        chave = chave_item(valores)
         if chave in vistos:
+            onde = ' / '.join(filter(None, (valores['celula'], valores['etapa'], valores['subdivisao'])))
             erros.append(
-                f'Linha {numero}: código {valores["codigo"]} repetido em '
-                f'{valores["setor"]} / {valores["celula"]} (já está na linha {vistos[chave]}).'
+                f'Linha {numero}: código {valores["codigo"]} repetido em {onde} '
+                f'(já está na linha {vistos[chave]}).'
             )
             continue
         vistos[chave] = numero

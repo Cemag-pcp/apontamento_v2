@@ -334,7 +334,11 @@
 
         // com célula escolhida, os lotes fora da lista (sem célula) só aparecem em "Todas"
         const naCelula = (i) => !celulaAtual || (!i.fora_da_lista && i.celula === celulaAtual);
-        const localDoItem = (i) => (i.fora_da_lista ? `Fora da lista · ${i.observacao}` : i.celula);
+        // o mesmo código pode estar em subdivisões (produtos) diferentes da lista
+        const subdivisaoDoItem = (i) => [i.etapa && `Etapa ${i.etapa}`, i.subdivisao].filter(Boolean).join(" · ");
+        const localDoItem = (i) => (i.fora_da_lista
+            ? `Fora da lista · ${i.observacao}`
+            : [i.celula, subdivisaoDoItem(i)].filter(Boolean).join(" · "));
 
         function renderizarItens() {
             const termo = normalizar(busca.value.trim());
@@ -343,7 +347,7 @@
             // contados, para corrigir e não registrar de novo como fora da lista.
             let visiveis = itens.filter((i) =>
                 naCelula(i) &&
-                (termo ? normalizar(`${i.codigo} ${i.descricao} ${i.celula} ${i.observacao}`).includes(termo) : pendente(i)));
+                (termo ? normalizar(`${i.codigo} ${i.descricao} ${i.celula} ${i.etapa} ${i.subdivisao} ${i.observacao}`).includes(termo) : pendente(i)));
             // código igual ao digitado aparece primeiro
             if (termo) {
                 const exato = (i) => (normalizar(i.codigo) === termo ? 0 : normalizar(i.codigo).startsWith(termo) ? 1 : 2);
@@ -369,7 +373,7 @@
                             ${i.fora_da_lista ? '<span class="badge bg-info text-dark align-middle">Fora da lista</span>' : ""}
                             ${i.foto ? '<i class="bi bi-camera text-muted" title="Tem foto"></i>' : ""}</div>
                         <div class="desc">${escapar(i.descricao) || '<span class="text-muted">Sem descrição</span>'}</div>
-                        <div class="small text-muted">${i.fora_da_lista ? `<i class="bi bi-geo-alt"></i> ${escapar(i.observacao)}` : escapar(i.celula)}</div>
+                        <div class="small text-muted">${i.fora_da_lista ? `<i class="bi bi-geo-alt"></i> ${escapar(i.observacao)}` : escapar(localDoItem(i))}</div>
                     </div>
                     <div class="qtd">
                         ${!pendente(i)
