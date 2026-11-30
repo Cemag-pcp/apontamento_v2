@@ -49,7 +49,7 @@
                 {% csrf_token %}
                 <div class="modal-body">
                     <p class="small text-muted mb-2">
-                        Cada lista sai numa folha A4 com Código e Descrição; Contagem e Estante ficam em branco para preencher à mão.
+                        Cada lista sai numa folha A4 com Código, Descrição e Estante (a subdivisão do item); Contagem fica em branco para preencher à mão.
                         Nº e Líder vêm do Cadastro. Itens fora da lista não entram.
                     </p>
                     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
@@ -136,6 +136,7 @@
             <button type="button" class="btn btn-sm btn-outline-secondary bg-white" id="cancelar-recontagem">
                 <i class="bi bi-x-circle"></i> Cancelar recontagem
             </button>
+            <button type="button" class="btn btn-sm btn-link d-none" id="marcar-filtro-contagem"></button>
             <button type="button" class="btn btn-sm btn-link" id="limpar-selecao-contagem">Limpar seleção</button>
         </div>
     </div>
@@ -144,7 +145,7 @@
             <thead class="table-light">
                 <tr>
                     <th style="width: 1%;" class="{% if not pode_editar %}d-none{% endif %}">
-                        <input class="form-check-input" type="checkbox" id="marcar-todos-contagem" title="Marcar todos os itens filtrados" aria-label="Marcar todos os itens filtrados">
+                        <input class="form-check-input" type="checkbox" id="marcar-todos-contagem" title="Marcar os itens desta página" aria-label="Marcar os itens desta página">
                     </th>
                     <th>Almoxarifado</th>
                     <th>Lista</th>
@@ -159,22 +160,30 @@
             <tbody id="tabela-itens-contagem"></tbody>
         </table>
     </div>
-    <div class="card-footer small text-muted d-none" id="aviso-limite-contagem"></div>
+    <div class="card-footer small text-muted d-none" id="paginacao-contagem"></div>
 </div>
 
-{{ itens|json_script:"dados-itens-contagem" }}
+{{ resumo_contagem|json_script:"dados-resumo-contagem" }}
 <script>
 (() => {
     const URL_IMPORTAR = "{% url 'inventario:importar_contagem' inventario.id %}";
     const URL_LIMPAR = "{% url 'inventario:limpar_contagem' inventario.id %}";
     const URL_RECONTAGEM = "{% url 'inventario:alterar_recontagem' inventario.id %}";
+    const URL_ITENS = "{% url 'inventario:contagem_itens' inventario.id %}";
     const URL_CADASTRO = "{% url 'inventario:home' %}?id={{ inventario.id }}&aba=cadastro";
-    const LIMITE_LINHAS = 500;
     // só quem criou o inventário altera (importar, limpar, recontagem); os demais consultam e imprimem
     const PODE_EDITAR = {{ pode_editar|yesno:"true,false" }};
     const csrf = () => document.querySelector("[name=csrfmiddlewaretoken]").value;
 
-    let itens = JSON.parse(document.getElementById("dados-itens-contagem").textContent);
+    // Os itens vêm paginados do servidor (busca e filtros feitos no banco):
+    // a tela só guarda a página atual e o resumo (contadores e listas).
+    let resumo = JSON.parse(document.getElementById("dados-resumo-contagem").textContent);
+    let itens = [];
+    let pagina = 1;
+    let totalPaginas = 1;
+    let totalFiltrado = 0;
+    let porPagina = 100;
+    let requisicaoAtual = 0;
 
     const form = document.getElementById("form-importar-contagem");
     const arquivo = document.getElementById("arquivo-contagem");
@@ -184,7 +193,8 @@
     const busca = document.getElementById("busca-contagem");
     const filtroSetor = document.getElementById("filtro-setor-contagem");
     const filtroSituacao = document.getElementById("filtro-situacao-contagem");
-    const aviso = document.getElementById("aviso-limite-contagem");
+    const paginacao = document.getElementById("paginacao-contagem");
+    const colunas = PODE_EDITAR ? 9 : 8;
 
     const escapar = (texto) => {
         const div = document.createElement("div");
@@ -198,30 +208,25 @@
     const recontarPendente = (i) => i.recontagem_habilitada && i.recontagem === null;
     const recontado = (i) => i.recontagem_habilitada && i.recontagem !== null;
     const divergente = (i) => recontado(i) && Number(i.recontagem) !== Number(i.quantidade);
-    const FILTROS = {
-        contados: (i) => !i.fora_da_lista && i.quantidade !== null,
-        faltam: (i) => !i.fora_da_lista && i.quantidade === null,
-        fora: (i) => i.fora_da_lista,
-        recontar: recontarPendente,
-        recontados: recontado,
-        divergentes: divergente,
-    };
 
-    const selecionados = new Set();
-    let visiveisAtuais = [];
+    // seleção (pode cruzar páginas): id -> o mínimo para a recontagem
+    const selecionados = new Map();
+    const resumoSelecao = (i) => ({ contado: i.quantidade !== null, recontagem_habilitada: i.recontagem_habilitada, recontado: i.recontagem !== null });
     const barraSelecao = document.getElementById("barra-selecao-contagem");
     const marcarTodos = document.getElementById("marcar-todos-contagem");
+    const linkMarcarFiltro = document.getElementById("marcar-filtro-contagem");
 
     function atualizarSelecao() {
-        // tira da seleção o que sumiu da lista (ex.: depois de limpar)
-        const existentes = new Set(itens.map((i) => i.id));
-        [...selecionados].forEach((id) => { if (!existentes.has(id)) selecionados.delete(id); });
         const n = selecionados.size;
         barraSelecao.classList.toggle("d-none", n === 0);
-        document.getElementById("texto-selecao-contagem").textContent = `${n} ite${n === 1 ? "m marcado" : "ns marcados"}`;
-        const marcadosVisiveis = visiveisAtuais.filter((i) => selecionados.has(i.id)).length;
-        marcarTodos.checked = visiveisAtuais.length > 0 && marcadosVisiveis === visiveisAtuais.length;
-        marcarTodos.indeterminate = marcadosVisiveis > 0 && marcadosVisiveis < visiveisAtuais.length;
+        document.getElementById("texto-selecao-contagem").textContent = `${n.toLocaleString("pt-BR")} ite${n === 1 ? "m marcado" : "ns marcados"}`;
+        const marcadosPagina = itens.filter((i) => selecionados.has(i.id)).length;
+        marcarTodos.checked = itens.length > 0 && marcadosPagina === itens.length;
+        marcarTodos.indeterminate = marcadosPagina > 0 && marcadosPagina < itens.length;
+        // página inteira marcada e o filtro tem mais: oferece marcar o filtro todo
+        const podeMarcarFiltro = marcarTodos.checked && totalFiltrado > itens.length && n < totalFiltrado;
+        linkMarcarFiltro.classList.toggle("d-none", !podeMarcarFiltro);
+        linkMarcarFiltro.textContent = `Marcar todos os ${totalFiltrado.toLocaleString("pt-BR")} do filtro`;
     }
 
     function colunaRecontagem(i) {
@@ -234,41 +239,24 @@
                 <i class="bi bi-exclamation-triangle"></i> ${diferenca > 0 ? "+" : ""}${formatar(diferenca)}</span>`;
     }
 
-    function atualizarSetores() {
+    function atualizarResumo() {
+        // contadores só da lista importada; lotes fora da lista à parte
+        document.getElementById("total-itens-contagem").textContent = resumo.total.toLocaleString("pt-BR");
+        document.getElementById("total-contados-contagem").textContent = resumo.total ? `${resumo.contados.toLocaleString("pt-BR")} contado${resumo.contados === 1 ? "" : "s"}` : "";
+        document.getElementById("total-fora-contagem").textContent = resumo.fora ? `${resumo.fora} fora da lista` : "";
+        document.getElementById("total-recontagem-contagem").textContent = resumo.recontar ? `${resumo.recontar} para recontar` : "";
         const atual = filtroSetor.value;
-        const setores = [...new Set(itens.map((i) => i.setor))].sort((a, b) => a.localeCompare(b, "pt-BR"));
         filtroSetor.innerHTML = '<option value="">Todos os almoxarifados</option>' +
-            setores.map((s) => `<option value="${escapar(s)}">${escapar(s)}</option>`).join("");
-        filtroSetor.value = setores.includes(atual) ? atual : "";
+            resumo.setores.map((s) => `<option value="${escapar(s)}">${escapar(s)}</option>`).join("");
+        filtroSetor.value = resumo.setores.includes(atual) ? atual : "";
     }
 
-    function renderizar() {
-        const termo = normalizar(busca.value.trim());
-        const setor = filtroSetor.value;
-        const situacao = filtroSituacao.value;
-        const visiveis = itens.filter((i) =>
-            (!setor || i.setor === setor) &&
-            (!situacao || FILTROS[situacao](i)) &&
-            (!termo || normalizar(`${i.setor} ${i.celula} ${i.codigo} ${i.descricao} ${i.etapa} ${i.subdivisao} ${i.observacao}`).includes(termo)));
-        visiveisAtuais = visiveis;
-        const pendentesRecontagem = itens.filter(recontarPendente).length;
-        document.getElementById("total-recontagem-contagem").textContent = pendentesRecontagem ? `${pendentesRecontagem} para recontar` : "";
-        // contadores só da lista importada; lotes fora da lista à parte
-        const daLista = itens.filter((i) => !i.fora_da_lista);
-        const fora = itens.length - daLista.length;
-        document.getElementById("total-itens-contagem").textContent = daLista.length;
-        const contados = daLista.filter((i) => i.quantidade !== null).length;
-        document.getElementById("total-contados-contagem").textContent = daLista.length ? `${contados} contado${contados === 1 ? "" : "s"}` : "";
-        document.getElementById("total-fora-contagem").textContent = fora ? `${fora} fora da lista` : "";
-
-        if (visiveis.length === 0) {
-            corpo.innerHTML = `<tr><td colspan="${PODE_EDITAR ? 9 : 8}" class="text-center text-muted py-4">${itens.length ? "Nenhum item encontrado." : "Nenhuma lista importada ainda."}</td></tr>`;
-            aviso.classList.add("d-none");
-            atualizarSelecao();
-            return;
-        }
-        // listas grandes: mostra só o começo; a busca/filtro acha o resto
-        corpo.innerHTML = visiveis.slice(0, LIMITE_LINHAS).map((i) => `
+    function renderizarItens() {
+        if (!itens.length) {
+            const filtrando = busca.value.trim() || filtroSetor.value || filtroSituacao.value;
+            corpo.innerHTML = `<tr><td colspan="${colunas}" class="text-center text-muted py-4">${resumo.total_geral && filtrando ? "Nenhum item encontrado." : resumo.total_geral ? "Nenhum item." : "Nenhuma lista importada ainda."}</td></tr>`;
+        } else {
+            corpo.innerHTML = itens.map((i) => `
             <tr class="${selecionados.has(i.id) ? "table-active" : i.fora_da_lista ? "table-info" : ""}">
                 <td class="${PODE_EDITAR ? "" : "d-none"}"><input class="form-check-input marcar-item" type="checkbox" data-id="${i.id}" ${selecionados.has(i.id) ? "checked" : ""} aria-label="Marcar ${escapar(i.codigo)}"></td>
                 <td>${escapar(i.setor)}</td>
@@ -285,11 +273,95 @@
                 <td class="text-end text-nowrap">${colunaRecontagem(i)}</td>
                 <td class="small text-muted text-nowrap">${escapar(i.recontado_em)}</td>
             </tr>`).join("");
+        }
+        renderizarPaginacao();
         atualizarSelecao();
-        const cortou = visiveis.length > LIMITE_LINHAS;
-        aviso.textContent = cortou ? `Mostrando ${LIMITE_LINHAS} de ${visiveis.length} itens. Use a busca ou o filtro de almoxarifado para achar os demais.` : "";
-        aviso.classList.toggle("d-none", !cortou);
     }
+
+    function renderizarPaginacao() {
+        if (!totalFiltrado) {
+            paginacao.classList.add("d-none");
+            return;
+        }
+        paginacao.classList.remove("d-none");
+        const inicio = (pagina - 1) * porPagina + 1;
+        const fim = Math.min(pagina * porPagina, totalFiltrado);
+        // primeira, vizinhas da atual e última, com "…" entre elas
+        const numeros = [...new Set([1, pagina - 2, pagina - 1, pagina, pagina + 1, pagina + 2, totalPaginas])]
+            .filter((n) => n >= 1 && n <= totalPaginas).sort((a, b) => a - b);
+        let anterior = 0;
+        const botoes = numeros.map((n) => {
+            const reticencias = n - anterior > 1 ? '<li class="page-item disabled"><span class="page-link">…</span></li>' : "";
+            anterior = n;
+            return `${reticencias}<li class="page-item ${n === pagina ? "active" : ""}"><button type="button" class="page-link" data-pagina="${n}">${n}</button></li>`;
+        }).join("");
+        paginacao.innerHTML = `
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <span>${inicio.toLocaleString("pt-BR")}–${fim.toLocaleString("pt-BR")} de ${totalFiltrado.toLocaleString("pt-BR")} ite${totalFiltrado === 1 ? "m" : "ns"}</span>
+                ${totalPaginas > 1 ? `<ul class="pagination pagination-sm mb-0">
+                    <li class="page-item ${pagina === 1 ? "disabled" : ""}"><button type="button" class="page-link" data-pagina="${pagina - 1}" aria-label="Anterior">‹</button></li>
+                    ${botoes}
+                    <li class="page-item ${pagina === totalPaginas ? "disabled" : ""}"><button type="button" class="page-link" data-pagina="${pagina + 1}" aria-label="Próxima">›</button></li>
+                </ul>` : ""}
+            </div>`;
+    }
+
+    function parametrosFiltro() {
+        const params = new URLSearchParams();
+        if (busca.value.trim()) params.set("busca", busca.value.trim());
+        if (filtroSetor.value) params.set("setor", filtroSetor.value);
+        if (filtroSituacao.value) params.set("situacao", filtroSituacao.value);
+        return params;
+    }
+
+    // Busca uma página no servidor. resumo: true também atualiza os contadores.
+    async function carregar({ novaPagina = pagina, comResumo = false } = {}) {
+        const minha = ++requisicaoAtual;
+        const params = parametrosFiltro();
+        params.set("pagina", novaPagina);
+        if (comResumo) params.set("resumo", "1");
+        corpo.style.opacity = ".5";
+        try {
+            const resposta = await fetch(`${URL_ITENS}?${params}`, { cache: "no-store" });
+            const dados = await resposta.json().catch(() => ({}));
+            if (minha !== requisicaoAtual) return;  // chegou uma busca mais nova
+            if (!resposta.ok) throw new Error(dados.error || "Não foi possível carregar os itens.");
+            itens = dados.itens;
+            pagina = dados.pagina;
+            totalPaginas = dados.total_paginas;
+            totalFiltrado = dados.total_filtrado;
+            porPagina = dados.por_pagina;
+            if (dados.resumo) {
+                resumo = dados.resumo;
+                atualizarResumo();
+            }
+            renderizarItens();
+        } catch (erro) {
+            if (minha !== requisicaoAtual) return;
+            corpo.innerHTML = `<tr><td colspan="${colunas}" class="text-center text-danger py-4">
+                <i class="bi bi-exclamation-triangle"></i> ${escapar(erro.message)}
+                <button type="button" class="btn btn-sm btn-link" id="tentar-itens-de-novo">Tentar de novo</button></td></tr>`;
+            document.getElementById("tentar-itens-de-novo").addEventListener("click", () => carregar({ novaPagina, comResumo }));
+        } finally {
+            if (minha === requisicaoAtual) corpo.style.opacity = "";
+        }
+    }
+
+    paginacao.addEventListener("click", (event) => {
+        const botaoPagina = event.target.closest("[data-pagina]");
+        if (!botaoPagina || botaoPagina.closest(".disabled, .active")) return;
+        carregar({ novaPagina: Number(botaoPagina.dataset.pagina) });
+        corpo.closest(".card").scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+
+    // filtros e busca voltam para a página 1; a busca espera parar de digitar
+    let esperaBusca = null;
+    busca.addEventListener("input", () => {
+        clearTimeout(esperaBusca);
+        esperaBusca = setTimeout(() => carregar({ novaPagina: 1 }), 350);
+    });
+    filtroSetor.addEventListener("change", () => carregar({ novaPagina: 1 }));
+    filtroSituacao.addEventListener("change", () => carregar({ novaPagina: 1 }));
 
     function mostrarResultado(dados) {
         const pendentes = dados.celulas_pendentes
@@ -316,10 +388,10 @@
         form.reset();
         arquivo.classList.remove("is-invalid");
         resultado.innerHTML = "";
-        avisoListaExistente.textContent = itens.length
-            ? `A lista já tem ${itens.length} itens. Os novos serão somados e os repetidos terão a descrição atualizada.`
+        avisoListaExistente.textContent = resumo.total_geral
+            ? `A lista já tem ${resumo.total_geral.toLocaleString("pt-BR")} itens. Os novos serão somados e os repetidos terão a descrição atualizada.`
             : "";
-        avisoListaExistente.classList.toggle("d-none", !itens.length);
+        avisoListaExistente.classList.toggle("d-none", !resumo.total_geral);
     });
 
     function mostrarErro(mensagem, detalhes = []) {
@@ -348,9 +420,9 @@
                 mostrarErro(dados.error || "Não foi possível importar a planilha.", dados.detalhes || []);
                 return;
             }
-            itens = dados.itens;
-            atualizarSetores();
-            renderizar();
+            resumo = dados.resumo;
+            atualizarResumo();
+            carregar({ novaPagina: 1 });
             modal().hide();
             mostrarResultado(dados);
         } catch (erro) {
@@ -362,32 +434,47 @@
     });
 
     arquivo.addEventListener("change", () => arquivo.classList.remove("is-invalid"));
-    busca.addEventListener("input", renderizar);
-    filtroSetor.addEventListener("change", renderizar);
-    filtroSituacao.addEventListener("change", renderizar);
 
     // ---------- Seleção e recontagem ----------
     corpo.addEventListener("change", (event) => {
         const caixa = event.target.closest(".marcar-item");
         if (!caixa) return;
-        const id = Number(caixa.dataset.id);
-        if (caixa.checked) selecionados.add(id); else selecionados.delete(id);
+        const item = itens.find((i) => i.id === Number(caixa.dataset.id));
+        if (!item) return;
+        if (caixa.checked) selecionados.set(item.id, resumoSelecao(item)); else selecionados.delete(item.id);
         caixa.closest("tr").classList.toggle("table-active", caixa.checked);
         atualizarSelecao();
     });
-    // marca/desmarca todos os itens do filtro atual (inclusive os que passam do limite da tela)
+    // marca/desmarca a página atual
     marcarTodos.addEventListener("change", () => {
-        visiveisAtuais.forEach((i) => (marcarTodos.checked ? selecionados.add(i.id) : selecionados.delete(i.id)));
-        renderizar();
+        itens.forEach((i) => (marcarTodos.checked ? selecionados.set(i.id, resumoSelecao(i)) : selecionados.delete(i.id)));
+        renderizarItens();
+    });
+    // marca todos os itens do filtro (todas as páginas)
+    linkMarcarFiltro.addEventListener("click", async () => {
+        const params = parametrosFiltro();
+        params.set("apenas_ids", "1");
+        linkMarcarFiltro.disabled = true;
+        try {
+            const resposta = await fetch(`${URL_ITENS}?${params}`, { cache: "no-store" });
+            const dados = await resposta.json().catch(() => ({}));
+            if (!resposta.ok) throw new Error(dados.error || "Não foi possível marcar os itens.");
+            dados.itens.forEach((i) => selecionados.set(i.id, i));
+            renderizarItens();
+        } catch (erro) {
+            Swal.fire({ icon: "error", title: "Erro", text: erro.message });
+        } finally {
+            linkMarcarFiltro.disabled = false;
+        }
     });
     document.getElementById("limpar-selecao-contagem").addEventListener("click", () => {
         selecionados.clear();
-        renderizar();
+        renderizarItens();
     });
 
     async function alterarRecontagem(habilitar) {
-        const marcados = itens.filter((i) => selecionados.has(i.id));
-        const validos = habilitar ? marcados.filter((i) => i.quantidade !== null) : marcados.filter((i) => i.recontagem_habilitada);
+        const marcados = [...selecionados.entries()];
+        const validos = marcados.filter(([, i]) => (habilitar ? i.contado : i.recontagem_habilitada));
         const ignorados = marcados.length - validos.length;
         if (!validos.length) {
             Swal.fire({
@@ -399,7 +486,7 @@
             });
             return;
         }
-        const jaRecontados = habilitar ? validos.filter(recontado).length : validos.filter((i) => i.recontagem !== null).length;
+        const jaRecontados = validos.filter(([, i]) => i.recontagem_habilitada && i.recontado).length;
         const detalhes = [
             habilitar
                 ? "Os itens voltam para a lista do link de contagem como <strong>Recontagem</strong>. A primeira contagem fica guardada e não aparece para quem reconta."
@@ -423,14 +510,12 @@
             const resposta = await fetch(URL_RECONTAGEM, {
                 method: "POST",
                 headers: { "Content-Type": "application/json", "X-CSRFToken": csrf() },
-                body: JSON.stringify({ ids: validos.map((i) => i.id), habilitar }),
+                body: JSON.stringify({ ids: validos.map(([id]) => id), habilitar }),
             });
             const dados = await resposta.json().catch(() => ({}));
             if (!resposta.ok) throw new Error(dados.error || "Não foi possível alterar a recontagem.");
-            const porId = new Map(dados.itens.map((i) => [i.id, i]));
-            itens = itens.map((i) => porId.get(i.id) || i);
             selecionados.clear();
-            renderizar();
+            carregar({ comResumo: true });
             Swal.fire({
                 toast: true, position: "bottom-end", icon: "success", showConfirmButton: false, timer: 2500,
                 title: `Recontagem ${habilitar ? "habilitada" : "cancelada"} em ${dados.alterados} ite${dados.alterados === 1 ? "m" : "ns"}`,
@@ -453,11 +538,11 @@
     });
 
     document.getElementById("limpar-contagem")?.addEventListener("click", async () => {
-        if (!itens.length) return;
+        if (!resumo.total_geral) return;
         const confirmacao = await Swal.fire({
             icon: "warning",
             title: "Apagar a lista de contagem?",
-            text: `Os ${itens.length} itens deste inventário serão apagados, junto com as quantidades já contadas. Os cadastros de almoxarifado, lista e líder continuam.`,
+            text: `Os ${resumo.total_geral.toLocaleString("pt-BR")} itens deste inventário serão apagados, junto com as quantidades já contadas. Os cadastros de almoxarifado, lista e líder continuam.`,
             showCancelButton: true,
             confirmButtonText: "Apagar",
             cancelButtonText: "Cancelar",
@@ -468,9 +553,8 @@
             const resposta = await fetch(URL_LIMPAR, { method: "POST", headers: { "X-CSRFToken": csrf() } });
             const dados = await resposta.json().catch(() => ({}));
             if (!resposta.ok) throw new Error(dados.error || "Não foi possível apagar a lista.");
-            itens = [];
-            atualizarSetores();
-            renderizar();
+            selecionados.clear();
+            carregar({ novaPagina: 1, comResumo: true });
         } catch (erro) {
             Swal.fire({ icon: "error", title: "Erro", text: erro.message });
         }
@@ -485,18 +569,8 @@
     const resumoImprimir = document.getElementById("resumo-imprimir-listas");
     const botaoImprimir = document.getElementById("botao-imprimir-listas");
 
-    function listasDeContagem() {
-        // setor + célula da lista importada, com a quantidade de itens
-        const mapa = new Map();
-        itens.filter((i) => !i.fora_da_lista).forEach((i) => {
-            const chave = `${i.setor.toLowerCase()}${SEPARADOR_LISTA}${i.celula.toLowerCase()}`;
-            const lista = mapa.get(chave) || { setor: i.setor, celula: i.celula, total: 0 };
-            lista.total += 1;
-            mapa.set(chave, lista);
-        });
-        return [...mapa.values()].sort((a, b) =>
-            a.setor.localeCompare(b.setor, "pt-BR") || a.celula.localeCompare(b.celula, "pt-BR"));
-    }
+    // setor + célula da lista importada, com a quantidade de itens (vem do resumo)
+    const listasDeContagem = () => resumo.listas;
 
     function atualizarResumoImprimir() {
         const marcadas = [...opcoesImprimir.querySelectorAll(".marcar-lista:checked")];
@@ -586,7 +660,7 @@
         setTimeout(() => opcoesImprimir.querySelectorAll(".marcar-lista").forEach((c) => { c.disabled = false; }), 0);
     });
 
-    atualizarSetores();
-    renderizar();
+    atualizarResumo();
+    carregar({ novaPagina: 1 });
 })();
 </script>

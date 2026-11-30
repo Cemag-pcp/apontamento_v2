@@ -73,14 +73,9 @@
     tbody td { height: 7mm; font-size: 8.5pt; }
     tbody td.codigo { white-space: nowrap; }
     tbody td.descricao { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    /* Estante = subdivisão do item (vem da planilha); nome longo quebra em 2 linhas */
+    tbody td.estante { font-size: 7pt; line-height: 1.1; text-align: center; word-break: break-word; }
     tbody tr { page-break-inside: avoid; break-inside: avoid; }
-    /* título da subdivisão (produto) dentro da lista */
-    tbody tr.grupo td {
-        height: 6.5mm; background: #f3dcc6; color: var(--marrom);
-        font-weight: bold; font-size: 8.5pt; text-transform: uppercase;
-    }
-    tbody tr.grupo .qtd { font-weight: normal; text-transform: none; color: #6b4a2b; }
-    tbody tr.grupo { break-after: avoid; page-break-after: avoid; }
 
     .rodape { margin-top: 3mm; font-size: 7.5pt; color: #555; display: flex; justify-content: space-between; }
 
@@ -107,12 +102,12 @@
 <div class="folha">
     <table class="lista">
         <colgroup>
-            <col style="width: 19%;">
             <col style="width: 15%;">
-            <col style="width: 34%;">
-            <col style="width: 9%;">
-            <col style="width: 12%;">
+            <col style="width: 15%;">
+            <col style="width: 31%;">
+            <col style="width: 8%;">
             <col style="width: 11%;">
+            <col style="width: 20%;">
         </colgroup>
         <thead>
             <tr>
@@ -141,15 +136,12 @@
         </thead>
         <tbody>
             {% for grupo in lista.grupos %}
-            {% if grupo.titulo %}
-            <tr class="grupo"><td colspan="6">{{ grupo.titulo }} <span class="qtd">({{ grupo.itens|length }})</span></td></tr>
-            {% endif %}
             {% for item in grupo.itens %}
             <tr>
                 <td class="codigo">{{ item.codigo }}</td>
                 <td class="descricao" colspan="3" title="{{ item.descricao }}">{{ item.descricao }}</td>
                 <td></td>
-                <td></td>
+                <td class="estante">{{ item.subdivisao }}</td>
             </tr>
             {% endfor %}
             {% endfor %}
