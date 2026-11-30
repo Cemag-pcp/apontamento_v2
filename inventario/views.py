@@ -573,7 +573,7 @@ def importar_contagem(request, inventario_id):
     for numero, setor, celula in inventario.cadastros.filter(numero__isnull=False).values_list('numero', 'setor', 'celula'):
         listas_por_numero.setdefault(numero, (setor, celula))
     try:
-        linhas = ler_planilha_contagem(arquivo, listas_por_numero)
+        linhas, repetidas = ler_planilha_contagem(arquivo, listas_por_numero)
     except ErroImportacao as erro:
         return JsonResponse({'error': erro.mensagem, 'detalhes': erro.detalhes}, status=400)
 
@@ -634,6 +634,9 @@ def importar_contagem(request, inventario_id):
         'atualizados': len(alterados),
         'sem_alteracao': len(linhas) - len(novos) - len(alterados),
         'celulas_pendentes': len(pendentes),
+        # linhas repetidas na planilha, retiradas antes de importar
+        'repetidas': len(repetidas),
+        'repetidas_exemplos': repetidas[:30],
         # a tela recarrega a página de itens pela API (lista grande pesa no JSON)
         'resumo': _resumo_contagem(inventario),
     })

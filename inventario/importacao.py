@@ -102,9 +102,11 @@ def chave_item(valores):
 
 
 def ler_planilha_contagem(arquivo, listas_por_numero=None):
-    """Lê e valida a planilha. Devolve uma lista de dicts com setor, celula,
-    codigo, descricao, etapa e subdivisao, ou levanta ErroImportacao com os
-    problemas encontrados (nada é importado se houver erro).
+    """Lê e valida a planilha. Devolve (linhas, repetidas):
+    - linhas: dicts com setor, celula, codigo, descricao, etapa e subdivisao;
+    - repetidas: avisos das linhas retiradas por repetir uma anterior (mesma
+      lista + código + etapa + subdivisão). Fica a primeira ocorrência.
+    Outros problemas levantam ErroImportacao (nada é importado se houver erro).
 
     listas_por_numero: {nº: (almoxarifado, lista)} das listas cadastradas,
     para a coluna Lista vir com o nº em vez do nome."""
@@ -114,7 +116,7 @@ def ler_planilha_contagem(arquivo, listas_por_numero=None):
         raise ErroImportacao('A planilha está vazia.')
     linha_cabecalho, colunas = _achar_cabecalho(tabela)
 
-    linhas, erros, vistos = [], [], {}
+    linhas, erros, repetidas, vistos = [], [], [], {}
     for indice in range(linha_cabecalho + 1, len(tabela)):
         bruta = tabela.iloc[indice].tolist()
         numero = indice + 1  # número da linha como aparece no Excel
@@ -150,12 +152,13 @@ def ler_planilha_contagem(arquivo, listas_por_numero=None):
             erros.append(f'Linha {numero}: texto grande demais em {", ".join(grandes)}.')
             continue
 
+        # linha repetida: retira (fica a primeira) em vez de recusar a planilha
         chave = chave_item(valores)
         if chave in vistos:
             onde = ' / '.join(filter(None, (valores['celula'], valores['etapa'], valores['subdivisao'])))
-            erros.append(
-                f'Linha {numero}: código {valores["codigo"]} repetido em {onde} '
-                f'(já está na linha {vistos[chave]}).'
+            repetidas.append(
+                f'Linha {numero}: código {valores["codigo"]} em {onde} '
+                f'(repete a linha {vistos[chave]}).'
             )
             continue
         vistos[chave] = numero
@@ -172,4 +175,4 @@ def ler_planilha_contagem(arquivo, listas_por_numero=None):
         )
     if not linhas:
         raise ErroImportacao('Nenhum item encontrado abaixo do cabeçalho.')
-    return linhas
+    return linhas, repetidas

@@ -16,7 +16,7 @@
                     </div>
                     <div class="form-text">
                         Colunas: <strong>Lista | Almoxarifado | Código | Descrição | Etapa | Subdivisão</strong>. Lista pode ser o nome ou o nº cadastrado (ex.: 21);
-                        Etapa e Subdivisão são opcionais, e o mesmo código pode se repetir em subdivisões diferentes. Cada almoxarifado + lista novo entra no Cadastro como
+                        Etapa e Subdivisão são opcionais, e o mesmo código pode se repetir em subdivisões diferentes. Linhas repetidas (mesma lista, código, etapa e subdivisão) são retiradas, ficando a primeira. Cada almoxarifado + lista novo entra no Cadastro como
                         <span class="badge bg-warning text-dark">Pendente</span>, faltando só o líder.
                         Itens que já estão na lista têm a descrição atualizada; nada é apagado. Se alguma linha tiver erro, nada é importado.
                     </div>
@@ -367,6 +367,12 @@
         const pendentes = dados.celulas_pendentes
             ? `<li><strong>${dados.celulas_pendentes}</strong> lista${dados.celulas_pendentes === 1 ? "" : "s"} nova${dados.celulas_pendentes === 1 ? "" : "s"} no Cadastro, pendente${dados.celulas_pendentes === 1 ? "" : "s"} de líder. <a href="${URL_CADASTRO}">Definir líderes</a></li>`
             : "";
+        const repetidas = dados.repetidas
+            ? `<li><strong>${dados.repetidas}</strong> linha${dados.repetidas === 1 ? "" : "s"} repetida${dados.repetidas === 1 ? "" : "s"} retirada${dados.repetidas === 1 ? "" : "s"} (ficou a primeira)
+                <details class="small text-muted mt-1"><summary>Ver quais</summary>
+                <ul class="mb-0">${dados.repetidas_exemplos.map((r) => `<li>${escapar(r)}</li>`).join("")}${dados.repetidas > dados.repetidas_exemplos.length ? `<li>... e mais ${dados.repetidas - dados.repetidas_exemplos.length}</li>` : ""}</ul>
+                </details></li>`
+            : "";
         Swal.fire({
             icon: "success",
             title: `Planilha importada: ${dados.linhas} linha${dados.linhas === 1 ? "" : "s"}`,
@@ -375,6 +381,7 @@
                     <li><strong>${dados.criados}</strong> ite${dados.criados === 1 ? "m novo" : "ns novos"}</li>
                     ${dados.atualizados ? `<li><strong>${dados.atualizados}</strong> com descrição atualizada</li>` : ""}
                     ${dados.sem_alteracao ? `<li><strong>${dados.sem_alteracao}</strong> já estava${dados.sem_alteracao === 1 ? "" : "m"} na lista sem mudança</li>` : ""}
+                    ${repetidas}
                     ${pendentes}
                 </ul>`,
         });
