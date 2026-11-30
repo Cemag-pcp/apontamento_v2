@@ -1,6 +1,8 @@
 import json
 import logging
+import os
 import re
+import uuid
 from decimal import Decimal, InvalidOperation
 from urllib.parse import quote, urlencode
 
@@ -996,6 +998,17 @@ def _apagar_foto(item):
         logger.warning('Não foi possível apagar a foto %s do item %s', item.foto.name, item.pk, exc_info=True)
 
 
+def _nome_foto(codigo, nome_original):
+    """Nome único para a foto no storage. O app manda sempre "foto.jpg" e o
+    S3 grava por cima de arquivo com o mesmo nome: sem isso todas as fotos
+    apontariam para o mesmo arquivo (a última enviada)."""
+    extensao = os.path.splitext(nome_original or '')[1].lower()
+    if extensao not in ('.jpg', '.jpeg', '.png', '.webp', '.gif', '.heic', '.heif'):
+        extensao = '.jpg'
+    base = re.sub(r'[^A-Za-z0-9_-]+', '-', codigo).strip('-')[:40] or 'item'
+    return f'{base}_{uuid.uuid4().hex}{extensao}'
+
+
 def _validar_foto(arquivo):
     """Devolve a mensagem de erro, ou None se for uma imagem válida."""
     if arquivo.size > TAMANHO_MAXIMO_FOTO:
@@ -1154,6 +1167,8 @@ def contagem_publica_fora_da_lista(request, token):
         inventario.itens_contagem.filter(codigo__iexact=codigo).exclude(descricao='')
         .order_by('fora_da_lista').first()
     )
+    if foto:
+        foto.name = _nome_foto(codigo, foto.name)
     try:
         # a foto sobe para o storage (S3) no save; se falhar, nada é gravado
         with transaction.atomic():
