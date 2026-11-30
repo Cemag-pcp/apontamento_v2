@@ -221,6 +221,7 @@ async function buscarMotivosCausas() {
 
 // Função para resetar o modal
 function resetModal() {
+    limparCamposFaltando();
     // Limpa os campos de texto
     document.getElementById('inspectionForm').reset();
 
@@ -501,40 +502,84 @@ function getSelectedCauses(itemId) {
     return selectedCauses;
 }
 
+// ---------------------------------------------------------------------------
+// Campos que faltam: piscam em vermelho até o operador mexer neles
+// ---------------------------------------------------------------------------
+(function injetarEstiloCampoFaltando() {
+    if (document.getElementById("estilo-campo-faltando")) return;
+    const estilo = document.createElement("style");
+    estilo.id = "estilo-campo-faltando";
+    estilo.textContent = `
+        @keyframes piscaCampoFaltando {
+            0%, 100% { box-shadow: 0 0 0 .22rem rgba(220, 53, 69, .9); background-color: #f8d7da; }
+            50% { box-shadow: 0 0 0 .22rem rgba(220, 53, 69, 0); background-color: transparent; }
+        }
+        .campo-faltando {
+            animation: piscaCampoFaltando 1s ease-in-out infinite;
+            border-color: #dc3545 !important;
+            border-radius: .375rem;
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .campo-faltando { animation: none; box-shadow: 0 0 0 .22rem rgba(220, 53, 69, .9); background-color: #f8d7da; }
+        }
+    `;
+    document.head.appendChild(estilo);
+})();
+
+function limparCamposFaltando() {
+    document.querySelectorAll("#inspectionModal .campo-faltando").forEach((el) => el.classList.remove("campo-faltando"));
+}
+
+// Um grupo pisca junto e para junto: ao digitar/marcar em qualquer um deles.
+function marcarGrupoFaltando(elementos) {
+    const lista = (Array.isArray(elementos) ? elementos : [elementos]).filter(Boolean);
+    const parar = () => lista.forEach((el) => {
+        el.classList.remove("campo-faltando");
+        el.removeEventListener("input", parar);
+        el.removeEventListener("change", parar);
+    });
+    lista.forEach((el) => {
+        el.classList.add("campo-faltando");
+        el.addEventListener("input", parar);
+        el.addEventListener("change", parar);
+    });
+    return lista;
+}
+
+function rolarAteCampo(el) {
+    if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+function destacarCamposFaltando(elementos) {
+    rolarAteCampo(marcarGrupoFaltando(elementos)[0]);
+}
+
+function falhaValidacao(mensagem, alvos) {
+    if (alvos && alvos.length) rolarAteCampo(alvos[0]);
+    Toast.fire({ icon: "error", title: mensagem });
+    return false;
+}
+
 function validarFormulario({ parcial = false } = {}) {
+    limparCamposFaltando();
+
     // 1. Validação de inspetor
-    const inspetor = document.getElementById('inspetor').value;
-    if (inspetor === '') {
-        Toast.fire({
-            icon: "error",
-            title: "Por favor, informe o nome do inspetor."
-        });
-        return false;
+    const campoInspetor = document.getElementById('inspetor');
+    if (campoInspetor.value === '') {
+        destacarCamposFaltando(campoInspetor);
+        return falhaValidacao("Por favor, informe o nome do inspetor.");
     }
 
     const checkboxSerra = document.getElementById('checkbox-inspecao-serra');
     const checkboxUsinagem = document.getElementById('checkbox-inspecao-usinagem');
     const checkboxFuracao = document.getElementById('checkbox-inspecao-furacao');
-    
+
     if (!checkboxSerra.checked && !checkboxUsinagem.checked && !checkboxFuracao.checked) {
-        Toast.fire({
-            icon: "error",
-            title: "Selecione pelo menos um tipo de inspeção (Serra, Usinagem ou Furação)."
-        });
-        return false;
+        destacarCamposFaltando(checkboxSerra.closest('.flex-column'));
+        return falhaValidacao("Selecione pelo menos um tipo de inspeção (Serra, Usinagem ou Furação).");
     }
 
-    // 2. Validação inspeção 100% (pode ficar para depois no salvamento parcial)
-    const inspecao_total = document.getElementById("inspecao_total").value;
-    if (inspecao_total === '' && !parcial) {
-        Toast.fire({
-            icon: "error",
-            title: "Por favor, informe se será necessário inspeção 100%."
-        });
-        return false;
-    }
-
-    // 3. Validação das seções de medição (apenas para as seções marcadas)
+    // 2. Validação das seções de medição (apenas para as seções marcadas)
     const sections = [
         { prefix: 'serra', sectionId: 'sectionMedicaoSerra', checkboxId: 'checkbox-inspecao-serra' },
         { prefix: 'usinagem', sectionId: 'sectionMedicaoUsinagem', checkboxId: 'checkbox-inspecao-usinagem' },
@@ -544,15 +589,18 @@ function validarFormulario({ parcial = false } = {}) {
     for (const section of sections) {
         const checkbox = document.getElementById(section.checkboxId);
         if (checkbox?.checked) {
-            const result = validarSectionMedicao(section.prefix, section.sectionId);
+            const result = validarSectionMedicao(section.prefix, section.sectionId, { parcial });
             if (!result.valid) {
-                Toast.fire({
-                    icon: "error",
-                    title: result.message
-                });
-                return false;
+                return falhaValidacao(result.message, result.alvos);
             }
         }
+    }
+
+    // 3. Validação inspeção 100% (pode ficar para depois no salvamento parcial)
+    const campoInspecaoTotal = document.getElementById("inspecao_total");
+    if (campoInspecaoTotal.value === '' && !parcial) {
+        destacarCamposFaltando(campoInspecaoTotal);
+        return falhaValidacao("Por favor, informe se será necessário inspeção 100%.");
     }
 
     // 4. Validação das não conformidades
@@ -560,101 +608,106 @@ function validarFormulario({ parcial = false } = {}) {
     if (totalNaoConformes > 0) {
         const result = validarNaoConformidades(totalNaoConformes);
         if (!result.valid) {
-            Toast.fire({
-                icon: "error",
-                title: result.message
-            });
-            return false;
+            return falhaValidacao(result.message, result.alvos);
         }
     }
 
     return true;
 }
 
-function validarSectionMedicao(prefix, sectionId) {
+// Valida uma tabela de medição. Os campos com problema já ficam piscando;
+// devolve {valid, message, alvos}.
+function validarSectionMedicao(prefix, sectionId, { parcial = false } = {}) {
     const section = document.getElementById(sectionId);
     const medidaInputs = section.querySelectorAll(`input[name^="medida-input-"]`);
     const sectionName = section.querySelector('.fw-bold').textContent;
-    const rows = section.querySelectorAll('tbody tr');
-    
-    // 1. Validação completa entre cabeçalhos, valores e checkboxes
+    const rows = Array.from(section.querySelectorAll('tbody tr'));
+    const valorDa = (row, col) => rows[row].querySelector(`input[name="${prefix}_valor${row + 1}_${col}"]`);
+    const celulasConformidade = (row) => Array.from(
+        rows[row].querySelectorAll(`input[name="${prefix}_conformity${row + 1}"]`)
+    ).map((cb) => cb.closest('td'));
+
+    // 1. Cabeçalhos x valores (coluna a coluna)
     for (let col = 0; col < medidaInputs.length; col++) {
         const medidaInput = medidaInputs[col];
         const medidaValue = medidaInput.value.trim();
         const colNumber = col + 1;
-        
-        // Verifica se há valores preenchidos nesta coluna
+
         let hasValuesInColumn = false;
         for (let row = 0; row < rows.length; row++) {
-            const valueInput = rows[row].querySelector(`input[name^="${prefix}_valor"][name$="_${colNumber}"]`);
+            const valueInput = valorDa(row, colNumber);
             if (valueInput && valueInput.value.trim() !== '') {
                 hasValuesInColumn = true;
                 break;
             }
         }
-        
-        // Validação: Se tem cabeçalho mas não tem valores
+
         if (medidaValue !== '' && !hasValuesInColumn) {
+            const alvos = marcarGrupoFaltando(
+                rows.map((_, row) => valorDa(row, colNumber)).filter((el) => el && !el.disabled)
+            );
             return {
                 valid: false,
+                alvos,
                 message: `Para a medida "${medidaValue}" em ${sectionName}, preencha pelo menos um valor na tabela.`
             };
         }
-        
-        // Validação: Se tem valores mas não tem cabeçalho
+
         if (hasValuesInColumn && medidaValue === '') {
             return {
                 valid: false,
+                alvos: marcarGrupoFaltando(medidaInput),
                 message: `Preencha o cabeçalho da coluna ${colNumber} em ${sectionName} para os valores inseridos.`
             };
         }
     }
-    
-    // 2. Validação das linhas (valores vs checkboxes)
+
+    // 2. Linhas: valor x conformidade. Ao salvar (não parcial) toda linha
+    // ainda aberta precisa de valor e de Conforme/Não conforme, como na
+    // estamparia. Linhas de amostras já salvas vêm travadas e ficam de fora.
+    const alvos = [];
+    let primeiraLinha = null;
+    let mensagem = '';
     for (let row = 0; row < rows.length; row++) {
-        const rowInputs = rows[row].querySelectorAll(`input[name^="${prefix}_valor"]`);
-        let rowHasValue = false;
-        
-        // Verifica se a linha tem algum valor preenchido
-        for (const input of rowInputs) {
-            if (input.value.trim() !== '') {
-                rowHasValue = true;
-                break;
-            }
+        const rowInputs = Array.from(rows[row].querySelectorAll(`input[name^="${prefix}_valor"]`));
+        const conformidade = Array.from(rows[row].querySelectorAll(`input[name="${prefix}_conformity${row + 1}"]`));
+        const travada = conformidade.length > 0 && conformidade.every((cb) => cb.disabled);
+        if (travada) continue;
+
+        const rowHasValue = rowInputs.some((input) => input.value.trim() !== '');
+        const hasConformity = conformidade.some((cb) => cb.checked);
+        if (rowHasValue === hasConformity && (rowHasValue || parcial)) continue;
+
+        const faltaValor = !rowHasValue;
+        const faltaConformidade = !hasConformity;
+        if (faltaValor) {
+            // valores só nas colunas com cabeçalho (ou todas, se nenhuma tiver)
+            const colunas = Array.from(medidaInputs)
+                .map((input, i) => (input.value.trim() !== '' ? i + 1 : null))
+                .filter(Boolean);
+            const cols = colunas.length ? colunas : Array.from(medidaInputs, (_, i) => i + 1);
+            alvos.push(...marcarGrupoFaltando(cols.map((col) => valorDa(row, col)).filter(Boolean)));
         }
-        
-        // Validação: Se tem valores mas não tem checkbox marcado
-        if (rowHasValue) {
-            const conformityCheckboxes = rows[row].querySelectorAll(`input[name="${prefix}_conformity${row+1}"]:not(:disabled)`);
-            
-            if (conformityCheckboxes.length > 0) {
-                let hasConformity = false;
-                for (const checkbox of conformityCheckboxes) {
-                    if (checkbox.checked) {
-                        hasConformity = true;
-                        break;
-                    }
-                }
-                
-                if (!hasConformity) {
-                    return {
-                        valid: false,
-                        message: `Na linha ${row+1} da seção ${sectionName}, marque "Conforme" ou "Não Conforme".`
-                    };
-                }
-            }
+        if (faltaConformidade) {
+            alvos.push(...marcarGrupoFaltando(celulasConformidade(row)));
         }
-        
-        // Validação: Se tem checkbox marcado mas não tem valores
-        const anyCheckboxChecked = rows[row].querySelector(`input[name="${prefix}_conformity${row+1}"]:checked`);
-        if (anyCheckboxChecked && !rowHasValue) {
-            return {
-                valid: false,
-                message: `Na linha ${row+1} da seção ${sectionName}, preencha pelo menos um valor para marcar a conformidade.`
-            };
+        if (primeiraLinha === null) {
+            primeiraLinha = row + 1;
+            mensagem = faltaValor && faltaConformidade
+                ? `Em ${sectionName}, preencha os valores e marque "Conforme" ou "Não Conforme" nas linhas em vermelho.`
+                : faltaConformidade
+                ? `Na linha ${row + 1} da seção ${sectionName}, marque "Conforme" ou "Não Conforme".`
+                : `Na linha ${row + 1} da seção ${sectionName}, preencha pelo menos um valor para marcar a conformidade.`;
         }
     }
-    
+    if (primeiraLinha !== null) {
+        // sem nenhum cabeçalho, pede também o nome da medida
+        if (!Array.from(medidaInputs).some((input) => input.value.trim() !== '')) {
+            alvos.unshift(...marcarGrupoFaltando(medidaInputs[0]));
+        }
+        return { valid: false, alvos, message: mensagem };
+    }
+
     return { valid: true };
 }
 
@@ -685,6 +738,7 @@ function validarNaoConformidades(totalNaoConformes) {
             if (causas === 0) {
                 return {
                     valid: false,
+                    alvos: marcarGrupoFaltando(item.querySelector(`input[name="causas${id}"]`)?.closest('.causes-container, [id^="causasContainer"]') || item),
                     message: `Selecione pelo menos uma causa para o item de não conformidade ${id}`
                 };
             }
@@ -692,6 +746,7 @@ function validarNaoConformidades(totalNaoConformes) {
             if (quantidade <= 0) {
                 return {
                     valid: false,
+                    alvos: marcarGrupoFaltando(item.querySelector(`#quantidadeAfetada${id}`)),
                     message: `Informe a quantidade afetada (maior que zero) para o item de não conformidade ${id}`
                 };
             }
@@ -699,6 +754,7 @@ function validarNaoConformidades(totalNaoConformes) {
             if (destino === '') {
                 return {
                     valid: false,
+                    alvos: marcarGrupoFaltando(item.querySelector(`#destino${id}`)),
                     message: `Selecione o destino para o item de não conformidade ${id}`
                 };
             }
@@ -709,8 +765,12 @@ function validarNaoConformidades(totalNaoConformes) {
     }
 
     if (!hasValidItem && totalNaoConformes > 0) {
+        const primeiro = nonConformityItems[0];
         return {
             valid: false,
+            alvos: primeiro
+                ? marcarGrupoFaltando([primeiro.querySelector('#quantidadeAfetada1'), primeiro.querySelector('#destino1')])
+                : [],
             message: 'Para as não conformidades identificadas, preencha pelo menos um item completo (causa, quantidade e destino)'
         };
     }
@@ -718,6 +778,7 @@ function validarNaoConformidades(totalNaoConformes) {
     if (hasValidItem && totalQuantidadeAfetada !== totalNaoConformes) {
         return {
             valid: false,
+            alvos: marcarGrupoFaltando(Array.from(document.querySelectorAll('.non-conformity-item input[id^="quantidadeAfetada"]'))),
             message: `A soma das quantidades afetadas (${totalQuantidadeAfetada}) deve ser igual ao total de não conformidades identificadas (${totalNaoConformes})`
         };
     }

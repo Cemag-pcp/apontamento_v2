@@ -119,10 +119,14 @@ function enviarDadosInspecao(parcial = false) {
         },
         body: formData
     })
-        .then(response => response.json().then(data => {
-            if (!response.ok) throw new Error(data.error || data.message || `Erro HTTP! Status: ${response.status}`);
+        .then(async (response) => {
+            // erro do servidor pode vir como página HTML: não tenta ler como JSON
+            const data = await response.json().catch(() => null);
+            if (!response.ok || !data) {
+                throw new Error((data && (data.error || data.message)) || `Não foi possível gravar a inspeção (erro ${response.status} no servidor). Tente de novo.`);
+            }
             return data;
-        }))
+        })
         .then(data => {
             const progresso = `${data.amostras_feitas}/${data.amostras_exigidas} amostras`;
             if (data.inspecao_finalizada) {
