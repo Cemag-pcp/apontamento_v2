@@ -47,6 +47,7 @@ INSTALLED_APPS = [
     'reuniao',
     'assistente_ia',
     'inventario',
+    'visao',
 
     'corsheaders',
 
@@ -216,5 +217,30 @@ PLOOMES_USER_KEY = env('PLOOMES_USER_KEY', default='')
 # Render: nunca no código (o repositório já foi público).
 ERP_USER = env('ERP_USER', default='')
 ERP_PASSWORD = env('ERP_PASSWORD', default='')
+
+# Visão computacional: broker MQTT da CEMAG (só alcançável pela VPN Tailscale).
+# Usado pelo comando `python manage.py escutar_visao`, que roda num processo separado.
+VISAO_MQTT_HOST = env('VISAO_MQTT_HOST', default='')
+VISAO_MQTT_PORT = env.int('VISAO_MQTT_PORT', default=1883)
+VISAO_MQTT_USER = env('VISAO_MQTT_USER', default='')
+VISAO_MQTT_PASS = env('VISAO_MQTT_PASS', default='')
+# Vídeos da visão em bucket privado: o link s3:// é assinado na hora de assistir.
+# Se o bucket for da Labworks, use as chaves de leitura deles aqui.
+VISAO_VIDEO_AWS_ACCESS_KEY_ID = env('VISAO_VIDEO_AWS_ACCESS_KEY_ID', default=AWS_ACCESS_KEY_ID)
+VISAO_VIDEO_AWS_SECRET_ACCESS_KEY = env('VISAO_VIDEO_AWS_SECRET_ACCESS_KEY', default=AWS_SECRET_ACCESS_KEY)
+VISAO_VIDEO_AWS_REGION = env('VISAO_VIDEO_AWS_REGION', default=AWS_S3_REGION_NAME)
+VISAO_VIDEO_LINK_EXPIRA = env.int('VISAO_VIDEO_LINK_EXPIRA', default=600)  # segundos
+# Modo demonstração: enquanto não há vídeo real, toda peça sem vídeo mostra um
+# clipe de exemplo (marcado como demonstração na tela). Nunca ligar em produção.
+VISAO_VIDEO_DEMO = env.bool('VISAO_VIDEO_DEMO', default=False)
+VISAO_VIDEO_DEMO_URLS = env.list('VISAO_VIDEO_DEMO_URLS', default=[
+    'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
+    'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/friday.mp4',
+])
+# Diferença aceitável (em peças) entre a câmera e o apontamento antes de marcar divergência
+VISAO_TOLERANCIA_DIVERGENCIA = env.int('VISAO_TOLERANCIA_DIVERGENCIA', default=0)
+# Peças contadas sem OP: só as das últimas N horas entram no aviso e podem ir para a próxima OP
+VISAO_SEM_OP_JANELA_HORAS = env.int('VISAO_SEM_OP_JANELA_HORAS', default=12)
+VISAO_MQTT_TOPICOS = env.list('VISAO_MQTT_TOPICOS', default=['vc/cemag/+/data', 'vc/cemag/+/status', 'vc/cemag/+/video'])
 
 # CHANNEL_LAYERS removido junto com o Channels/Daphne (ver core/routing.py).

@@ -1,4 +1,4 @@
-import { fetchStatusMaquinas, fetchUltimasPecasProduzidas, fetchContagemStatusOrdens } from './status-maquina-usinagem.js';
+import { fetchStatusMaquinas, fetchUltimasPecasProduzidas, fetchContagemStatusOrdens, fetchConferenciaVisao, abrirDetalheMaquina } from './status-maquina-usinagem.js';
 
 function formatarStatus(status) {
     const labels = {
@@ -452,6 +452,7 @@ function mostrarModalExcluir(ordemId, setor) {
                 document.getElementById('ordens-container').innerHTML = '';
                 resetarCardsInicial();
                 fetchContagemStatusOrdens();
+                fetchConferenciaVisao();
 
                 const containerInterrompido = document.querySelector('.containerInterrompido');
                 carregarOrdensInterrompidas(containerInterrompido);
@@ -501,6 +502,20 @@ function iniciarContador(ordemId, dataCriacao) {
     setInterval(atualizarContador, 1000);
 }
 
+// Linha "câmera contou N peças" nos cards de Processos em Andamento
+function linhaCameraCard(visao) {
+    if (!visao) return '';
+    const ultima = visao.ultima_leitura_em
+        ? `última ${new Date(visao.ultima_leitura_em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`
+        : 'nenhuma peça ainda';
+    return `
+        <button type="button" class="btn btn-sm btn-outline-dark w-100 text-start mb-2 btn-detalhe-camera"
+                data-maquina-id="${visao.maquina_id}" title="Ver detalhes da contagem">
+            <i class="fa fa-eye"></i> Câmera: <b>${visao.pecas_na_ordem ?? 0}</b> peça(s) nesta OP · ${ultima}
+            <i class="fa fa-chevron-right float-end mt-1"></i>
+        </button>`;
+}
+
 export function carregarOrdensIniciadas(container, filtros = {}) {
     
     // 1. Armazena snapshot atual
@@ -509,9 +524,16 @@ export function carregarOrdensIniciadas(container, filtros = {}) {
     //     cardsAtuais[card.dataset.ordemId] = parseInt(card.dataset.ultimaAtualizacao || 0);
     // });
 
+    // Contagem da câmera por OP (opcional: os cards funcionam sem ela)
+    const visaoPromise = fetch('/visao/api/contagens-maquinas/?setor=usinagem')
+        .then(response => (response.ok ? response.json() : { maquinas: [] }))
+        .catch(() => ({ maquinas: [] }));
+
     fetch(`/usinagem/api/ordens-iniciadas/?page=1&limit=100&ordem=${filtros.ordem || ''}&peca=${filtros.peca || ''}&processo=${filtros.processo || ''}`)
         .then(response => response.json())
-        .then(data => {
+        .then(async data => {
+            const visao = await visaoPromise;
+            const visaoPorOrdem = new Map(visao.maquinas.filter(m => m.ordem_id).map(m => [String(m.ordem_id), m]));
 
             // let houveMudanca = false;
             
@@ -578,6 +600,7 @@ export function carregarOrdensIniciadas(container, filtros = {}) {
                         <small class="text-white">Planejada: ${totalQtdPlanejada || 0} Realizada: ${totalQtdBoa}</small>
                     </div>
                     <div class="card-body bg-light">
+                        ${linhaCameraCard(visaoPorOrdem.get(String(ordem.id)))}
                         <p class="card-text mb-2 small">
                             <strong>Observação:</strong> ${ordem.obs || 'Sem observações'}
                         </p>
@@ -599,6 +622,11 @@ export function carregarOrdensIniciadas(container, filtros = {}) {
                 const buttonFinalizar = card.querySelector('.btn-finalizar');
                 const buttonProxProcesso = card.querySelector('.btn-proximo-processo');
                 const buttonFinalizarParcial = card.querySelector('.btn-finalizar-parcial')
+
+                const linkCamera = card.querySelector('.btn-detalhe-camera');
+                if (linkCamera) {
+                    linkCamera.addEventListener('click', () => abrirDetalheMaquina(linkCamera.dataset.maquinaId));
+                }
 
                 // Adiciona evento ao botão "Interromper", se existir
                 if (buttonInterromper) {
@@ -1035,6 +1063,7 @@ function mostrarModalInterromper(ordemId, grupoMaquina, ordem_numero) {
             fetchStatusMaquinas();
             // fetchUltimasPecasProduzidas();
             fetchContagemStatusOrdens();
+            fetchConferenciaVisao();
 
         })
         .catch((error) => {
@@ -1087,11 +1116,19 @@ function mostrarModalIniciar(ordemId, grupoMaquina) {
     const clonedForm = formIniciar.cloneNode(true);
     formIniciar.parentNode.replaceChild(clonedForm, formIniciar);
 
-    clonedForm.addEventListener('submit', (event) => {
+    clonedForm.addEventListener('submit', async (event) => {
         event.preventDefault();
 
         const formData = new FormData(clonedForm);
         const maquinaName = formData.get('escolhaMaquinaIniciarOrdem');
+
+        // A câmera contou peças nesta máquina antes de a OP ser iniciada?
+        const pecasSemOp = await buscarPecasSemOp(maquinaName);
+        let incluirPecasSemOp = false;
+        if (pecasSemOp && pecasSemOp.pecas > 0) {
+            modal.hide();
+            incluirPecasSemOp = await perguntarIncluirPecasSemOp(pecasSemOp);
+        }
 
         // Exibe SweetAlert de carregamento
         Swal.fire({
@@ -1136,13 +1173,18 @@ function mostrarModalIniciar(ordemId, grupoMaquina) {
 
                 return data; // Retorna os dados para o próximo `.then`
             })
-            .then((data) => {
+            .then(async (data) => {
                 if (!data) return;
+
+                let texto = 'Ordem iniciada com sucesso.';
+                if (incluirPecasSemOp) {
+                    texto += ' ' + await incluirPecasSemOpNaOrdem(ordemId);
+                }
 
                 Swal.fire({
                     icon: 'success',
                     title: 'Sucesso',
-                    text: 'Ordem iniciada com sucesso.',
+                    text: texto,
                 });
 
                 modal.hide();
@@ -1160,8 +1202,174 @@ function mostrarModalIniciar(ordemId, grupoMaquina) {
     });
 }
 
+// ---------- Peças contadas pela câmera sem OP iniciada ----------
+function textoSeguro(texto) {
+    const div = document.createElement('div');
+    div.textContent = texto ?? '';
+    return div.innerHTML;
+}
+
+function horaMinuto(iso) {
+    return iso ? new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '';
+}
+
+// Aviso no topo da tela: "a câmera contou N peças sem OP, inicie a OP"
+export function carregarAvisoPecasSemOp() {
+    const alvo = document.getElementById('alerta-pecas-sem-op');
+    if (!alvo) return;
+
+    fetch('/visao/api/pecas-sem-op/?setor=usinagem')
+        .then(response => (response.ok ? response.json() : { maquinas: [] }))
+        .then(data => {
+            alvo.innerHTML = data.maquinas.map(item => `
+                <div class="alert alert-warning d-flex flex-wrap align-items-center gap-2 mb-2" role="alert">
+                    <i class="fa fa-exclamation-triangle"></i>
+                    <div>
+                        <b>${textoSeguro(item.maquina)}</b>: a câmera contou
+                        <b>${item.pecas} peça(s) sem OP</b> desde ${horaMinuto(item.desde)}.
+                        Inicie a OP desta máquina.
+                    </div>
+                    <button class="btn btn-sm btn-warning ms-auto btn-resolver-sem-op" data-maquina-id="${item.maquina_id}"
+                            data-maquina="${textoSeguro(item.maquina)}">Criar/iniciar OP</button>
+                </div>`).join('');
+        })
+        .catch(() => { alvo.innerHTML = ''; });
+}
+
+async function buscarPecasSemOp(maquinaId) {
+    if (!maquinaId) return null;
+    try {
+        const response = await fetch(`/visao/api/maquinas/${maquinaId}/pecas-sem-op/`);
+        return response.ok ? await response.json() : null;
+    } catch {
+        return null; // sem a visão, a OP inicia normalmente
+    }
+}
+
+// Sim = as peças entram na OP que vai ser iniciada; Não = continuam sem OP
+async function perguntarIncluirPecasSemOp(pendentes) {
+    const desde = horaMinuto(pendentes.desde);
+    const resposta = await Swal.fire({
+        icon: 'question',
+        title: 'Peças contadas antes de iniciar',
+        html: `<p>A câmera contou <b>${pendentes.pecas} peça(s)</b> em
+               <b>${textoSeguro(pendentes.maquina)}</b> desde ${desde}, antes de esta OP ser iniciada.</p>
+               <p class="mb-0">Incluir essas peças nesta OP?</p>
+               <p class="small text-muted mt-2">Responda "Não" se forem peças de teste ou de ajuste da máquina.</p>`,
+        showDenyButton: true,
+        confirmButtonText: `Sim, incluir ${pendentes.pecas}`,
+        denyButtonText: 'Não incluir',
+        allowOutsideClick: false,
+        allowEscapeKey: false,
+    });
+    return resposta.isConfirmed;
+}
+
+async function incluirPecasSemOpNaOrdem(ordemId) {
+    try {
+        const response = await fetch(`/visao/api/ordens/${ordemId}/incluir-pecas-sem-op/`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'erro');
+        return `${data.pecas} peça(s) da câmera incluída(s) na OP.`;
+    } catch (error) {
+        return `Não foi possível incluir as peças da câmera (${error.message}).`;
+    }
+}
+
+// Clique em "Criar/iniciar OP" (aviso do operador ou linha da conferência do PCP)
+async function resolverPecasSemOp(maquinaId, maquinaNome) {
+    const fila = await fetch('/usinagem/api/ordens-criadas/?page=1&limit=50&status=aguardando_iniciar')
+        .then(response => (response.ok ? response.json() : { ordens: [] }))
+        .catch(() => ({ ordens: [] }));
+    const ordens = (fila.ordens || []).filter(ordem => ordem.status_atual === 'aguardando_iniciar');
+    const opcoes = ordens.map(ordem => {
+        const peca = ordem.peca ? `${ordem.peca.codigo} - ${ordem.peca.descricao}` : '';
+        return `<option value="${ordem.id}">#${ordem.ordem} · ${textoSeguro(peca)}</option>`;
+    }).join('');
+
+    const resposta = await Swal.fire({
+        icon: 'warning',
+        title: textoSeguro(maquinaNome),
+        html: ordens.length
+            ? `<p>A câmera contou peças sem OP nesta máquina. Inicie uma OP da fila ou crie uma nova.</p>
+               <select id="swalOrdemFila" class="form-select">${opcoes}</select>`
+            : '<p>A câmera contou peças sem OP nesta máquina e não há OP aguardando na fila. Crie uma nova.</p>',
+        showConfirmButton: ordens.length > 0,
+        confirmButtonText: 'Iniciar OP selecionada',
+        showDenyButton: true,
+        denyButtonText: 'Criar nova OP',
+        denyButtonColor: '#0d6efd',
+        showCancelButton: true,
+        cancelButtonText: 'Cancelar',
+        preConfirm: () => document.getElementById('swalOrdemFila').value,
+    });
+
+    if (resposta.isConfirmed) {
+        await iniciarOrdemComPecasSemOp(resposta.value, maquinaId);
+    } else if (resposta.isDenied) {
+        abrirCriarOpParaMaquina(maquinaId, maquinaNome);
+    }
+}
+
+// Criar OP já planejada para a máquina; ao salvar, a OP é iniciada nela
+let criarOpParaMaquina = null;
+
+function abrirCriarOpParaMaquina(maquinaId, maquinaNome) {
+    const modalEl = document.getElementById('modalUsinagem');
+    if (!modalEl) return;
+    criarOpParaMaquina = { maquinaId, maquinaNome };
+    const titulo = document.getElementById('modalUsinagemLabel');
+    titulo.dataset.original = titulo.dataset.original || titulo.textContent;
+    titulo.textContent = `Criar e iniciar OP · ${maquinaNome}`;
+    modalEl.addEventListener('hidden.bs.modal', () => {
+        criarOpParaMaquina = null;
+        titulo.textContent = titulo.dataset.original;
+    }, { once: true });
+    bootstrap.Modal.getOrCreateInstance(modalEl).show();
+}
+
+// Mesmo fluxo do modal "Iniciar": pergunta das peças sem OP + início + inclusão
+async function iniciarOrdemComPecasSemOp(ordemId, maquinaId) {
+    const pendentes = await buscarPecasSemOp(maquinaId);
+    const incluir = pendentes && pendentes.pecas > 0 ? await perguntarIncluirPecasSemOp(pendentes) : false;
+
+    Swal.fire({ title: 'Iniciando Ordem...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+    try {
+        const response = await fetch('/usinagem/api/ordens/atualizar-status/', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
+            body: JSON.stringify({ ordem_id: ordemId, status: 'iniciada', maquina_nome: maquinaId }),
+        });
+        const data = await response.json();
+        if (response.status === 409 && data.interrompidas) {
+            await perguntarReiniciarInterrompida(data.interrompidas, maquinaId);
+            return;
+        }
+        if (!response.ok) throw new Error(data.error || 'Erro ao iniciar a ordem.');
+
+        let texto = 'Ordem iniciada com sucesso.';
+        if (incluir) texto += ' ' + await incluirPecasSemOpNaOrdem(ordemId);
+        Swal.fire({ icon: 'success', title: 'Sucesso', text: texto });
+    } catch (error) {
+        Swal.fire({ icon: 'error', title: 'Erro', text: error.message });
+    } finally {
+        atualizarTelasAposIniciar();
+        fetchConferenciaVisao();
+    }
+}
+
+document.addEventListener('click', (event) => {
+    const botao = event.target.closest('.btn-resolver-sem-op');
+    if (!botao) return;
+    resolverPecasSemOp(botao.dataset.maquinaId, botao.dataset.maquina);
+});
+
 // Recarrega as listas depois de iniciar (ou não) uma ordem
 function atualizarTelasAposIniciar() {
+    carregarAvisoPecasSemOp();
     const containerIniciado = document.querySelector('.containerProcesso');
     if (containerIniciado) carregarOrdensIniciadas(containerIniciado);
 
@@ -1176,6 +1384,7 @@ function atualizarTelasAposIniciar() {
 
     fetchStatusMaquinas();
     fetchContagemStatusOrdens();
+    fetchConferenciaVisao();
 }
 
 // Já existe ordem interrompida com a mesma peça: avisa e pergunta se
@@ -1382,6 +1591,7 @@ function mostrarModalFinalizarParcial(ordemId, ordem_numero) {
                     fetchStatusMaquinas();
                     fetchUltimasPecasProduzidas();
                     fetchContagemStatusOrdens();
+                    fetchConferenciaVisao();
     
                 })
                 .catch((error) => {
@@ -1532,6 +1742,7 @@ function mostrarModalProxProcesso(ordemId, grupoMaquina) {
                 fetchStatusMaquinas();
                 // fetchUltimasPecasProduzidas();
                 fetchContagemStatusOrdens();
+                fetchConferenciaVisao();
             })
             .catch((error) => {
                 Swal.fire({
@@ -1668,6 +1879,7 @@ function mostrarModalIniciarProxProcesso(ordemId, grupoMaquina) {
                 fetchStatusMaquinas();
                 // fetchUltimasPecasProduzidas();
                 fetchContagemStatusOrdens();
+                fetchConferenciaVisao();
             
             })
             .catch((error) => {
@@ -1682,6 +1894,22 @@ function mostrarModalIniciarProxProcesso(ordemId, grupoMaquina) {
 
             });
     });
+}
+
+// Aviso com a contagem da câmera no modal de finalizar
+function caixaContagemVisao(visao) {
+    if (!visao) return '';
+    const perdidas = visao.pecas_perdidas > 0
+        ? `<div class="small text-muted">${visao.pecas_perdidas} peça(s) recuperada(s) por mensagens perdidas</div>`
+        : '';
+    return `
+        <div class="alert alert-info d-flex align-items-start gap-2 mb-3" role="note">
+            <i class="fa fa-eye mt-1"></i>
+            <div>
+                A câmera contou <b>${visao.pecas}</b> peça(s) nesta OP (boas e mortas juntas).
+                ${perdidas}
+            </div>
+        </div>`;
 }
 
 // Modal para "Finalizar"
@@ -1707,6 +1935,12 @@ function mostrarModalFinalizar(ordemId, ordem_numero) {
         }
     });
 
+    // Contagem da câmera (opcional: sem visão a finalização segue igual)
+    const visaoPromise = fetch(`/visao/api/ordens/${ordemId}/contagem/`)
+        .then(response => (response.ok ? response.json() : null))
+        .catch(() => null);
+    let contagemVisao = null;
+
     // Fetch para buscar informações da ordem
     fetch(`/usinagem/api/ordens-criadas/${ordemId}/pecas/`)
         .then(response => {
@@ -1715,9 +1949,12 @@ function mostrarModalFinalizar(ordemId, ordem_numero) {
             }
             return response.json();
         })
-        .then(data => {
+        .then(async data => {
+            const visao = await visaoPromise;
+            contagemVisao = visao && visao.tem_visao ? visao : null;
             Swal.close(); // Fecha o SweetAlert de carregamento
             document.getElementById('bodyPecasFinalizar').innerHTML = `
+            ${caixaContagemVisao(contagemVisao)}
             <div class="row mb-3">
                 <div class="col-sm-6">
                     <label for="qtRealizada">Qt. peças boas</label>
@@ -1734,13 +1971,29 @@ function mostrarModalFinalizar(ordemId, ordem_numero) {
             modal.show();
 
             // Adiciona o evento de submissão no formulário clonado
-            clonedForm.addEventListener('submit', (event) => {
+            clonedForm.addEventListener('submit', async (event) => {
                 event.preventDefault();
 
                 // Validação do formulário
                 if (!clonedForm.checkValidity()) {
                     clonedForm.reportValidity(); // Exibe mensagens de erro padrão
                     return;
+                }
+
+                const informado = Number(document.getElementById('qtRealizada').value || 0)
+                    + Number(document.getElementById('qtMortas').value || 0);
+                if (contagemVisao && informado !== contagemVisao.pecas) {
+                    const confirmado = await Swal.fire({
+                        icon: 'warning',
+                        title: 'Quantidade diferente da câmera',
+                        html: `Você informou <b>${informado}</b> peça(s) (boas + mortas), `
+                            + `mas a câmera contou <b>${contagemVisao.pecas}</b> nesta OP.<br>`
+                            + 'Confira antes de finalizar. A diferença fica registrada para o PCP.',
+                        showCancelButton: true,
+                        confirmButtonText: 'Finalizar assim mesmo',
+                        cancelButtonText: 'Corrigir',
+                    });
+                    if (!confirmado.isConfirmed) return;
                 }
 
                 Swal.fire({
@@ -1819,6 +2072,7 @@ function mostrarModalFinalizar(ordemId, ordem_numero) {
                     fetchStatusMaquinas();
                     fetchUltimasPecasProduzidas();
                     fetchContagemStatusOrdens();
+                    fetchConferenciaVisao();
                 })
                 .catch((error) => {
                     Swal.fire({
@@ -1918,6 +2172,7 @@ function mostrarModalRetornar(ordemId, maquina) {
 
             fetchStatusMaquinas();
             fetchContagemStatusOrdens();
+            fetchConferenciaVisao();
 
         })
         .catch((error) => {
@@ -1939,6 +2194,8 @@ function configurarFormulario() {
             event.preventDefault();
 
             const formData = new FormData(form);
+            const paraMaquina = criarOpParaMaquina;
+            if (paraMaquina) formData.set('maquinaPlanejada', paraMaquina.maquinaId);
 
             Swal.fire({
                 title: 'Enviando...',
@@ -1962,6 +2219,14 @@ function configurarFormulario() {
                 const data = await response.json();
 
                 Swal.close();
+
+                if (response.ok && paraMaquina && data.ordem_id) {
+                    // Veio do aviso de peças sem OP: inicia a OP criada na máquina
+                    form.reset();
+                    bootstrap.Modal.getOrCreateInstance(document.getElementById('modalUsinagem')).hide();
+                    await iniciarOrdemComPecasSemOp(data.ordem_id, paraMaquina.maquinaId);
+                    return;
+                }
 
                 if (response.ok) {
                     Swal.fire({
@@ -2144,6 +2409,8 @@ document.addEventListener('DOMContentLoaded', () => {
     resetarCardsInicial();
     configurarFormulario();
     carregarPainelPrioridades();
+    carregarAvisoPecasSemOp();
+    setInterval(carregarAvisoPecasSemOp, 60000);
 
     async function criarPecaUsinagem(codigoPeca) {
         if (!cadastroPecaUrl || !setorUsinagemId) {

@@ -65,5 +65,6 @@ urlpatterns = [
     path('reuniao/', include('reuniao.urls')),
     path('assistente/', include('assistente_ia.urls')),
     path('inventario/', include('inventario.urls')),
+    path('visao/', include('visao.urls')),
 
 ] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
