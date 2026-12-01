@@ -82,7 +82,7 @@ google_credentials_json={
             "token_uri":os.environ.get('token_uri'),
         }
 
-if "\\n" in google_credentials_json["private_key"]:
+if google_credentials_json["private_key"] and "\\n" in google_credentials_json["private_key"]:
     google_credentials_json["private_key"] = google_credentials_json["private_key"].replace("\\n", "\n")
 
 scope = ['https://www.googleapis.com/auth/spreadsheets',
@@ -91,24 +91,39 @@ scope = ['https://www.googleapis.com/auth/spreadsheets',
 # google_credentials_json["private_key"] = google_credentials_json["private_key"].replace("\\n", "\n")
 # google_credentials_json["private_key"] = google_credentials_json["private_key"]#.replace(" ", "\n")
 
-credentials = service_account.Credentials.from_service_account_info(google_credentials_json, scopes=scope)
-
-sa = gspread.authorize(credentials)
-
 name_sheet = 'Bases para sequenciamento'
 
 worksheet1 = 'Base_Carretas'
 worksheet2 = 'Carga_Vendas'
 
-sh = sa.open(name_sheet)
+# Conexao com o Google Sheets feita sob demanda: antes era aberta no import do
+# modulo, o que impedia o Django de subir sem credencial do Google.
+_sh = None
+
+def _get_records(nome_aba):
+    """Le uma aba da planilha como lista de dicts (mesmo formato do get_all_records).
+
+    Com GSHEETS_LOCAL_FILE definido no .env, le de um .xlsx local
+    (planilha simulada para desenvolvimento).
+    """
+    arquivo_local = os.environ.get('GSHEETS_LOCAL_FILE')
+    if arquivo_local:
+        caminho = Path(arquivo_local)
+        if not caminho.is_absolute():
+            caminho = BASE_DIR / caminho
+        df = pd.read_excel(caminho, sheet_name=nome_aba, dtype=str).fillna('')
+        return df.to_dict(orient='records')
+
+    global _sh
+    if _sh is None:
+        credentials = service_account.Credentials.from_service_account_info(google_credentials_json, scopes=scope)
+        _sh = gspread.authorize(credentials).open(name_sheet)
+    return _sh.worksheet(nome_aba).get_all_records()
 
 def get_data_from_sheets():
     """Carrega os dados das planilhas e retorna como DataFrames."""
-    wks1 = sh.worksheet(worksheet1)
-    wks2 = sh.worksheet(worksheet2)
-
-    list1 = wks1.get_all_records()
-    list2 = wks2.get_all_records()
+    list1 = _get_records(worksheet1)
+    list2 = _get_records(worksheet2)
 
     # Transformando em dataframes
     base_carretas = pd.DataFrame(list1)
@@ -119,9 +134,7 @@ def get_data_from_sheets():
 def get_base_carreta(carretas: Optional[list] = None):
 
     """Carrega os dados das planilhas e retorna como DataFrames."""
-    wks1 = sh.worksheet(worksheet1)
-
-    list1 = wks1.get_all_records()
+    list1 = _get_records(worksheet1)
 
     # Transformando em dataframes
     base_carretas = pd.DataFrame(list1)
