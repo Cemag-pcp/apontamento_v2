@@ -47,6 +47,9 @@ class CambaoPecas(models.Model):
     status = models.CharField(max_length=20, default='pendurada')  # 'pendurada', 'finalizada', 'programada'
     data_fim = models.DateTimeField(null=True, blank=True)
     operador_inicio=models.ForeignKey(Operador, on_delete=models.CASCADE, related_name='operador_produzido_pintura', blank=True, null=True)
+    # Cambão manual: ao finalizar o operador informa se a peça passou pelo
+    # jateamento. None = não perguntado (cambões que não são manuais).
+    passou_jateamento = models.BooleanField(null=True, blank=True, default=None)
 
     def __str__(self):
         return f"{self.peca_ordem.peca} - {self.quantidade_pendurada}"

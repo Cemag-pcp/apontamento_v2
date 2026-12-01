@@ -1074,6 +1074,11 @@ def listar_conjuntos(request):
 
     return JsonResponse({"conjuntos": list(conjuntos)})
 
+def cambao_eh_manual(cambao):
+    """Cambão manual (nome com "manual", como em verificar_cor_cambao)."""
+    return 'manual' in (cambao.nome or '').lower()
+
+
 @csrf_exempt
 def finalizar_cambao(request):
     
@@ -1090,6 +1095,7 @@ def finalizar_cambao(request):
             cambao_nome = data.get('cambao_nome')
             cambao_id = data.get("cambao_id")
             operador_id = data.get("operador")
+            passou_jateamento = data.get("passou_jateamento")
 
             if cambao_nome:
                 cambao_id = Cambao.objects.filter(nome=cambao_nome).values_list('id', flat=True).first()
@@ -1114,6 +1120,14 @@ def finalizar_cambao(request):
                 if cambao.status != "em uso":
                     return JsonResponse(
                         {"error": "Apenas cambões em uso podem ser finalizados!"}, status=400
+                    )
+
+                # Cambão manual: o operador precisa informar se passou pelo jateamento
+                cambao_manual = cambao_eh_manual(cambao)
+                if cambao_manual and not isinstance(passou_jateamento, bool):
+                    return JsonResponse(
+                        {"error": "Informe se as peças do cambão manual passaram pelo jateamento."},
+                        status=400,
                     )
 
                 pecas_no_cambao = CambaoPecas.objects.filter(
@@ -1194,6 +1208,8 @@ def finalizar_cambao(request):
                     item.status = "finalizada"
                     item.peca_ordem = nova_peca_ordem
                     item.data_fim = now()
+                    if cambao_manual:
+                        item.passou_jateamento = passou_jateamento
                     item.save()
 
                 cambao.status = "livre"
