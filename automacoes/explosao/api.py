@@ -1,3 +1,4 @@
+from django.conf import settings
 import requests
 from selenium import webdriver
 from selenium.webdriver.common.by import By
@@ -98,10 +99,8 @@ def rodar_automacao(carretas):
         time.sleep(2)
 
         # Faz login
-        driver.find_element(By.ID, "username").send_keys("Luan Araujo")
-        driver.find_element(By.ID, "password").send_keys("luanaraujo7")
-        # driver.find_element(By.ID, "username").send_keys("ti.prod")
-        # driver.find_element(By.ID, "password").send_keys("cem@1610")
+        driver.find_element(By.ID, "username").send_keys(settings.ERP_USER)
+        driver.find_element(By.ID, "password").send_keys(settings.ERP_PASSWORD)
         driver.find_element(By.ID, "submit-login").click()
         time.sleep(5)
 

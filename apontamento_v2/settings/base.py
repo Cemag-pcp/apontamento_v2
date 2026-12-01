@@ -212,4 +212,9 @@ GSHEETS_MAT_INDIRETO_SPREADSHEET_ID = env('GSHEETS_MAT_INDIRETO_SPREADSHEET_ID',
 
 PLOOMES_USER_KEY = env('PLOOMES_USER_KEY', default='')
 
+# Login da API/sistema do ERP (Innovaro). Fica só no .env / variáveis do
+# Render: nunca no código (o repositório já foi público).
+ERP_USER = env('ERP_USER', default='')
+ERP_PASSWORD = env('ERP_PASSWORD', default='')
+
 # CHANNEL_LAYERS removido junto com o Channels/Daphne (ver core/routing.py).

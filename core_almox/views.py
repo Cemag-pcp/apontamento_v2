@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse, HttpResponse, HttpResponseForbidden
@@ -156,7 +157,7 @@ def _chamar_innovaro_transferir(solicitacao):
     print(f"[Innovaro] URL: {url}")
 
     try:
-        response = requests.post(url, json=payload, auth=("luan araujo", "luanaraujo7"), timeout=(5, 20))
+        response = requests.post(url, json=payload, auth=(settings.ERP_USER, settings.ERP_PASSWORD), timeout=(5, 20))
     except requests.exceptions.ReadTimeout as exc:
         print(f"[Innovaro] sem resposta (read timeout): {exc}")
         return None, f"Innovaro sem resposta (read timeout): {exc}", True
@@ -206,7 +207,7 @@ def _chamar_innovaro_transferir_lote(solicitacoes):
     print(f"[Innovaro Lote] URL: {url}")
 
     try:
-        response = requests.post(url, json=payload, auth=("luan araujo", "luanaraujo7"), timeout=(5, 20))
+        response = requests.post(url, json=payload, auth=(settings.ERP_USER, settings.ERP_PASSWORD), timeout=(5, 20))
     except requests.exceptions.ReadTimeout as exc:
         print(f"[Innovaro Lote] sem resposta (read timeout): {exc}")
         return [(s, None, f"Innovaro sem resposta (read timeout): {exc}", True) for s in solicitacoes]
