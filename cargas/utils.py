@@ -82,7 +82,7 @@ google_credentials_json={
             "token_uri":os.environ.get('token_uri'),
         }
 
-if "\\n" in google_credentials_json["private_key"]:
+if "\\n" in (google_credentials_json["private_key"] or ""):
     google_credentials_json["private_key"] = google_credentials_json["private_key"].replace("\\n", "\n")
 
 scope = ['https://www.googleapis.com/auth/spreadsheets',
@@ -91,21 +91,32 @@ scope = ['https://www.googleapis.com/auth/spreadsheets',
 # google_credentials_json["private_key"] = google_credentials_json["private_key"].replace("\\n", "\n")
 # google_credentials_json["private_key"] = google_credentials_json["private_key"]#.replace(" ", "\n")
 
-credentials = service_account.Credentials.from_service_account_info(google_credentials_json, scopes=scope)
 
-sa = gspread.authorize(credentials)
 
 name_sheet = 'Bases para sequenciamento'
 
 worksheet1 = 'Base_Carretas'
 worksheet2 = 'Carga_Vendas'
 
-sh = sa.open(name_sheet)
+_planilha_sequenciamento = None
+
+
+def _sh():
+    """Planilha 'Bases para sequenciamento', aberta só quando alguém usa.
+
+    Antes o login no Google e a abertura da planilha rodavam ao importar o
+    módulo: sem as credenciais do Google (ou sem internet) o servidor nem subia.
+    """
+    global _planilha_sequenciamento
+    if _planilha_sequenciamento is None:
+        credentials = service_account.Credentials.from_service_account_info(google_credentials_json, scopes=scope)
+        _planilha_sequenciamento = gspread.authorize(credentials).open(name_sheet)
+    return _planilha_sequenciamento
 
 def get_data_from_sheets():
     """Carrega os dados das planilhas e retorna como DataFrames."""
-    wks1 = sh.worksheet(worksheet1)
-    wks2 = sh.worksheet(worksheet2)
+    wks1 = _sh().worksheet(worksheet1)
+    wks2 = _sh().worksheet(worksheet2)
 
     list1 = wks1.get_all_records()
     list2 = wks2.get_all_records()
@@ -119,7 +130,7 @@ def get_data_from_sheets():
 def get_base_carreta(carretas: Optional[list] = None):
 
     """Carrega os dados das planilhas e retorna como DataFrames."""
-    wks1 = sh.worksheet(worksheet1)
+    wks1 = _sh().worksheet(worksheet1)
 
     list1 = wks1.get_all_records()
 
