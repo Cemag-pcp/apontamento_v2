@@ -150,14 +150,14 @@ def _apontar_item_via_api_erp_estamparia(item, user):
             response_integracao = requests.post(
                 "https://hcemag.innovaro.com.br/api/integracao/v1/producao/apontar",
                 json=payload_integracao,
-                auth=("luan araujo", "luanaraujo7"),
+                auth=(settings.ERP_USER, settings.ERP_PASSWORD),
                 timeout=TIMEOUT_ERP_APONTAMENTO,
             )
         else:
             response_integracao = requests.post(
                 "https://cemag.innovaro.com.br/api/integracao/v1/producao/apontar",
                 json=payload_integracao,
-                auth=("luan araujo", "luanaraujo7"),
+                auth=(settings.ERP_USER, settings.ERP_PASSWORD),
                 timeout=TIMEOUT_ERP_APONTAMENTO,
             )
     except requests.RequestException as exc:
@@ -1499,14 +1499,14 @@ def api_erp_apontar_item_estamparia(request, pk):
                     response_integracao = requests.post(
                         "https://hcemag.innovaro.com.br/api/integracao/v1/producao/apontar",
                         json=payload_integracao,
-                        auth=("luan araujo", "luanaraujo7"),
+                        auth=(settings.ERP_USER, settings.ERP_PASSWORD),
                         timeout=TIMEOUT_ERP_APONTAMENTO,
                     )
                 else:
                     response_integracao = requests.post(
                         "https://cemag.innovaro.com.br/api/integracao/v1/producao/apontar",
                         json=payload_integracao,
-                        auth=("luan araujo", "luanaraujo7"),
+                        auth=(settings.ERP_USER, settings.ERP_PASSWORD),
                         timeout=TIMEOUT_ERP_APONTAMENTO,
                     )
             except requests.RequestException as exc:

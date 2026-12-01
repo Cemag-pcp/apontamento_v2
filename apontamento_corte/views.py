@@ -98,7 +98,7 @@ def _post_apontamento_erp_corte(payload, bypass_disable=False):
     return requests.post(
         _url_apontamento_erp_corte(),
         json=payload,
-        auth=("luan araujo", "luanaraujo7"),
+        auth=(settings.ERP_USER, settings.ERP_PASSWORD),
         timeout=TIMEOUT_ERP_APONTAMENTO,
     )
 
@@ -800,7 +800,7 @@ def _chamar_innovaro_transferir_chapa_corte(ordem, dados_chapa):
         response = requests.post(
             url,
             json=payload,
-            auth=("luan araujo", "luanaraujo7"),
+            auth=(settings.ERP_USER, settings.ERP_PASSWORD),
             timeout=(5, 20),
         )
     except requests.RequestException as exc:
