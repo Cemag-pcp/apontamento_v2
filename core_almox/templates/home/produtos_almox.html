@@ -1,0 +1,395 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<div class="container-fluid px-4 mt-4">
+    <div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-3 mb-4">
+        <div>
+            <h2 class="mb-1">{{ config.titulo }}</h2>
+            <p class="text-muted mb-0">{{ config.subtitulo }}</p>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            <span class="badge text-bg-light">{{ total_itens }} produto{{ total_itens|pluralize }}</span>
+            <span class="badge text-bg-success">{{ total_ativos }} ativo{{ total_ativos|pluralize }}</span>
+            <span class="badge text-bg-secondary">{{ total_inativos }} inativo{{ total_inativos|pluralize }}</span>
+        </div>
+    </div>
+
+    <div class="card shadow-sm border-0">
+        <div class="card-body">
+            <div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-3 mb-3">
+                <h3 class="h5 mb-0">{{ config.titulo_lista }}</h3>
+
+                <div class="d-flex flex-column flex-sm-row gap-2">
+                    <button type="button" class="btn btn-primary" data-produto-novo>
+                        Novo produto
+                    </button>
+
+                    <div class="btn-group" role="group" aria-label="Filtro de status">
+                        <a href="{% url config.url_name %}{% if search %}?search={{ search|urlencode }}{% endif %}" class="btn btn-outline-secondary {% if not status %}active{% endif %}">
+                            Todos
+                        </a>
+                        <a href="{% url config.url_name %}?status=inativos{% if search %}&search={{ search|urlencode }}{% endif %}" class="btn btn-outline-secondary {% if status == 'inativos' %}active{% endif %}">
+                            Apenas inativos
+                        </a>
+                    </div>
+
+                    <form method="get" class="d-flex gap-2">
+                        {% if status %}
+                            <input type="hidden" name="status" value="{{ status }}">
+                        {% endif %}
+                        <input
+                            type="text"
+                            name="search"
+                            class="form-control"
+                            placeholder="Buscar por código ou nome..."
+                            value="{{ search }}"
+                            style="min-width: 280px;"
+                        >
+                        <button type="submit" class="btn btn-outline-secondary">Buscar</button>
+                        {% if search or status %}
+                            <a href="{% url config.url_name %}" class="btn btn-outline-light border">Limpar</a>
+                        {% endif %}
+                    </form>
+                </div>
+            </div>
+
+            <div class="table-responsive">
+                <table class="table table-sm align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th>Código</th>
+                            <th>Código de barras</th>
+                            <th>Nome</th>
+                            <th>Unidade</th>
+                            {% if config.com_classes %}<th>Classes de requisição</th>{% endif %}
+                            <th>Status</th>
+                            <th class="text-end">Ações</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for item in itens %}
+                            <tr>
+                                <td class="fw-semibold">{{ item.codigo }}</td>
+                                <td><svg data-barras="{{ item.codigo }}" aria-label="Código de barras {{ item.codigo }}"></svg></td>
+                                <td>{{ item.nome }}</td>
+                                <td>{{ item.unidade|default:"-" }}</td>
+                                {% if config.com_classes %}
+                                <td>
+                                    {% for classe in item.classe_requisicao.all %}
+                                        <span class="badge text-bg-light border">{{ classe.nome }}</span>
+                                    {% empty %}
+                                        <span class="text-muted">Sem classe</span>
+                                    {% endfor %}
+                                </td>
+                                {% endif %}
+                                <td>
+                                    {% if item.ativo %}
+                                        <span class="badge text-bg-success">Ativo</span>
+                                    {% else %}
+                                        <span class="badge text-bg-secondary">Inativo</span>
+                                    {% endif %}
+                                </td>
+                                <td class="text-end">
+                                    <div class="d-inline-flex gap-1 align-items-center">
+                                        <button type="button" class="btn btn-outline-primary btn-sm" data-etiqueta-item="{{ item.id }}" data-codigo="{{ item.codigo }}" data-nome="{{ item.nome }}">
+                                            <i class="bi bi-upc"></i> Etiqueta
+                                        </button>
+                                        <button
+                                            type="button"
+                                            class="btn btn-outline-primary btn-sm"
+                                            data-produto-editar
+                                            data-id="{{ item.id }}"
+                                            data-codigo="{{ item.codigo }}"
+                                            data-nome="{{ item.nome }}"
+                                            data-unidade="{{ item.unidade|default:'' }}"
+                                            data-ativo="{{ item.ativo|yesno:'1,0' }}"
+                                            data-usos="{{ item.total_usos }}"
+                                            data-classes="{% if config.com_classes %}{% for classe in item.classe_requisicao.all %}{{ classe.id }}{% if not forloop.last %},{% endif %}{% endfor %}{% endif %}"
+                                        >
+                                            Editar
+                                        </button>
+                                        <form method="post" onsubmit="return confirm('{% if item.ativo %}Desativar{% else %}Ativar{% endif %} o produto {{ item.codigo|escapejs }} - {{ item.nome|escapejs }}?');">
+                                            {% csrf_token %}
+                                            <input type="hidden" name="acao" value="alternar">
+                                            <input type="hidden" name="item_id" value="{{ item.id }}">
+                                            {% if search %}<input type="hidden" name="search" value="{{ search }}">{% endif %}
+                                            {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
+                                            <input type="hidden" name="page" value="{{ page_obj.number }}">
+                                            <button type="submit" class="btn {% if item.ativo %}btn-outline-danger{% else %}btn-outline-success{% endif %} btn-sm">
+                                                {% if item.ativo %}Desativar{% else %}Ativar{% endif %}
+                                            </button>
+                                        </form>
+                                    </div>
+                                </td>
+                            </tr>
+                        {% empty %}
+                            <tr>
+                                <td colspan="{% if config.com_classes %}7{% else %}6{% endif %}" class="text-center text-muted py-4">
+                                    Nenhum produto encontrado.
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mt-3">
+                <div class="small text-muted">
+                    Página {{ page_obj.number }} de {{ page_obj.paginator.num_pages }} | {{ total_itens }} produto{{ total_itens|pluralize }}
+                </div>
+                <div class="d-flex align-items-center gap-2">
+                    {% if page_obj.has_previous %}
+                        <a class="btn btn-sm btn-outline-secondary" href="?{% if query_string %}{{ query_string }}&{% endif %}page={{ page_obj.previous_page_number }}">Anterior</a>
+                    {% else %}
+                        <button class="btn btn-sm btn-outline-secondary" disabled>Anterior</button>
+                    {% endif %}
+
+                    {% for num in page_obj.paginator.page_range %}
+                        {% if num == page_obj.number %}
+                            <span class="btn btn-sm btn-primary disabled">{{ num }}</span>
+                        {% elif num >= page_obj.number|add:"-2" and num <= page_obj.number|add:"2" %}
+                            <a class="btn btn-sm btn-outline-secondary" href="?{% if query_string %}{{ query_string }}&{% endif %}page={{ num }}">{{ num }}</a>
+                        {% endif %}
+                    {% endfor %}
+
+                    {% if page_obj.has_next %}
+                        <a class="btn btn-sm btn-outline-secondary" href="?{% if query_string %}{{ query_string }}&{% endif %}page={{ page_obj.next_page_number }}">Próxima</a>
+                    {% else %}
+                        <button class="btn btn-sm btn-outline-secondary" disabled>Próxima</button>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="modalProdutoAlmox" tabindex="-1" aria-labelledby="modalProdutoAlmoxLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3 class="modal-title h5 mb-0" id="modalProdutoAlmoxLabel">Novo produto</h3>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                {% if erro_cadastro %}
+                    <div class="alert alert-danger" role="alert" id="erroProdutoAlmox">{{ erro_cadastro }}</div>
+                {% endif %}
+
+                <div class="alert alert-warning d-none" role="alert" id="avisoCodigoProdutoAlmox"></div>
+
+                <form method="post" id="formProdutoAlmox">
+                    {% csrf_token %}
+                    <input type="hidden" name="acao" id="produtoAcao" value="criar">
+                    <input type="hidden" name="item_id" id="produtoId" value="{{ item_form.id }}">
+                    {% if search %}<input type="hidden" name="search" value="{{ search }}">{% endif %}
+                    {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
+                    <input type="hidden" name="page" value="{{ page_obj.number }}">
+
+                    <div class="row g-3">
+                        <div class="col-md-4">
+                            <label for="produtoCodigo" class="form-label">Código</label>
+                            <input type="text" class="form-control" id="produtoCodigo" name="codigo" value="{{ item_form.codigo }}" maxlength="20" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="produtoNome" class="form-label">Nome</label>
+                            <input type="text" class="form-control" id="produtoNome" name="nome" value="{{ item_form.nome }}" maxlength="{{ config.max_nome }}" required>
+                        </div>
+                        <div class="col-md-2">
+                            <label for="produtoUnidade" class="form-label">Unidade</label>
+                            <input type="text" class="form-control" id="produtoUnidade" name="unidade" value="{{ item_form.unidade }}" maxlength="10">
+                        </div>
+
+                        {% if config.com_classes %}
+                        <div class="col-12">
+                            <label class="form-label">Classes de requisição</label>
+                            <div class="border rounded p-3" style="max-height: 220px; overflow-y: auto;">
+                                <div class="row g-2">
+                                    {% for classe in classes_requisicao %}
+                                        <div class="col-md-6">
+                                            <div class="form-check">
+                                                <input
+                                                    class="form-check-input"
+                                                    type="checkbox"
+                                                    name="classes"
+                                                    value="{{ classe.id }}"
+                                                    id="classeProduto{{ classe.id }}"
+                                                    {% if classe.id|stringformat:"s" in item_form.classes %}checked{% endif %}
+                                                >
+                                                <label class="form-check-label" for="classeProduto{{ classe.id }}">
+                                                    {{ classe.nome }}
+                                                </label>
+                                            </div>
+                                        </div>
+                                    {% empty %}
+                                        <div class="col-12 text-muted">Nenhuma classe cadastrada.</div>
+                                    {% endfor %}
+                                </div>
+                            </div>
+                        </div>
+                        {% endif %}
+
+                        <div class="col-12">
+                            <div class="form-check form-switch">
+                                <input class="form-check-input" type="checkbox" role="switch" id="produtoAtivo" name="ativo" {% if item_form.ativo %}checked{% endif %}>
+                                <label class="form-check-label" for="produtoAtivo">{{ config.rotulo_ativo }}</label>
+                            </div>
+                        </div>
+                    </div>
+                </form>
+
+                <form method="post" id="formExcluirProdutoAlmox" class="d-none">
+                    {% csrf_token %}
+                    <input type="hidden" name="acao" value="excluir">
+                    <input type="hidden" name="item_id" id="produtoExcluirId" value="{{ item_form.id }}">
+                    {% if search %}<input type="hidden" name="search" value="{{ search }}">{% endif %}
+                    {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
+                    <input type="hidden" name="page" value="{{ page_obj.number }}">
+                </form>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-danger me-auto d-none" id="btnExcluirProdutoAlmox">Excluir produto</button>
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                <button type="submit" form="formProdutoAlmox" class="btn btn-primary" id="btnSalvarProdutoAlmox">Adicionar produto</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    var modalEl = document.getElementById('modalProdutoAlmox');
+    var modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+    var form = document.getElementById('formProdutoAlmox');
+    var titulo = document.getElementById('modalProdutoAlmoxLabel');
+    var acao = document.getElementById('produtoAcao');
+    var idInput = document.getElementById('produtoId');
+    var excluirId = document.getElementById('produtoExcluirId');
+    var codigo = document.getElementById('produtoCodigo');
+    var nome = document.getElementById('produtoNome');
+    var unidade = document.getElementById('produtoUnidade');
+    var ativo = document.getElementById('produtoAtivo');
+    var btnSalvar = document.getElementById('btnSalvarProdutoAlmox');
+    var btnExcluir = document.getElementById('btnExcluirProdutoAlmox');
+    var aviso = document.getElementById('avisoCodigoProdutoAlmox');
+    var erro = document.getElementById('erroProdutoAlmox');
+    var rotuloUso = '{{ config.rotulo_uso|escapejs }}';
+
+    var codigoOriginal = '';
+    var usos = 0;
+
+    function marcarClasses(ids) {
+        form.querySelectorAll('input[name="classes"]').forEach(function (chk) {
+            chk.checked = ids.indexOf(chk.value) !== -1;
+        });
+    }
+
+    function textoUsos(n) {
+        return n + ' solicitaç' + (n === 1 ? 'ão' : 'ões') + ' de ' + rotuloUso;
+    }
+
+    function atualizarAvisoCodigo() {
+        var mudou = acao.value === 'editar' && usos > 0 && codigo.value.trim() !== codigoOriginal;
+        aviso.classList.toggle('d-none', !mudou);
+        if (mudou) {
+            aviso.textContent = 'Este produto já tem ' + textoUsos(usos) +
+                '. Ao trocar o código de ' + codigoOriginal + ' para ' + codigo.value.trim() +
+                ', essas solicitações também passam a mostrar o código novo.';
+        }
+    }
+
+    function modoCriar() {
+        titulo.textContent = 'Novo produto';
+        acao.value = 'criar';
+        idInput.value = '';
+        btnSalvar.textContent = 'Adicionar produto';
+        btnExcluir.classList.add('d-none');
+        codigoOriginal = '';
+        usos = 0;
+    }
+
+    function modoEditar(dados) {
+        titulo.textContent = 'Editar produto ' + dados.codigo;
+        acao.value = 'editar';
+        idInput.value = dados.id;
+        excluirId.value = dados.id;
+        btnSalvar.textContent = 'Salvar alterações';
+        btnExcluir.classList.remove('d-none');
+        codigoOriginal = dados.codigo;
+        usos = parseInt(dados.usos || '0', 10);
+    }
+
+    document.querySelectorAll('[data-produto-novo]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            if (erro) erro.remove();
+            form.reset();
+            codigo.value = '';
+            nome.value = '';
+            unidade.value = '';
+            ativo.checked = true;
+            marcarClasses([]);
+            modoCriar();
+            atualizarAvisoCodigo();
+            modal.show();
+        });
+    });
+
+    document.querySelectorAll('[data-produto-editar]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            if (erro) erro.remove();
+            var d = btn.dataset;
+            codigo.value = d.codigo;
+            nome.value = d.nome;
+            unidade.value = d.unidade;
+            ativo.checked = d.ativo === '1';
+            marcarClasses(d.classes ? d.classes.split(',') : []);
+            modoEditar(d);
+            atualizarAvisoCodigo();
+            modal.show();
+        });
+    });
+
+    codigo.addEventListener('input', atualizarAvisoCodigo);
+
+    form.addEventListener('submit', function (ev) {
+        if (acao.value === 'editar' && usos > 0 && codigo.value.trim() !== codigoOriginal) {
+            if (!confirm('Trocar o código de ' + codigoOriginal + ' para ' + codigo.value.trim() +
+                    '? As ' + textoUsos(usos) + ' deste produto passarão a mostrar o código novo.')) {
+                ev.preventDefault();
+            }
+        }
+    });
+
+    btnExcluir.addEventListener('click', function () {
+        if (usos > 0) {
+            alert('Este produto não pode ser excluído: tem ' + textoUsos(usos) +
+                ' no histórico. Desative o produto para tirá-lo de uso.');
+            return;
+        }
+        if (confirm('Excluir definitivamente o produto ' + codigoOriginal + '? Essa ação não pode ser desfeita.')) {
+            document.getElementById('formExcluirProdutoAlmox').submit();
+        }
+    });
+
+    {% if erro_cadastro %}
+        {% if item_form.id %}
+            modoEditar({
+                id: '{{ item_form.id }}',
+                codigo: '{{ item_form.codigo|escapejs }}',
+                usos: (document.querySelector('[data-produto-editar][data-id="{{ item_form.id }}"]') || {dataset: {}}).dataset.usos || '0'
+            });
+            {# Mantém o código original (do banco) para o aviso de troca de código #}
+            var linhaOriginal = document.querySelector('[data-produto-editar][data-id="{{ item_form.id }}"]');
+            if (linhaOriginal) {
+                codigoOriginal = linhaOriginal.dataset.codigo;
+                titulo.textContent = 'Editar produto ' + codigoOriginal;
+            }
+        {% else %}
+            modoCriar();
+        {% endif %}
+        atualizarAvisoCodigo();
+        modal.show();
+    {% endif %}
+});
+</script>
+{% include 'home/_etiqueta_almox.html' with tipo=config.tipo %}
+{% endblock %}
