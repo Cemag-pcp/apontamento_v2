@@ -43,13 +43,15 @@
         }
     }
 
-    // O operador só inspeciona o processo do próprio setor: serra -> "Inspeção
-    // Serra", usinagem -> "Inspeção Usinagem". Esse fica marcado e travado; os
+    // O operador só inspeciona o próprio processo: serra -> "Inspeção Serra",
+    // usinagem -> "Inspeção Usinagem", usinagem em furadeira -> "Inspeção
+    // Furação" (tipo_inspecao vem do servidor). Esse fica marcado e travado; os
     // outros ficam desabilitados (o change monta a tabela de medição).
-    function marcarInspecaoDoSetor() {
+    function marcarInspecaoDoSetor(tipoInspecao) {
+        const tipoMarcado = tipoInspecao || modalEl.dataset.setor;
         modalEl.querySelectorAll('.inspection-checkbox').forEach((checkbox) => {
             const tipo = checkbox.id.replace('checkbox-inspecao-', '');
-            if (tipo === modalEl.dataset.setor) {
+            if (tipo === tipoMarcado) {
                 if (!checkbox.checked) {
                     checkbox.checked = true;
                     checkbox.dispatchEvent(new Event('change'));
@@ -60,7 +62,7 @@
             }
         });
         // Desmarcar o do setor apagaria a tabela: trava depois do change
-        const doSetor = document.getElementById(`checkbox-inspecao-${modalEl.dataset.setor}`);
+        const doSetor = document.getElementById(`checkbox-inspecao-${tipoMarcado}`);
         if (doSetor) doSetor.disabled = true;
     }
 
@@ -75,7 +77,7 @@
         }
 
         abrirModalInspecaoSerraUsinagem(atual).then(() => {
-            marcarInspecaoDoSetor();
+            marcarInspecaoDoSetor(atual.tipo_inspecao);
             const titulo = document.getElementById('inspectionModalLabel');
             if (!titulo) return;
             const numero = atual.ordem_numero ?? atual.ordem_id;
