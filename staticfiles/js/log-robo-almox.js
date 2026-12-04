@@ -545,5 +545,10 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
+    // Exporta a tabela (todas as páginas) com os filtros aplicados
+    document.getElementById('btn-exportar-csv').addEventListener('click', () => {
+        window.location.href = `/almox/api/log-robo/exportar/?${parametros()}`;
+    });
+
     recarregarTudo();
 });
