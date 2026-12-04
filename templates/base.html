@@ -1,10 +1,12 @@
-{% load static %}
+{% load static static_importmap %}
 
 <!DOCTYPE html>
 <html lang="pt-br">
     <head>
         <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    {# Imports entre modulos JS apontam para a versao com hash (ver core/templatetags/static_importmap.py) #}
+    {% importmap_static %}
     {% block title %}
     <title></title>
     {% endblock %}
