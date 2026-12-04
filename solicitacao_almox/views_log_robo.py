@@ -316,8 +316,19 @@ def api_log_robo_solicitacoes(request):
         p_in + p_out + [POR_PAGINA, offset],
     )
 
-    dados = [
-        {
+    dados = [_linha(r) for r in linhas]
+    return JsonResponse({
+        "total": total,
+        "pagina": pagina,
+        "por_pagina": POR_PAGINA,
+        "paginas": max(1, -(-total // POR_PAGINA)),
+        "dados": dados,
+    })
+
+
+def _linha(r):
+    """Uma linha da tabela (mesmo formato da lista), a partir da CTE ``base``."""
+    return {
             "id": r["id"],
             "item": f"{r['item_codigo']} - {r['item_nome']}",
             "quantidade": float(r["quantidade"]) if r["quantidade"] is not None else None,
@@ -335,16 +346,14 @@ def api_log_robo_solicitacoes(request):
             "ultima_etapa": r["ut_etapa"] or "",
             "ultima_mensagem": _resumir_erro(r["ut_mensagem"]),
             "ultima_tentativa": _fmt_dt(r["ut_iniciado_em"]),
-        }
-        for r in linhas
-    ]
-    return JsonResponse({
-        "total": total,
-        "pagina": pagina,
-        "por_pagina": POR_PAGINA,
-        "paginas": max(1, -(-total // POR_PAGINA)),
-        "dados": dados,
-    })
+    }
+
+
+def _linha_por_id(solicitacao_id):
+    """Linha atualizada de uma requisição, para a tela trocar só ela."""
+    base = _base_sql().replace("{where}", "sr.id = %s")
+    linhas = _executar(base + "SELECT * FROM base", [solicitacao_id])
+    return _linha(linhas[0]) if linhas else None
 
 
 @login_required
@@ -414,6 +423,218 @@ def api_log_robo_retornar_fila(request, solicitacao_id):
         "status": "ok",
         "mensagem": f"Requisição #{solicitacao_id} voltou para a fila do robô.",
         "chave_anterior": chave_anterior or "",
+        "linha": _linha_por_id(solicitacao_id),
+    })
+
+
+@login_required
+@require_POST
+def api_log_robo_confirmar_ok(request, solicitacao_id):
+    """Marca como OK uma requisição pendente de conferência (VERIFICAR ou erro).
+
+    Para quando o usuário conferiu no ERP que a requisição já está lançada (ou
+    foi lançada à mão): grava ``rpa = 'OK'`` e, se informada, a chave do ERP, e
+    o robô não mexe mais nela. Sem chave fica como "OK manual (sem chave)". O
+    retorno e a chave anteriores ficam guardados no registro de ações do
+    almoxarifado. Requisição pendente (na fila) ou já OK devolve 409.
+    """
+    try:
+        corpo = json.loads(request.body or "{}")
+    except ValueError:
+        corpo = {}
+    observacao = (corpo.get("observacao") or "").strip()
+    chave = (corpo.get("chave") or "").strip()[:255]
+
+    with transaction.atomic():
+        solicitacao = (
+            SolicitacaoRequisicao.objects.select_for_update()
+            .select_related("item", "funcionario", "cc", "classe_requisicao")
+            .filter(pk=solicitacao_id)
+            .first()
+        )
+        if solicitacao is None:
+            return JsonResponse({"status": "erro", "mensagem": "Requisição não encontrada."}, status=404)
+        rpa_atual = (solicitacao.rpa or "").strip()
+        if not rpa_atual or rpa_atual.upper() == "OK":
+            return JsonResponse({
+                "status": "erro",
+                "mensagem": (
+                    "Esta requisição já está OK. Atualize a página." if rpa_atual
+                    else "Esta requisição está na fila do robô; aguarde o processamento. Atualize a página."
+                ),
+            }, status=409)
+
+        rpa_anterior = solicitacao.rpa
+        chave_anterior = solicitacao.chave_innovaro
+        chave_final = chave or chave_anterior or None
+
+        usuario = request.user.get_full_name() or request.user.username
+        motivo = (
+            f"Confirmada OK no ERP pela tela Log do robô em "
+            f"{timezone.localtime().strftime('%d/%m/%Y %H:%M')} por {usuario}"
+            f"{f' (chave {chave_final})' if chave_final else ' (sem chave)'}."
+        )
+        if observacao:
+            motivo += f" Obs: {observacao}"
+
+        RegistroAcaoSolicitacaoAlmox.objects.create(
+            tipo_solicitacao="requisicao",
+            acao="confirmado_ok",
+            solicitacao_id_original=solicitacao.pk,
+            motivo=motivo,
+            payload={
+                "item": f"{solicitacao.item.codigo} - {solicitacao.item.nome}",
+                "quantidade": str(solicitacao.quantidade),
+                "funcionario": str(solicitacao.funcionario),
+                "cc": str(solicitacao.cc),
+                "classe_requisicao": str(solicitacao.classe_requisicao),
+                "rpa_anterior": rpa_anterior,
+                "chave_innovaro_anterior": chave_anterior,
+                "chave_innovaro": chave_final,
+            },
+            usuario=request.user,
+        )
+
+        solicitacao.rpa = "OK"
+        solicitacao.chave_innovaro = chave_final
+        solicitacao.save(update_fields=["rpa", "chave_innovaro"])
+
+    return JsonResponse({
+        "status": "ok",
+        "mensagem": (
+            f"Requisição #{solicitacao_id} confirmada OK no ERP"
+            f"{f' (chave {chave_final})' if chave_final else ' (sem chave)'}."
+        ),
+        "chave": chave_final or "",
+        "linha": _linha_por_id(solicitacao_id),
+    })
+
+
+def _em_erro(rpa):
+    """Situação "erro": tem retorno do robô, não é OK nem VERIFICAR."""
+    rpa = (rpa or "").strip().upper()
+    return bool(rpa) and rpa != "OK" and not rpa.startswith("VERIFICAR")
+
+
+def _label_item(item):
+    return f"{item.codigo} - {item.nome}"
+
+
+@login_required
+def api_log_robo_editar(request, solicitacao_id):
+    """Corrige quantidade, item e classe de uma requisição com erro.
+
+    GET devolve os dados atuais para o formulário. POST grava a correção e
+    devolve a requisição para a fila do robô (sem retorno e sem chave), para
+    ele lançar de novo com os dados corrigidos. Só vale para requisição com
+    erro: em VERIFICAR o robô pode já ter lançado no ERP (confira e use
+    "Confirmar OK" ou "Retornar à fila"). O antes e o depois ficam no
+    registro de ações do almoxarifado.
+    """
+    if request.method == "GET":
+        sol = (
+            SolicitacaoRequisicao.objects.select_related("item", "classe_requisicao")
+            .filter(pk=solicitacao_id).first()
+        )
+        if sol is None:
+            return JsonResponse({"status": "erro", "mensagem": "Requisição não encontrada."}, status=404)
+        return JsonResponse({
+            "id": sol.pk,
+            "editavel": _em_erro(sol.rpa),
+            "rpa": sol.rpa or "",
+            "quantidade": sol.quantidade,
+            "item": {"id": sol.item_id, "label": _label_item(sol.item)},
+            "classe_id": sol.classe_requisicao_id,
+            "classes": list(ClasseRequisicao.objects.order_by("nome").values("id", "nome")),
+        })
+    if request.method != "POST":
+        return JsonResponse({"status": "erro", "mensagem": "Método não permitido."}, status=405)
+
+    try:
+        corpo = json.loads(request.body or "{}")
+    except ValueError:
+        corpo = {}
+    observacao = (corpo.get("observacao") or "").strip()
+    try:
+        quantidade = float(str(corpo.get("quantidade", "")).replace(",", "."))
+    except ValueError:
+        quantidade = 0
+    if not quantidade or quantidade <= 0:
+        return JsonResponse({"status": "erro", "mensagem": "Informe uma quantidade maior que zero."}, status=400)
+    item = ItensSolicitacao.objects.filter(pk=corpo.get("item_id") or 0, ativo=True).first()
+    if item is None:
+        return JsonResponse({"status": "erro", "mensagem": "Selecione um item ativo."}, status=400)
+    classe = ClasseRequisicao.objects.filter(pk=corpo.get("classe_id") or 0).first()
+    if classe is None:
+        return JsonResponse({"status": "erro", "mensagem": "Selecione a classe."}, status=400)
+
+    with transaction.atomic():
+        sol = (
+            SolicitacaoRequisicao.objects.select_for_update()
+            .select_related("item", "funcionario", "cc", "classe_requisicao")
+            .filter(pk=solicitacao_id)
+            .first()
+        )
+        if sol is None:
+            return JsonResponse({"status": "erro", "mensagem": "Requisição não encontrada."}, status=404)
+        if not _em_erro(sol.rpa):
+            return JsonResponse({
+                "status": "erro",
+                "mensagem": "Esta requisição não está mais com erro. Atualize a página.",
+            }, status=409)
+
+        antes = {
+            "item": _label_item(sol.item),
+            "quantidade": str(sol.quantidade),
+            "classe_requisicao": str(sol.classe_requisicao),
+        }
+        depois = {
+            "item": _label_item(item),
+            "quantidade": str(quantidade),
+            "classe_requisicao": str(classe),
+        }
+        alteracoes = [
+            f"{rotulo}: {antes[campo]} -> {depois[campo]}"
+            for campo, rotulo in (("item", "item"), ("quantidade", "quantidade"), ("classe_requisicao", "classe"))
+            if antes[campo] != depois[campo]
+        ]
+
+        usuario = request.user.get_full_name() or request.user.username
+        motivo = (
+            f"Editada e retornada para a fila do robô pela tela Log do robô em "
+            f"{timezone.localtime().strftime('%d/%m/%Y %H:%M')} por {usuario}. "
+            + ("; ".join(alteracoes) + "." if alteracoes else "Sem alteração nos dados.")
+        )
+        if observacao:
+            motivo += f" Obs: {observacao}"
+
+        RegistroAcaoSolicitacaoAlmox.objects.create(
+            tipo_solicitacao="requisicao",
+            acao="edicao",
+            solicitacao_id_original=sol.pk,
+            motivo=motivo,
+            payload={
+                "antes": antes,
+                "depois": depois,
+                "funcionario": str(sol.funcionario),
+                "cc": str(sol.cc),
+                "rpa_anterior": sol.rpa,
+                "chave_innovaro_anterior": sol.chave_innovaro,
+            },
+            usuario=request.user,
+        )
+
+        sol.item = item
+        sol.quantidade = quantidade
+        sol.classe_requisicao = classe
+        sol.rpa = None
+        sol.chave_innovaro = None
+        sol.save(update_fields=["item", "quantidade", "classe_requisicao", "rpa", "chave_innovaro"])
+
+    return JsonResponse({
+        "status": "ok",
+        "mensagem": f"Requisição #{solicitacao_id} corrigida e devolvida para a fila do robô.",
+        "linha": _linha_por_id(solicitacao_id),
     })
 
 
@@ -455,6 +676,9 @@ def api_log_robo_tentativas(request, solicitacao_id):
     return JsonResponse({
         "solicitacao_id": solicitacao_id,
         "verificar": rpa_atual.upper().startswith("VERIFICAR"),
+        # VERIFICAR ou erro: o usuário pode confirmar OK no ERP
+        "pendencia": bool(rpa_atual.strip()) and rpa_atual.strip().upper() != "OK",
+        "erro": _em_erro(rpa_atual),
         "rpa": rpa_atual,
         "chave": sol.get("chave_innovaro") or "",
         "tentativas": [

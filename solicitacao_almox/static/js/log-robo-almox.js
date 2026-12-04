@@ -31,6 +31,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const inicio = new Date(); inicio.setDate(hoje.getDate() - 6);
     document.getElementById('f-data-fim').value = isoLocal(hoje);
     document.getElementById('f-data-ini').value = isoLocal(inicio);
+    const paramsUrl = new URLSearchParams(window.location.search);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(paramsUrl.get('data_ini') || '')) document.getElementById('f-data-ini').value = paramsUrl.get('data_ini');
+    if (/^\d{4}-\d{2}-\d{2}$/.test(paramsUrl.get('data_fim') || '')) document.getElementById('f-data-fim').value = paramsUrl.get('data_fim');
+    if (paramsUrl.get('situacao')) document.getElementById('f-situacao').value = paramsUrl.get('situacao');
 
     function parametros(extra = {}) {
         const p = new URLSearchParams();
@@ -99,6 +103,67 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    // Botões de ação conforme a situação (erro: editar/confirmar; verificar: confirmar/retornar)
+    function htmlAcoes(r) {
+        const dados = `data-id="${r.id}" data-chave="${esc(r.chave)}" data-rpa="${esc(r.rpa)}"`;
+        const botoes = [];
+        if (r.situacao === 'erro') {
+            botoes.push(`<button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2 btn-editar-req" ${dados}><i class="bi bi-pencil"></i> Editar</button>`);
+        }
+        if (r.situacao === 'erro' || r.situacao === 'verificar') {
+            botoes.push(`<button type="button" class="btn btn-outline-success btn-sm py-0 px-2 btn-confirmar-ok" ${dados}><i class="bi bi-check2-circle"></i> Manual</button>`);
+        }
+        if (r.situacao === 'verificar') {
+            botoes.push(`<button type="button" class="btn btn-outline-primary btn-sm py-0 px-2 btn-retornar-fila" ${dados}><i class="bi bi-arrow-counterclockwise"></i> Retornar à fila</button>`);
+        }
+        return botoes.join(' ');
+    }
+
+    function htmlLinha(r) {
+            const badge = `<span class="badge ${CORES_SITUACAO[r.situacao] || 'bg-light text-dark'}">${esc(r.situacao_display)}</span>`;
+            const ult = r.ultimo_resultado
+                ? `<span class="badge ${r.ultimo_resultado === 'OK' ? 'bg-success' : 'bg-danger'}">${esc(r.ultimo_resultado)}</span> <small>${esc(r.ultima_tentativa)}</small>`
+                : '<small class="text-muted">sem tentativa</small>';
+            const msg = r.ultima_mensagem || (r.situacao === 'erro' ? r.rpa : '');
+            return `
+                <tr class="linha-sol" data-id="${r.id}" data-situacao="${esc(r.situacao)}">
+                    <td>${r.id}</td>
+                    <td class="text-nowrap">${esc(r.data_entrega)}</td>
+                    <td>${esc(r.item)}</td>
+                    <td>${r.quantidade ?? ''}</td>
+                    <td>${esc(r.solicitante)}</td>
+                    <td>${esc(r.cc)}</td>
+                    <td>${badge}</td>
+                    <td>${esc(r.chave) || '<span class="text-muted">-</span>'}</td>
+                    <td class="text-center">${r.qtd_tentativas}${r.qtd_erros ? ` <small class="text-danger">(${r.qtd_erros} erro${r.qtd_erros > 1 ? 's' : ''})</small>` : ''}</td>
+                    <td class="text-nowrap">${ult}</td>
+                    <td>${esc(r.ultima_etapa)}</td>
+                    <td class="msg">${esc(msg)}</td>
+                    <td class="text-nowrap">${htmlAcoes(r)}</td>
+                </tr>`;
+    }
+
+    // Troca só a linha da requisição (sem recarregar a tabela) e ajusta os
+    // contadores do topo para a nova situação.
+    function atualizarLinha(linha) {
+        if (!linha) return;
+        const tr = tbody.querySelector(`tr.linha-sol[data-id="${linha.id}"]`);
+        if (!tr) return;
+        const anterior = tr.dataset.situacao;
+        tr.outerHTML = htmlLinha(linha);
+        const nova = tbody.querySelector(`tr.linha-sol[data-id="${linha.id}"]`);
+        if (anterior && anterior !== linha.situacao) {
+            const kAnt = document.getElementById(`kpi-${anterior}`);
+            const kNova = document.getElementById(`kpi-${linha.situacao}`);
+            if (kAnt && /^\d+$/.test(kAnt.textContent)) kAnt.textContent = Math.max(0, Number(kAnt.textContent) - 1);
+            if (kNova && /^\d+$/.test(kNova.textContent)) kNova.textContent = Number(kNova.textContent) + 1;
+        }
+        if (nova) {
+            nova.classList.add('linha-atualizada');
+            setTimeout(() => nova.classList.remove('linha-atualizada'), 2500);
+        }
+    }
+
     async function carregarTabela() {
         tbody.innerHTML = '<tr><td colspan="12" class="text-center py-4"><span class="spinner-border spinner-border-sm"></span> Carregando...</td></tr>';
         btnAnterior.disabled = true; btnProxima.disabled = true;
@@ -114,31 +179,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 tbody.innerHTML = '<tr><td colspan="12" class="text-center text-muted py-4">Nenhuma requisição encontrada</td></tr>';
                 return;
             }
-            tbody.innerHTML = d.dados.map(r => {
-                const badge = `<span class="badge ${CORES_SITUACAO[r.situacao] || 'bg-light text-dark'}">${esc(r.situacao_display)}</span>`;
-                const ult = r.ultimo_resultado
-                    ? `<span class="badge ${r.ultimo_resultado === 'OK' ? 'bg-success' : 'bg-danger'}">${esc(r.ultimo_resultado)}</span> <small>${esc(r.ultima_tentativa)}</small>`
-                    : '<small class="text-muted">sem tentativa</small>';
-                const msg = r.ultima_mensagem || (r.situacao === 'erro' ? r.rpa : '');
-                return `
-                    <tr class="linha-sol" data-id="${r.id}">
-                        <td>${r.id}</td>
-                        <td class="text-nowrap">${esc(r.data_entrega)}</td>
-                        <td>${esc(r.item)}</td>
-                        <td>${r.quantidade ?? ''}</td>
-                        <td>${esc(r.solicitante)}</td>
-                        <td>${esc(r.cc)}</td>
-                        <td>${badge}</td>
-                        <td>${esc(r.chave) || '<span class="text-muted">-</span>'}</td>
-                        <td class="text-center">${r.qtd_tentativas}${r.qtd_erros ? ` <small class="text-danger">(${r.qtd_erros} erro${r.qtd_erros > 1 ? 's' : ''})</small>` : ''}</td>
-                        <td class="text-nowrap">${ult}</td>
-                        <td>${esc(r.ultima_etapa)}</td>
-                        <td class="msg">${esc(msg)}</td>
-                        <td class="text-nowrap">${r.situacao === 'verificar'
-                            ? `<button type="button" class="btn btn-outline-primary btn-sm badge btn-retornar-fila" data-id="${r.id}" data-chave="${esc(r.chave)}" data-rpa="${esc(r.rpa)}"><i class="bi bi-arrow-counterclockwise"></i> Retornar à fila</button>`
-                            : ''}</td>
-                    </tr>`;
-            }).join('');
+            tbody.innerHTML = d.dados.map(htmlLinha).join('');
         } catch (err) {
             console.error('Erro ao carregar tabela:', err);
             tbody.innerHTML = '<tr><td colspan="12" class="text-center text-danger py-4">Erro ao carregar os dados</td></tr>';
@@ -152,10 +193,14 @@ document.addEventListener('DOMContentLoaded', () => {
         bootstrap.Modal.getOrCreateInstance(document.getElementById('modalTentativas')).show();
         try {
             const d = await getJSON(`/almox/api/log-robo/solicitacao/${id}/tentativas/`);
-            const bannerVerificar = d.verificar
-                ? `<div class="alert alert-info d-flex flex-wrap justify-content-between align-items-center gap-2 py-2">
-                        <span class="small"><strong>Em VERIFICAR</strong>${d.chave ? ` · chave ERP <strong>${esc(d.chave)}</strong>` : ''} · ${esc(d.rpa)}</span>
-                        <button type="button" class="btn btn-primary btn-sm btn-retornar-fila" data-id="${d.solicitacao_id}" data-chave="${esc(d.chave)}" data-rpa="${esc(d.rpa)}"><i class="bi bi-arrow-counterclockwise"></i> Retornar à fila</button>
+            const bannerVerificar = d.pendencia
+                ? `<div class="alert ${d.verificar ? 'alert-info' : 'alert-danger'} d-flex flex-wrap justify-content-between align-items-center gap-2 py-2">
+                        <span class="small"><strong>${d.verificar ? 'Em VERIFICAR' : 'Com erro'}</strong>${d.chave ? ` · chave ERP <strong>${esc(d.chave)}</strong>` : ''} · ${esc(d.rpa)}</span>
+                        <span class="d-flex gap-2">
+                            ${d.erro ? `<button type="button" class="btn btn-secondary btn-sm btn-editar-req" data-id="${d.solicitacao_id}"><i class="bi bi-pencil"></i> Editar</button>` : ''}
+                            <button type="button" class="btn btn-success btn-sm btn-confirmar-ok" data-id="${d.solicitacao_id}" data-chave="${esc(d.chave)}" data-rpa="${esc(d.rpa)}"><i class="bi bi-check2-circle"></i> Manual</button>
+                            ${d.verificar ? `<button type="button" class="btn btn-primary btn-sm btn-retornar-fila" data-id="${d.solicitacao_id}" data-chave="${esc(d.chave)}" data-rpa="${esc(d.rpa)}"><i class="bi bi-arrow-counterclockwise"></i> Retornar à fila</button>` : ''}
+                        </span>
                    </div>`
                 : '';
             if (!d.tentativas.length) {
@@ -290,7 +335,7 @@ document.addEventListener('DOMContentLoaded', () => {
     btnProxima.addEventListener('click', () => { if (pagina < totalPaginas) { pagina++; carregarTabela(); } });
 
     tbody.addEventListener('click', (ev) => {
-        if (ev.target.closest('.btn-retornar-fila')) return; // tratado abaixo
+        if (ev.target.closest('.btn-retornar-fila, .btn-confirmar-ok, .btn-editar-req')) return; // tratado abaixo
         const tr = ev.target.closest('tr.linha-sol');
         if (tr) abrirTentativas(tr.dataset.id);
     });
@@ -354,14 +399,149 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!resp.ok) throw new Error(dados.mensagem || `HTTP ${resp.status}`);
             bootstrap.Modal.getOrCreateInstance(modalRetornoEl).hide();
             mostrarAviso(dados.mensagem || 'Requisição devolvida para a fila do robô.');
-            carregarResumo();
-            carregarTabela();
+            atualizarLinha(dados.linha);
         } catch (err) {
             console.error('Erro ao retornar para a fila:', err);
             mostrarAviso(err.message || 'Não foi possível retornar para a fila.', 'danger');
             btnConfirmarRetorno.disabled = !chkConferido.checked;
         } finally {
             btnConfirmarRetorno.textContent = 'Retornar para a fila';
+        }
+    });
+
+    // ---- Confirmar OK no ERP (requisições em VERIFICAR ou com erro) ----
+    const modalOkEl = document.getElementById('modalConfirmarOk');
+    const chkOkConferido = document.getElementById('ok-conferido');
+    const btnConfirmarOk = document.getElementById('btn-confirmar-ok');
+    let idOk = null;
+
+    document.addEventListener('click', (ev) => {
+        const btn = ev.target.closest('.btn-confirmar-ok');
+        if (!btn) return;
+        ev.preventDefault();
+        idOk = btn.dataset.id;
+        document.getElementById('ok-id').textContent = `#${idOk}`;
+        document.getElementById('ok-rpa').textContent = btn.dataset.rpa || '';
+        document.getElementById('ok-chave').value = btn.dataset.chave || '';
+        document.getElementById('ok-observacao').value = '';
+        chkOkConferido.checked = false;
+        btnConfirmarOk.disabled = true;
+        btnConfirmarOk.textContent = 'Confirmar manual';
+        const modalTent = bootstrap.Modal.getInstance(document.getElementById('modalTentativas'));
+        if (modalTent) modalTent.hide();
+        bootstrap.Modal.getOrCreateInstance(modalOkEl).show();
+    });
+
+    chkOkConferido.addEventListener('change', () => {
+        btnConfirmarOk.disabled = !chkOkConferido.checked;
+    });
+
+    btnConfirmarOk.addEventListener('click', async () => {
+        if (!idOk || btnConfirmarOk.disabled) return;
+        btnConfirmarOk.disabled = true;
+        btnConfirmarOk.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> Confirmando...';
+        try {
+            const resp = await fetch(`/almox/api/log-robo/solicitacao/${idOk}/confirmar-ok/`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken() },
+                body: JSON.stringify({
+                    chave: document.getElementById('ok-chave').value,
+                    observacao: document.getElementById('ok-observacao').value,
+                }),
+            });
+            const dados = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(dados.mensagem || `HTTP ${resp.status}`);
+            bootstrap.Modal.getOrCreateInstance(modalOkEl).hide();
+            mostrarAviso(dados.mensagem || 'Requisição confirmada OK no ERP.');
+            atualizarLinha(dados.linha);
+        } catch (err) {
+            console.error('Erro ao confirmar OK:', err);
+            mostrarAviso(err.message || 'Não foi possível confirmar a requisição.', 'danger');
+            btnConfirmarOk.disabled = !chkOkConferido.checked;
+        } finally {
+            btnConfirmarOk.textContent = 'Confirmar manual';
+        }
+    });
+
+    // ---- Editar requisição com erro (corrige e devolve para a fila do robô) ----
+    const modalEditarEl = document.getElementById('modalEditarReq');
+    const btnSalvarEdicao = document.getElementById('btn-salvar-edicao');
+    const selItem = document.getElementById('ed-item');
+    const selClasse = document.getElementById('ed-classe');
+    let idEdicao = null;
+
+    $(selItem).select2({
+        dropdownParent: $(modalEditarEl),
+        width: '100%',
+        placeholder: 'Busque pelo código ou nome',
+        minimumInputLength: 0,
+        ajax: {
+            url: '/almox/api/get-recursos/',
+            dataType: 'json',
+            delay: 250,
+            data: (params) => ({ type: 'requisicao', search: params.term || '', page: params.page || 1 }),
+            processResults: (data) => ({
+                results: (data.results || []).map(r => ({ id: r.id, text: r.label })),
+                pagination: { more: !!data.next },
+            }),
+        },
+    });
+
+    document.addEventListener('click', async (ev) => {
+        const btn = ev.target.closest('.btn-editar-req');
+        if (!btn) return;
+        ev.preventDefault();
+        const id = btn.dataset.id;
+        const modalTent = bootstrap.Modal.getInstance(document.getElementById('modalTentativas'));
+        if (modalTent) modalTent.hide();
+        try {
+            const d = await getJSON(`/almox/api/log-robo/solicitacao/${id}/editar/`);
+            if (!d.editavel) {
+                mostrarAviso(`A requisição #${id} não está mais com erro. Atualize a página.`, 'warning');
+                return;
+            }
+            idEdicao = id;
+            document.getElementById('ed-id').textContent = `#${id}`;
+            document.getElementById('ed-rpa').textContent = d.rpa || '';
+            document.getElementById('ed-quantidade').value = d.quantidade ?? '';
+            $(selItem).empty().append(new Option(d.item.label, d.item.id, true, true)).trigger('change');
+            selClasse.innerHTML = d.classes.map(c => `<option value="${c.id}">${esc(c.nome)}</option>`).join('');
+            selClasse.value = d.classe_id;
+            document.getElementById('ed-observacao').value = '';
+            btnSalvarEdicao.disabled = false;
+            bootstrap.Modal.getOrCreateInstance(modalEditarEl).show();
+        } catch (err) {
+            console.error('Erro ao abrir edição:', err);
+            mostrarAviso('Não foi possível carregar a requisição para edição.', 'danger');
+        }
+    });
+
+    btnSalvarEdicao.addEventListener('click', async () => {
+        if (!idEdicao || btnSalvarEdicao.disabled) return;
+        btnSalvarEdicao.disabled = true;
+        btnSalvarEdicao.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> Salvando...';
+        try {
+            const resp = await fetch(`/almox/api/log-robo/solicitacao/${idEdicao}/editar/`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken() },
+                body: JSON.stringify({
+                    quantidade: document.getElementById('ed-quantidade').value,
+                    item_id: $(selItem).val(),
+                    classe_id: selClasse.value,
+                    observacao: document.getElementById('ed-observacao').value,
+                }),
+            });
+            const dados = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(dados.mensagem || `HTTP ${resp.status}`);
+            bootstrap.Modal.getOrCreateInstance(modalEditarEl).hide();
+            mostrarAviso(dados.mensagem || 'Requisição corrigida e devolvida para a fila do robô.');
+            atualizarLinha(dados.linha);
+        } catch (err) {
+            console.error('Erro ao salvar edição:', err);
+            mostrarAviso(err.message || 'Não foi possível salvar a edição.', 'danger');
+        } finally {
+            btnSalvarEdicao.disabled = false;
+            btnSalvarEdicao.textContent = 'Salvar e devolver para a fila';
         }
     });
 
