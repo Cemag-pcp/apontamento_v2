@@ -12,11 +12,12 @@ As tabelas do sistema são referenciadas sem schema, então seguem o
 
 from datetime import date, datetime, timedelta
 
+import csv
 import json
 
 from django.contrib.auth.decorators import login_required
 from django.db import connection, transaction
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
@@ -347,6 +348,58 @@ def _linha(r):
             "ultima_mensagem": _resumir_erro(r["ut_mensagem"]),
             "ultima_tentativa": _fmt_dt(r["ut_iniciado_em"]),
     }
+
+
+def _texto_csv(valor):
+    return " ".join(str(valor or "").split())
+
+
+@login_required
+def api_log_robo_exportar(request):
+    """CSV da tabela com os mesmos filtros da tela (todas as páginas)."""
+    where, params, data_ini, data_fim = _filtros(request)
+    w_in, w_out = _where_sql(where)
+    p_in, p_out = _split_params(where, params)
+    base = _base_sql().replace("{where}", w_in)
+    linhas = _executar(
+        base + f"SELECT * FROM base WHERE {w_out} ORDER BY data_entrega DESC, id DESC",
+        p_in + p_out,
+    )
+
+    resposta = HttpResponse(content_type="text/csv; charset=utf-8")
+    resposta["Content-Disposition"] = (
+        f'attachment; filename="log_robo_{data_ini:%Y%m%d}_{data_fim:%Y%m%d}.csv"'
+    )
+    resposta.write("﻿")
+    writer = csv.writer(resposta, delimiter=";")
+    writer.writerow([
+        "ID", "Data entrega", "Item", "Descricao", "Quantidade", "Matricula", "Solicitante",
+        "CC", "Classe", "Situacao", "Chave ERP", "Retorno do robo", "Tentativas",
+        "Tentativas com erro", "Ultimo resultado", "Ultima tentativa", "Etapa", "Mensagem",
+    ])
+    for r in linhas:
+        quantidade = "" if r["quantidade"] is None else f"{float(r['quantidade']):g}".replace(".", ",")
+        writer.writerow([
+            r["id"],
+            _fmt_dt(r["data_entrega"]),
+            r["item_codigo"],
+            r["item_nome"],
+            quantidade,
+            r["matricula"],
+            r["funcionario_nome"],
+            r["cc_nome"],
+            r["classe_nome"],
+            SITUACOES.get(r["situacao"], r["situacao"]),
+            r["chave_innovaro"] or "",
+            _texto_csv(r["rpa"]),
+            r["qtd_tentativas"],
+            r["qtd_erros"],
+            r["ut_resultado"] or "",
+            _fmt_dt(r["ut_iniciado_em"]),
+            r["ut_etapa"] or "",
+            _texto_csv(r["ut_mensagem"]),
+        ])
+    return resposta
 
 
 def _linha_por_id(solicitacao_id):

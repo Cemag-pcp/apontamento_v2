@@ -32,6 +32,7 @@ urlpatterns = [
     path('log-robo/', views_log_robo.log_robo, name='log_robo_almox'),
     path('api/log-robo/resumo/', views_log_robo.api_log_robo_resumo, name='api_log_robo_resumo'),
     path('api/log-robo/solicitacoes/', views_log_robo.api_log_robo_solicitacoes, name='api_log_robo_solicitacoes'),
+    path('api/log-robo/exportar/', views_log_robo.api_log_robo_exportar, name='api_log_robo_exportar'),
     path('api/log-robo/solicitacao/<int:solicitacao_id>/tentativas/', views_log_robo.api_log_robo_tentativas, name='api_log_robo_tentativas'),
     path('api/log-robo/solicitacao/<int:solicitacao_id>/retornar-fila/', views_log_robo.api_log_robo_retornar_fila, name='api_log_robo_retornar_fila'),
     path('api/log-robo/solicitacao/<int:solicitacao_id>/confirmar-ok/', views_log_robo.api_log_robo_confirmar_ok, name='api_log_robo_confirmar_ok'),
