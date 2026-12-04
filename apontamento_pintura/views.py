@@ -2038,6 +2038,20 @@ def get_itens_em_processo_pintura(request):
 
         dados.append(item)
 
+    # Finalização por lote de cor: todas as peças em processo de cada cor (sem
+    # os filtros da tela), para os botões "Selecionar todas <cor>"
+    lotes_cor = {}
+    for inspecao_id, cor in (
+        Inspecao.objects.filter(id__in=reinspecao_ids, pecas_ordem_pintura__isnull=False)
+        .values_list("id", "pecas_ordem_pintura__ordem__cor")
+        .order_by("id")
+    ):
+        lotes_cor.setdefault(cor or "", []).append(inspecao_id)
+    cores_disponiveis = [
+        {"cor": cor, "quantidade": len(ids), "ids": ids}
+        for cor, ids in sorted(lotes_cor.items(), key=lambda kv: kv[0])
+    ]
+
     return JsonResponse(
         {
             "dados": dados,
@@ -2045,6 +2059,7 @@ def get_itens_em_processo_pintura(request):
             "total_filtrado": paginador.count,  # Total de itens após filtro
             "pagina_atual": pagina_obj.number,
             "total_paginas": paginador.num_pages,
+            "cores_disponiveis": cores_disponiveis,
         },
         status=200,
     )
@@ -2183,10 +2198,10 @@ def confirmar_retrabalho_pintura(request):
         )
 
 def finalizar_retrabalho_com_consumo_pintura(request):
-    """Finaliza o retrabalho gravando o consumo (mesmo formulário do controle de
-    pintura), ligado ao retrabalho e à peça retrabalhada.
+    """Finaliza um lote de retrabalho (peças de uma só cor) gravando o consumo
+    de tinta uma vez para o lote (mesmo formulário do controle de pintura).
 
-    Body JSON: {"id": <id da inspeção>, "consumo": {campos do controle}}.
+    Body JSON: {"ids": [<ids das inspeções>], "consumo": {campos do controle}}.
     """
     if request.method != "POST":
         return JsonResponse({"error": "Método não permitido"}, status=405)
@@ -2196,9 +2211,16 @@ def finalizar_retrabalho_com_consumo_pintura(request):
     except json.JSONDecodeError:
         return JsonResponse({"error": "JSON inválido"}, status=400)
 
-    inspecao_id = body.get("id")
-    if not inspecao_id:
-        return JsonResponse({"error": "ID não fornecido"}, status=400)
+    # Lote de cor: ids das inspeções das peças (aceita "id" único por compatibilidade)
+    ids = body.get("ids")
+    if ids is None and body.get("id"):
+        ids = [body.get("id")]
+    try:
+        ids = sorted({int(i) for i in (ids or [])})
+    except (TypeError, ValueError):
+        return JsonResponse({"error": "IDs inválidos."}, status=400)
+    if not ids:
+        return JsonResponse({"error": "Nenhuma peça selecionada."}, status=400)
 
     dados, erro = _dados_controle_pintura(body.get("consumo"))
     if erro:
@@ -2209,41 +2231,57 @@ def finalizar_retrabalho_com_consumo_pintura(request):
         return JsonResponse({"error": "Informe a quantidade de tinta consumida."}, status=400)
 
     with transaction.atomic():
-        retrabalho = (
+        retrabalhos = list(
             Retrabalho.objects.select_for_update(of=("self",))
-            .select_related("reinspecao__inspecao__pecas_ordem_pintura")
-            .filter(reinspecao__inspecao_id=inspecao_id)
-            .first()
+            .select_related("reinspecao__inspecao__pecas_ordem_pintura__ordem")
+            .filter(reinspecao__inspecao_id__in=ids)
+            .order_by("id")
         )
-        if not retrabalho:
+        encontrados = {r.reinspecao.inspecao_id for r in retrabalhos}
+        if encontrados != set(ids):
             return JsonResponse(
-                {"error": "Nenhum retrabalho encontrado para esta reinspeção"}, status=404
+                {"error": "Algumas peças não têm retrabalho. Atualize a página e selecione de novo."},
+                status=409,
             )
-        if retrabalho.status != "em processo":
+        fora_de_processo = [r for r in retrabalhos if r.status != "em processo"]
+        if fora_de_processo:
             return JsonResponse(
-                {"error": f"Este retrabalho não está em processo (status: {retrabalho.status}). Atualize a página."},
+                {"error": f"{len(fora_de_processo)} peça(s) do lote já não estão em processo. Atualize a página e selecione de novo."},
                 status=409,
             )
 
-        peca_ordem = retrabalho.reinspecao.inspecao.pecas_ordem_pintura
-        if peca_ordem is None:
+        cores = {
+            (r.reinspecao.inspecao.pecas_ordem_pintura.ordem.cor or "")
+            if r.reinspecao.inspecao.pecas_ordem_pintura else None
+            for r in retrabalhos
+        }
+        if None in cores:
             return JsonResponse({"error": "Peça do retrabalho não encontrada."}, status=400)
+        if len(cores) > 1:
+            return JsonResponse(
+                {"error": "O lote deve ter peças de uma só cor: " + ", ".join(sorted(cores)) + "."},
+                status=400,
+            )
+        cor_lote = cores.pop()
+        dados["cor"] = dados["cor"] or cor_lote
 
         consumo = ConsumoRetrabalhoPintura.objects.create(
-            retrabalho=retrabalho,
-            peca_ordem=peca_ordem,
             usuario=request.user if request.user.is_authenticated else None,
             **dados,
         )
 
         brasil_tz = timezone("America/Sao_Paulo")
-        retrabalho.data_fim = now().astimezone(brasil_tz)
-        retrabalho.status = "finalizado"
-        retrabalho.save(update_fields=["data_fim", "status"])
+        agora = now().astimezone(brasil_tz)
+        for retrabalho in retrabalhos:
+            retrabalho.data_fim = agora
+            retrabalho.status = "finalizado"
+            retrabalho.consumo_lote = consumo
+        Retrabalho.objects.bulk_update(retrabalhos, ["data_fim", "status", "consumo_lote"])
 
     return JsonResponse({
         "success": "Retrabalho finalizado com sucesso",
-        "retrabalho_id": retrabalho.id,
+        "finalizados": len(retrabalhos),
+        "cor": cor_lote,
         "consumo_id": consumo.id,
     })
 

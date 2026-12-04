@@ -1,10 +1,10 @@
-// Finalizar retrabalho da pintura registrando o consumo.
+// Finalizar retrabalho da pintura por lote de cor, registrando o consumo.
 //
-// O modal usa o mesmo formulário do controle de pintura (/pintura/controle/),
-// mas grava em ConsumoRetrabalhoPintura, ligado ao retrabalho e à peça. O
-// retrabalho só é finalizado junto com o consumo (mesma requisição). No lote,
-// o modal abre uma peça por vez; os dados gerais (fornecedor, cor, lote,
-// pintor...) ficam preenchidos para a próxima e só as quantidades são limpas.
+// O controle de tinta é feito por lote de cor, não por peça: o usuário
+// seleciona todas as peças em processo de uma cor (em-processo.js) e informa o
+// consumo uma vez. O modal usa o mesmo formulário do controle de pintura
+// (/pintura/controle/), com a cor do lote preenchida e travada. Todas as peças
+// do lote são finalizadas junto com o consumo (mesma requisição).
 
 // Fatores de conversão L -> Kg (os mesmos da tela /pintura/controle/)
 const CONVERSOES_CONSUMO_RETRABALHO = [
@@ -13,9 +13,9 @@ const CONVERSOES_CONSUMO_RETRABALHO = [
     { litrosId: "controleDiluente", kgsId: "controleDiluenteKg", kgPorLitro: 1.086 },
 ];
 
-let filaConsumoRetrabalho = [];
-let totalConsumoRetrabalho = 0;
-let finalizadosConsumoRetrabalho = 0;
+// {cor, ids} do lote aberto no modal
+let loteConsumoRetrabalho = null;
+let loteConsumoFinalizado = false;
 
 function valorCampoConsumo(id) {
     return (document.getElementById(id).value || "").trim();
@@ -35,44 +35,35 @@ function converterCampoConsumo(origem, destino, fator, paraKg) {
     destino.value = formatarDecimalConsumo(paraKg ? valor * fator : valor / fator);
 }
 
-function limparQuantidadesConsumo() {
-    CONVERSOES_CONSUMO_RETRABALHO.forEach((c) => {
-        document.getElementById(c.litrosId).value = "";
-        document.getElementById(c.kgsId).value = "";
-    });
-}
-
-function preencherItemConsumo(item) {
-    const posicao = totalConsumoRetrabalho > 1
-        ? ` (${totalConsumoRetrabalho - filaConsumoRetrabalho.length + 1} de ${totalConsumoRetrabalho})`
-        : "";
-    document.getElementById("consumo-retrabalho-peca").textContent = `${item.peca || ""}${posicao}`;
-
-    if (!valorCampoConsumo("controleData")) {
-        const hoje = new Date();
-        hoje.setMinutes(hoje.getMinutes() - hoje.getTimezoneOffset());
-        document.getElementById("controleData").value = hoje.toISOString().slice(0, 10);
-    }
-
-    // Cor da peça retrabalhada, se existir na lista
-    const selectCor = document.getElementById("controleCor");
-    const opcao = Array.from(selectCor.options).find(
-        (o) => o.value && item.cor && o.value.toLowerCase() === String(item.cor).toLowerCase()
-    );
-    if (opcao) selectCor.value = opcao.value;
-
-    limparQuantidadesConsumo();
-}
-
-// Abre o modal de consumo para uma ou mais peças (itens: [{id, peca, cor}])
-function abrirConsumoRetrabalho(itens) {
-    filaConsumoRetrabalho = (itens || []).filter((i) => i && i.id);
-    if (!filaConsumoRetrabalho.length) return;
-    totalConsumoRetrabalho = filaConsumoRetrabalho.length;
-    finalizadosConsumoRetrabalho = 0;
+// Abre o modal de consumo para o lote de uma cor (lote: {cor, ids})
+function abrirConsumoRetrabalho(lote) {
+    if (!lote || !Array.isArray(lote.ids) || !lote.ids.length) return;
+    loteConsumoRetrabalho = { cor: lote.cor, ids: lote.ids.slice() };
+    loteConsumoFinalizado = false;
 
     document.getElementById("controlePinturaForm").reset();
-    preencherItemConsumo(filaConsumoRetrabalho[0]);
+
+    const n = loteConsumoRetrabalho.ids.length;
+    document.getElementById("consumo-retrabalho-peca").textContent =
+        `Lote ${lote.cor || "sem cor"}: ${n} ${n === 1 ? "peça" : "peças"}`;
+
+    const hoje = new Date();
+    hoje.setMinutes(hoje.getMinutes() - hoje.getTimezoneOffset());
+    document.getElementById("controleData").value = hoje.toISOString().slice(0, 10);
+
+    // Cor do lote preenchida e travada
+    const selectCor = document.getElementById("controleCor");
+    const opcao = Array.from(selectCor.options).find(
+        (o) => o.value && lote.cor && o.value.toLowerCase() === String(lote.cor).toLowerCase()
+    );
+    if (opcao) {
+        selectCor.value = opcao.value;
+        selectCor.disabled = true;
+    }
+
+    const botaoSalvar = document.getElementById("btn-salvar-consumo-retrabalho");
+    botaoSalvar.querySelector('[role="status"]').textContent = `Finalizar lote (${n})`;
+
     bootstrap.Modal.getOrCreateInstance(document.getElementById("modal-consumo-retrabalho-pintura")).show();
 }
 
@@ -114,12 +105,12 @@ document.addEventListener("DOMContentLoaded", function () {
     });
 
     botaoSalvar.addEventListener("click", function () {
-        const item = filaConsumoRetrabalho[0];
-        if (!item) return;
+        const lote = loteConsumoRetrabalho;
+        if (!lote) return;
 
         const tinta = parseFloat(valorCampoConsumo("controleQuantidadeTinta").replace(",", "."));
         if (!Number.isFinite(tinta) || tinta <= 0) {
-            Swal.fire({ icon: "warning", title: "Informe a quantidade de tinta consumida (L ou Kg)." });
+            Swal.fire({ icon: "warning", title: "Informe a quantidade de tinta consumida no lote (L ou Kg)." });
             return;
         }
 
@@ -132,30 +123,21 @@ document.addEventListener("DOMContentLoaded", function () {
                 "Content-Type": "application/json",
                 "X-CSRFToken": document.querySelector("[name=csrfmiddlewaretoken]").value,
             },
-            body: JSON.stringify({ id: item.id, consumo: payloadConsumoRetrabalho() }),
+            body: JSON.stringify({ ids: lote.ids, consumo: payloadConsumoRetrabalho() }),
         })
             .then((response) => response.json().then((data) => {
                 if (!response.ok) throw new Error(data.error || `Erro HTTP ${response.status}`);
                 return data;
             }))
-            .then(() => {
-                filaConsumoRetrabalho.shift();
-                finalizadosConsumoRetrabalho += 1;
-
-                if (filaConsumoRetrabalho.length) {
-                    // Próxima peça do lote: mantém os dados gerais, limpa as quantidades
-                    preencherItemConsumo(filaConsumoRetrabalho[0]);
-                    document.getElementById("controleQuantidadeTinta").focus();
-                    return;
-                }
-
+            .then((data) => {
+                loteConsumoFinalizado = true;
+                if (typeof limparLoteCorSelecionado === "function") limparLoteCorSelecionado();
                 bootstrap.Modal.getInstance(modalEl).hide();
+                const n = data.finalizados || lote.ids.length;
                 Swal.fire({
                     icon: "success",
-                    title: finalizadosConsumoRetrabalho > 1
-                        ? `${finalizadosConsumoRetrabalho} retrabalhos finalizados`
-                        : "Retrabalho finalizado",
-                    text: "Consumo registrado.",
+                    title: `Lote ${data.cor || lote.cor} finalizado`,
+                    text: `${n} ${n === 1 ? "peça finalizada" : "peças finalizadas"}. Consumo registrado.`,
                     timer: 2500,
                     showConfirmButton: false,
                 });
@@ -169,11 +151,12 @@ document.addEventListener("DOMContentLoaded", function () {
             });
     });
 
-    // Fechou o modal (concluiu ou cancelou): o que faltou do lote continua em processo
+    // Fechou o modal (concluiu ou cancelou): cancelar deixa o lote em processo
     modalEl.addEventListener("hidden.bs.modal", function () {
-        if (finalizadosConsumoRetrabalho > 0) atualizarListasRetrabalho();
-        filaConsumoRetrabalho = [];
-        finalizadosConsumoRetrabalho = 0;
+        if (loteConsumoFinalizado) atualizarListasRetrabalho();
+        loteConsumoRetrabalho = null;
+        loteConsumoFinalizado = false;
+        document.getElementById("controleCor").disabled = false;
         document.getElementById("controlePinturaForm").reset();
     });
 });
