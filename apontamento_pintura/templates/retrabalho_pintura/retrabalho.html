@@ -10,6 +10,10 @@
     <link rel="stylesheet" href="/static/css/select2.css">
     <link rel="stylesheet" href="{% static 'css/controle-pintura-form.css' %}">
 
+<style>
+    /* Lote de cor selecionado para finalizar (aba Em processo) */
+    .card-em-processo.card-lote-selecionado { box-shadow: 0 0 0 3px rgba(33, 37, 41, .55); background-color: #f8f9fa; }
+</style>
 {% endblock %}
 
 {% block content %}
@@ -144,9 +148,11 @@
                 </form>
             </div>
         </div>
-        <div>
-            <button id="btn-finalizar-retrabalho-lote" class="btn btn-dark" type="button" disabled>
-                Finalizar selecionados
+        <!-- Finalização por lote de cor: seleciona todas as peças de uma cor e informa a tinta uma vez -->
+        <div class="d-flex flex-wrap align-items-center justify-content-end gap-2">
+            <div id="botoes-cor-em-processo" class="d-flex flex-wrap gap-2"></div>
+            <button id="btn-finalizar-retrabalho-lote" class="btn btn-dark" type="button" style="display: none;">
+                Finalizar
             </button>
         </div>
     </div>

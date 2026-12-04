@@ -83,6 +83,11 @@ class Retrabalho(models.Model):
     data_inicio = models.DateTimeField(null=True, blank=True)
     data_fim = models.DateTimeField(null=True, blank=True)
     status = models.CharField(max_length=20,choices=TIPO_CHOICES, null=False, blank=False)
+    # Lote de cor em que o retrabalho foi finalizado (consumo de tinta do lote)
+    consumo_lote = models.ForeignKey(
+        "ConsumoRetrabalhoPintura", on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="retrabalhos",
+    )
 
 class ControlePintura(models.Model):
     data = models.DateField(null=True, blank=True)
@@ -111,17 +116,13 @@ class ControlePintura(models.Model):
         return f"{self.data or 'Sem data'} - {self.fornecedor} - {self.cor}"
 
 class ConsumoRetrabalhoPintura(models.Model):
-    """Consumo de tinta/insumos informado ao finalizar um retrabalho da pintura.
+    """Consumo de tinta/insumos de um lote de retrabalho da pintura.
 
-    Mesmos campos do ControlePintura, ligado ao retrabalho e à peça
-    retrabalhada (PecasOrdem da pintura). Um registro por retrabalho.
+    O retrabalho é finalizado por lote de cor: todas as peças em processo de
+    uma cor são finalizadas juntas e a tinta é informada uma vez para o lote.
+    Mesmos campos do ControlePintura; as peças do lote ficam em
+    Retrabalho.consumo_lote (related_name "retrabalhos").
     """
-    retrabalho = models.OneToOneField(
-        Retrabalho, on_delete=models.CASCADE, related_name="consumo"
-    )
-    peca_ordem = models.ForeignKey(
-        PecasOrdem, on_delete=models.CASCADE, related_name="consumos_retrabalho"
-    )
     usuario = models.ForeignKey(
         "auth.User", on_delete=models.SET_NULL, null=True, blank=True,
         related_name="consumos_retrabalho_pintura",
@@ -150,7 +151,7 @@ class ConsumoRetrabalhoPintura(models.Model):
         ordering = ["-data_criacao"]
 
     def __str__(self):
-        return f"Retrabalho #{self.retrabalho_id} - {self.peca_ordem.peca} - {self.quantidade_tinta} L"
+        return f"Lote de retrabalho #{self.id} - {self.cor} - {self.quantidade_tinta} L"
 
 class TesteFuncional(models.Model):
     STATUS_CHOICES = (

@@ -29,11 +29,14 @@ admin.site.register(Cambao, RestrictedAdmin)
 
 @admin.register(ConsumoRetrabalhoPintura)
 class ConsumoRetrabalhoPinturaAdmin(RestrictedAdmin):
-    list_display = ("retrabalho", "peca_ordem", "cor", "quantidade_tinta", "catalizador", "diluente", "usuario", "data_criacao")
+    list_display = ("id", "cor", "qtd_pecas", "quantidade_tinta", "catalizador", "diluente", "usuario", "data_criacao")
     list_filter = ("data", "cor", "data_criacao")
-    search_fields = ("peca_ordem__peca", "fornecedor", "cor", "lote", "pintor")
+    search_fields = ("retrabalhos__reinspecao__inspecao__pecas_ordem_pintura__peca", "fornecedor", "cor", "lote", "pintor")
     readonly_fields = ("data_criacao", "data_atualizacao")
-    raw_id_fields = ("retrabalho", "peca_ordem")
+
+    @admin.display(description="Peças no lote")
+    def qtd_pecas(self, obj):
+        return obj.retrabalhos.count()
 
 @admin.register(ControlePintura)
 class ControlePinturaAdmin(RestrictedAdmin):
