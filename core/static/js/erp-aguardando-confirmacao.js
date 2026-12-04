@@ -65,25 +65,45 @@ async function enviarResolucao(url, csrfToken, dados) {
     return payload;
 }
 
+const TEXTOS_APONTAMENTO = {
+    oQue: 'o apontamento',
+    entrou: 'o item fica como apontado aqui.',
+    naoEntrou: 'o item é liberado para apontar de novo.',
+    chaveLabel: 'Chave do apontamento no ERP (opcional, só se entrou)',
+    confirmado: 'Marcado como apontado',
+    liberado: 'Liberado para apontar de novo',
+};
+
+// Textos para a transferência de chapa (corte).
+export const TEXTOS_TRANSFERENCIA = {
+    oQue: 'a transferência',
+    entrou: 'a transferência fica como feita aqui e o item pode ser apontado.',
+    naoEntrou: 'a transferência é liberada para enviar de novo.',
+    chaveLabel: 'Chave da transferência no ERP (opcional, só se entrou)',
+    confirmado: 'Transferência marcada como feita',
+    liberado: 'Liberada para transferir de novo',
+};
+
 // Abre a janela para resolver um item aguardando confirmação.
-// opcoes: { resolverUrlTemplate, csrfToken, descricao, onResolvido }
+// opcoes: { resolverUrlTemplate, csrfToken, descricao, onResolvido, textos }
 export async function abrirResolverAguardandoErp(row, opcoes) {
     if (!window.Swal || !opcoes?.resolverUrlTemplate || !row?.id) return;
     const url = opcoes.resolverUrlTemplate.replace('/0/', `/${Number(row.id)}/`);
+    const t = { ...TEXTOS_APONTAMENTO, ...(opcoes.textos || {}) };
 
     const escolha = await Swal.fire({
         icon: 'warning',
         title: 'Aguardando confirmação no ERP',
         html: `
             <p class="mb-2">${escapar(opcoes.descricao || '')}</p>
-            <p class="mb-2 text-start">O ERP demorou a responder e o apontamento <strong>pode ter sido registrado</strong>.
-            Procure este item no ERP antes de escolher:</p>
+            <p class="mb-2 text-start">O ERP demorou a responder e ${escapar(t.oQue)} <strong>pode ter sido registrado(a)</strong>.
+            Procure no ERP antes de escolher:</p>
             <ul class="text-start small mb-2">
-                <li><strong>Entrou no ERP:</strong> o item fica como apontado aqui.</li>
-                <li><strong>Não entrou:</strong> o item é liberado para apontar de novo.</li>
+                <li><strong>Entrou no ERP:</strong> ${escapar(t.entrou)}</li>
+                <li><strong>Não entrou:</strong> ${escapar(t.naoEntrou)}</li>
             </ul>`,
         input: 'text',
-        inputLabel: 'Chave do apontamento no ERP (opcional, só se entrou)',
+        inputLabel: t.chaveLabel,
         inputPlaceholder: 'Ex.: chave mostrada no ERP',
         showDenyButton: true,
         showCancelButton: true,
@@ -100,12 +120,12 @@ export async function abrirResolverAguardandoErp(row, opcoes) {
                 acao: 'confirmar',
                 chave_apontamento: (escolha.value || '').trim(),
             });
-            Swal.fire({ icon: 'success', title: 'Marcado como apontado', timer: 1500, showConfirmButton: false });
+            Swal.fire({ icon: 'success', title: t.confirmado, timer: 1500, showConfirmButton: false });
         } else if (escolha.isDenied) {
             const certeza = await Swal.fire({
                 icon: 'question',
                 title: 'Liberar para reenviar?',
-                text: 'Só libere se conferiu que o apontamento NÃO está no ERP. Se estiver, reenviar vai duplicar.',
+                text: `Só libere se conferiu que ${t.oQue} NÃO está no ERP. Se estiver, reenviar vai duplicar.`,
                 showCancelButton: true,
                 confirmButtonText: 'Conferi, não está no ERP',
                 cancelButtonText: 'Voltar',
@@ -113,7 +133,7 @@ export async function abrirResolverAguardandoErp(row, opcoes) {
             });
             if (!certeza.isConfirmed) return;
             await enviarResolucao(url, opcoes.csrfToken, { acao: 'liberar' });
-            Swal.fire({ icon: 'success', title: 'Liberado para apontar de novo', timer: 1500, showConfirmButton: false });
+            Swal.fire({ icon: 'success', title: t.liberado, timer: 1500, showConfirmButton: false });
         } else {
             return;
         }

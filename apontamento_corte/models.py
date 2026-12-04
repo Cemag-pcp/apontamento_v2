@@ -39,6 +39,9 @@ class TransferenciaChapaCorte(models.Model):
         ('sucesso', 'Sucesso'),
         ('erro', 'Erro'),
         ('ignorada', 'Ignorada'),
+        # ERP demorou a responder: a transferência pode ter entrado lá.
+        # Bloqueada até alguém conferir no ERP (ver core/erp_apontamento.py).
+        ('aguardando', 'Aguardando confirmação no ERP'),
     )
 
     ordem = models.ForeignKey(Ordem, on_delete=models.CASCADE, related_name='transferencias_chapa_corte')

@@ -33,6 +33,16 @@ MENSAGEM_ITEM_BLOQUEADO = (
     'e use "Confirmar que entrou no ERP" ou "Liberar para reenviar".'
 )
 
+MENSAGEM_TRANSFERENCIA_AGUARDANDO_ERP = (
+    'O ERP demorou a responder e a transferência pode ter sido registrada. '
+    'Confira no ERP antes de tentar de novo.'
+)
+MENSAGEM_TRANSFERENCIA_BLOQUEADA = (
+    'Esta transferência está aguardando confirmação no ERP: numa tentativa anterior o ERP '
+    'demorou a responder e ela pode ter sido registrada. Confira no ERP e use '
+    '"Confirmar que entrou no ERP" ou "Liberar para reenviar".'
+)
+
 
 def resposta_incerta(exc):
     """True quando o pedido pode ter chegado ao ERP e sido processado (não dá
