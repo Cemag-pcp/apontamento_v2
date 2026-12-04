@@ -13,17 +13,4 @@ document.addEventListener("click", function(event) {
     }
 })
 
-document.addEventListener("click", function(event) {
-    if (event.target.closest(".finalizar-em-processo")) { 
-
-        const botao = event.target.closest(".finalizar-em-processo");
-
-        // Finalizar = registrar o consumo do retrabalho (finalizar-retrabalho.js)
-        abrirConsumoRetrabalho([{
-            id: botao.getAttribute("data-id"),
-            peca: botao.getAttribute("data-peca"),
-            cor: botao.getAttribute("data-cor"),
-        }]);
-
-    }
-})
+// Finalizar retrabalho: por lote de cor, na aba "Em processo" (em-processo.js e finalizar-retrabalho.js)
