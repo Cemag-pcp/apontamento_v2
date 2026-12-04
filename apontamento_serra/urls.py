@@ -14,6 +14,7 @@ urlpatterns = [
     path('api/ordens-iniciadas/', views.get_ordens_iniciadas, name='get_ordens_iniciadas'),
     path('api/ordens-interrompidas/', views.get_ordens_interrompidas, name='get_ordens_interrompidas'),
     path('api/get-mp/', views.get_mp, name='get_mp'),
+    path('api/alterar-mp-ordem/', views.alterar_mp_ordem, name='alterar_mp_ordem'),
     path('api/get-peca/', views.get_peca, name='get_peca'),
     path('api/criar-ordem/', views.criar_ordem, name='criar_ordem'),
     path('api/adicionar-peca-ordem/', views.adicionar_pecas_ordem, name='adicionar_pecas_ordem'),
