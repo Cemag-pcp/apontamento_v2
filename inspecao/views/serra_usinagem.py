@@ -606,7 +606,7 @@ def get_itens_reinspecao_serra_usinagem(request):
         if not ordem_peca:
             continue
 
-        peca_info = ordem_peca.peca.codigo + " - " + ordem_peca.peca.descricao
+        peca_info = f"{ordem_peca.peca.codigo or ''} - {ordem_peca.peca.descricao or ''}"
         maquina_nome = (
             ordem_peca.ordem.maquina.nome if ordem_peca.ordem.maquina else "N/A"
         )
@@ -793,7 +793,7 @@ def get_itens_inspecionados_serra_usinagem(request):
         if not ordem_peca:
             continue
 
-        peca_info = ordem_peca.peca.codigo + " - " + ordem_peca.peca.descricao
+        peca_info = f"{ordem_peca.peca.codigo or ''} - {ordem_peca.peca.descricao or ''}"
         maquina_nome = (
             ordem_peca.ordem.maquina.nome if ordem_peca.ordem.maquina else "N/A"
         )
