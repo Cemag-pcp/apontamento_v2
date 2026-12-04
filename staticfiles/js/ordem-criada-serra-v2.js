@@ -170,7 +170,7 @@ export const loadOrdens = (container, page = 1, limit = 10, filtros = {}) => {
                                 }                                
                                 <p class="mb-2">${ordem.obs || '<span class="text-muted">Sem observações</span>'}</p>
                                 <ul class="list-unstyled mb-0" style="font-size: 0.85rem;">
-                                    <li><strong>MP:</strong> ${ordem.propriedade?.descricao_mp || 'N/A'}</li>
+                                    <li><strong>MP:</strong> <span class="card-mp-descricao">${ordem.propriedade?.descricao_mp || 'N/A'}</span></li>
                                     <li><strong>Quantidade:</strong> ${ordem.propriedade?.quantidade || 'N/A'}</li>
                                     <li><strong>Retalho:</strong> ${ordem.propriedade?.retalho || 'Não'}</li>
                                     <li style="font-size: 0.75rem;">
@@ -453,7 +453,7 @@ export function carregarOrdensIniciadas(container, filtros={}) {
                             <strong>Observação:</strong> ${ordem.obs || 'Sem observações'}
                         </p>
                         <p class="card-text mb-0 small">
-                            <strong>Descrição MP:</strong> ${ordem.propriedade?.descricao_mp || 'Sem descrição'}
+                            <strong>Descrição MP:</strong> <span class="card-mp-descricao">${ordem.propriedade?.descricao_mp || 'Sem descrição'}</span>
                         </p>
                         <p class="card-text mb-0 small" style="font-size: 0.75rem;">
                             <strong>Peças:</strong> 
@@ -621,7 +621,7 @@ export function carregarOrdensInterrompidas(container, filtros={}) {
                             <strong>Observação:</strong> ${ordem.obs || 'N/A'}
                         </p>
                         <p class="card-text mb-2 small">
-                            <strong>Descrição MP:</strong> ${ordem.propriedade?.descricao_mp || 'Sem descrição'}
+                            <strong>Descrição MP:</strong> <span class="card-mp-descricao">${ordem.propriedade?.descricao_mp || 'Sem descrição'}</span>
                         </p>
                         <p class="card-text mb-0 small" style="font-size: 0.75rem;">
                             <strong>Peças:</strong> 
@@ -766,6 +766,95 @@ function resetarCardsInicial(filtros = {}) {
     };
 }
 
+// Bloco "Matéria-prima" editável do modal de peças
+function htmlEditarMp(prop) {
+    const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    return `
+        <div class="mb-3 border rounded p-2 bg-light" id="blocoEditarMp">
+            <label class="form-label small fw-semibold mb-1" for="selectMpEditar">
+                Matéria-prima <span class="badge bg-warning text-dark" id="badgeMpAlterada" style="${prop.mp_alterada ? '' : 'display:none'}">alterada</span>
+            </label>
+            <div class="d-flex gap-2 align-items-start">
+                <div class="flex-grow-1" style="min-width: 0;">
+                    <select id="selectMpEditar" class="form-select form-select-sm" style="width: 100%;">
+                        <option value="${esc(prop.id_mp)}" selected>${esc(prop.descricao_mp)}</option>
+                    </select>
+                </div>
+                <button type="button" class="btn btn-success btn-sm text-nowrap" id="btnSalvarMp" disabled>
+                    <i class="fas fa-save"></i> Salvar MP
+                </button>
+            </div>
+            <div class="small text-muted mt-1" id="textoMpPlanejada" style="${prop.mp_alterada ? '' : 'display:none'}">
+                Planejada: <span>${esc(prop.mp_planejada)}</span>
+            </div>
+            ${prop.quantidade ? `<small class="text-muted d-block">Quantidade: ${esc(prop.quantidade)}${prop.tamanho ? ` · Tamanho: ${esc(prop.tamanho)}` : ''}</small>` : ''}
+        </div>`;
+}
+
+function iniciarEdicaoMp(ordemId, mpAtual) {
+    const select = $('#selectMpEditar');
+    const botao = document.getElementById('btnSalvarMp');
+    let mpSalva = String(mpAtual);
+
+    select.select2({
+        theme: 'bootstrap-5',
+        width: '100%',
+        placeholder: 'Selecione a matéria-prima',
+        dropdownParent: $('#modalPecas .modal-content'),
+        ajax: {
+            url: 'api/get-mp/',
+            dataType: 'json',
+            delay: 250,
+            data: (params) => ({ search: params.term || '', page: params.page || 1, per_page: 10 }),
+            processResults: (data) => ({
+                results: data.results.map(item => ({ id: item.id, text: item.text })),
+                pagination: { more: data.pagination.more },
+            }),
+            cache: true,
+        },
+        minimumInputLength: 0,
+    });
+
+    select.on('change', () => {
+        botao.disabled = !select.val() || String(select.val()) === mpSalva;
+    });
+
+    botao.addEventListener('click', async () => {
+        const mp = select.val();
+        if (!mp || botao.disabled) return;
+        botao.disabled = true;
+        const textoOriginal = botao.innerHTML;
+        botao.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> Salvando...';
+        try {
+            const resp = await fetch('api/alterar-mp-ordem/', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken() },
+                body: JSON.stringify({ ordem_id: ordemId, mp }),
+            });
+            const dados = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(dados.error || `Erro HTTP ${resp.status}`);
+
+            mpSalva = String(dados.id_mp);
+            document.getElementById('badgeMpAlterada').style.display = dados.mp_alterada ? '' : 'none';
+            const planejada = document.getElementById('textoMpPlanejada');
+            planejada.style.display = dados.mp_alterada ? '' : 'none';
+            planejada.querySelector('span').textContent = dados.mp_planejada || '';
+
+            // Atualiza só o card da ordem (sem recarregar a lista)
+            document.querySelectorAll(`[data-ordem-id="${dados.ordem}"] .card-mp-descricao`).forEach(el => {
+                el.textContent = dados.descricao_mp;
+            });
+
+            Swal.fire({ icon: 'success', title: 'Matéria-prima alterada', text: dados.descricao_mp, timer: 2000, showConfirmButton: false });
+        } catch (error) {
+            Swal.fire({ icon: 'error', title: 'Erro ao alterar a MP', text: error.message });
+            botao.disabled = false;
+        } finally {
+            botao.innerHTML = textoOriginal;
+        }
+    });
+}
+
 // Função para exibir as peças no modal
 function mostrarPecas(ordemId, maquinaName, mostrarDescricao = false) {
     const modalContent = document.getElementById('modalPecasContent');
@@ -824,6 +913,12 @@ function mostrarPecas(ordemId, maquinaName, mostrarDescricao = false) {
                             </table>
                         </div>
                     `;
+                }
+
+                // Ordem não finalizada: a MP pode ser trocada aqui (inclusive iniciada)
+                const podeEditarMp = data.ordem_status !== 'finalizada' && data.propriedades && data.propriedades.id_mp;
+                if (podeEditarMp) {
+                    descricaoHTML = htmlEditarMp(data.propriedades);
                 }
 
                 modalContent.innerHTML = `
@@ -954,6 +1049,10 @@ function mostrarPecas(ordemId, maquinaName, mostrarDescricao = false) {
             
             const modal = new bootstrap.Modal(document.getElementById('modalPecas'));
             modal.show();
+
+            if (document.getElementById('selectMpEditar')) {
+                iniciarEdicaoMp(ordemId, data.propriedades.id_mp);
+            }
 
 
             if (mostrarDescricao && data.propriedades && data.propriedades.descricao_mp) {
