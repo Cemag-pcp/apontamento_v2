@@ -43,6 +43,17 @@ TEMP_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'temp')
 # Certifique-se de que a pasta existe
 os.makedirs(TEMP_DIR, exist_ok=True)
 
+def _mp_texto(mp):
+    return f"{mp.codigo} - {mp.descricao}" if mp else None
+
+
+def _mp_efetiva(propriedade):
+    """MP em uso na ordem: a trocada (nova_mp), se houver, ou a planejada."""
+    if not propriedade:
+        return None
+    return propriedade.nova_mp or propriedade.mp_codigo
+
+
 def extrair_numeracao(nome_arquivo):
     match = re.search(r"(?i)OP(\d+)", nome_arquivo)  # (?i) torna a busca case insensitive
     if match:
@@ -100,9 +111,12 @@ def get_pecas_ordem(request, pk_ordem, name_maquina):
 
         # Propriedades da ordem
         propriedade = ordem.propriedade
+        mp_efetiva = _mp_efetiva(propriedade)
         propriedades = {
-            'id_mp': propriedade.mp_codigo.codigo if propriedade else None,
-            'descricao_mp': propriedade.mp_codigo.codigo + " - " + propriedade.mp_codigo.descricao if propriedade else None,
+            'id_mp': mp_efetiva.codigo if mp_efetiva else None,
+            'descricao_mp': _mp_texto(mp_efetiva),
+            'mp_alterada': bool(propriedade and propriedade.nova_mp_id),
+            'mp_planejada': _mp_texto(propriedade.mp_codigo) if propriedade else None,
             'quantidade': propriedade.quantidade if propriedade else None,
             'tamanho': propriedade.tamanho if propriedade else None,
         }
@@ -213,6 +227,10 @@ def atualizar_status_ordem(request):
 
                     if ordem.propriedade.mp_codigo.codigo != mp_final:
                         ordem.propriedade.nova_mp = get_object_or_404(Mp, codigo=mp_final)
+                        ordem.propriedade.save()
+                    elif ordem.propriedade.nova_mp_id:
+                        # Trocada antes (ordem em andamento) e voltou para a planejada
+                        ordem.propriedade.nova_mp = None
                         ordem.propriedade.save()
 
                     ordem.propriedade.tamanho = tamanho_vara
@@ -357,7 +375,7 @@ def get_ordens_criadas(request):
     limit = int(request.GET.get('limit', 10))
 
     # Filtra as ordens com base nos parâmetros
-    ordens_queryset = Ordem.objects.prefetch_related('ordem_pecas_serra', 'propriedade').filter(grupo_maquina='serra', excluida=False).order_by('status_prioridade','-data_criacao')
+    ordens_queryset = Ordem.objects.prefetch_related('ordem_pecas_serra', 'propriedade__mp_codigo', 'propriedade__nova_mp').filter(grupo_maquina='serra', excluida=False).order_by('status_prioridade','-data_criacao')
 
     if filtro_ordem:
         ordens_queryset = ordens_queryset.filter(ordem__icontains=filtro_ordem)
@@ -396,7 +414,7 @@ def get_ordens_criadas(request):
             'maquina_id': ordem.maquina.id if ordem.maquina else None,
             'ultima_atualizacao': localtime(ordem.ultima_atualizacao).strftime('%d/%m/%Y %H:%M'),
             'propriedade': {
-                'descricao_mp': propriedade.mp_codigo.codigo +" - "+ propriedade.mp_codigo.descricao if propriedade else None,
+                'descricao_mp': _mp_texto(_mp_efetiva(propriedade)),
                 'mp_codigo': propriedade.mp_codigo.codigo if propriedade.mp_codigo else None,
                 'quantidade': propriedade.quantidade if propriedade else None,
                 'tamanho': propriedade.tamanho if propriedade else None,
@@ -439,7 +457,7 @@ def get_ordens_iniciadas(request):
     )
 
     # Filtra as ordens com base no status 'iniciada'
-    ordens_queryset = Ordem.objects.prefetch_related('ordem_pecas_serra', 'propriedade') \
+    ordens_queryset = Ordem.objects.prefetch_related('ordem_pecas_serra', 'propriedade__mp_codigo', 'propriedade__nova_mp') \
         .filter(grupo_maquina='serra',status_atual='iniciada')
 
     # Paginação
@@ -496,7 +514,7 @@ def get_ordens_iniciadas(request):
             'maquina': ordem.maquina.nome,
             'ultima_atualizacao': ordem.ultima_atualizacao,
             'propriedade': {
-                'descricao_mp': propriedade.mp_codigo.codigo + " - " + propriedade.mp_codigo.descricao if propriedade else None,
+                'descricao_mp': _mp_texto(_mp_efetiva(propriedade)),
                 'quantidade': propriedade.quantidade if propriedade else None,
                 'retalho': 'Sim' if propriedade and propriedade.retalho else 'Não',
             } if propriedade else None,
@@ -521,7 +539,7 @@ def get_ordens_interrompidas(request):
     )
 
     # Filtra as ordens com base no status 'interrompida'
-    ordens_queryset = Ordem.objects.prefetch_related('processos', 'ordem_pecas_serra', 'propriedade') \
+    ordens_queryset = Ordem.objects.prefetch_related('processos', 'ordem_pecas_serra', 'propriedade__mp_codigo', 'propriedade__nova_mp') \
         .filter(grupo_maquina='serra',status_atual='interrompida')
 
     # Paginação (opcional)
@@ -575,7 +593,7 @@ def get_ordens_interrompidas(request):
             'ultima_atualizacao': ordem.ultima_atualizacao,
             'motivo_interrupcao': ultimo_processo_interrompido.motivo_interrupcao.nome if ultimo_processo_interrompido and ultimo_processo_interrompido.motivo_interrupcao else None,
             'propriedade': {
-                'descricao_mp': propriedade.mp_codigo.codigo + " - " + propriedade.mp_codigo.descricao if propriedade else None,
+                'descricao_mp': _mp_texto(_mp_efetiva(propriedade)),
                 'quantidade': propriedade.quantidade if propriedade else None,
             } if propriedade else None,
             'pecas': pecas_data,  # Inclui as peças associadas
@@ -1222,6 +1240,52 @@ def atualizar_propriedades_ordem(request):
         edit_propriedade.save()
 
     return JsonResponse({'status': 'success'})
+
+@login_required
+def alterar_mp_ordem(request):
+    """Troca a matéria-prima de uma ordem da serra que ainda não foi finalizada
+    (aguardando, iniciada ou interrompida).
+
+    A MP planejada continua em ``mp_codigo``; a usada vai para ``nova_mp``, o
+    mesmo campo que a finalização usa quando o operador troca a MP. Escolher de
+    volta a planejada desfaz a troca.
+    """
+    if request.method != 'POST':
+        return JsonResponse({'error': 'Método não permitido.'}, status=405)
+    try:
+        body = json.loads(request.body or '{}')
+    except ValueError:
+        body = {}
+    codigo_mp = str(body.get('mp') or '').strip()
+    mp = Mp.objects.filter(codigo=codigo_mp).first() if codigo_mp else None
+    if mp is None:
+        return JsonResponse({'error': 'Selecione a matéria-prima.'}, status=400)
+
+    with transaction.atomic():
+        ordem = (
+            Ordem.objects.select_for_update()
+            .filter(pk=body.get('ordem_id') or 0, grupo_maquina='serra', excluida=False)
+            .first()
+        )
+        if ordem is None:
+            return JsonResponse({'error': 'Ordem não encontrada.'}, status=404)
+        if ordem.status_atual == 'finalizada':
+            return JsonResponse({'error': 'Ordem já finalizada: a MP não pode mais ser alterada aqui.'}, status=409)
+        propriedade = PropriedadesOrdem.objects.select_for_update().filter(ordem=ordem).first()
+        if propriedade is None:
+            return JsonResponse({'error': 'Ordem sem propriedades de matéria-prima.'}, status=400)
+
+        propriedade.nova_mp = None if propriedade.mp_codigo_id == mp.pk else mp
+        propriedade.save(update_fields=['nova_mp'])
+
+    return JsonResponse({
+        'status': 'success',
+        'ordem': ordem.ordem,
+        'id_mp': mp.codigo,
+        'descricao_mp': _mp_texto(mp),
+        'mp_alterada': propriedade.nova_mp_id is not None,
+        'mp_planejada': _mp_texto(propriedade.mp_codigo),
+    })
 
 @csrf_exempt
 def atualizar_pecas_ordem(request):
