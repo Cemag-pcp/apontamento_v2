@@ -96,7 +96,21 @@ def dados_inspecao_operador_serra_usinagem(inspecao):
             pecas_ordem, info_adicionais.qtd_inspecionar if info_adicionais else None
         ),
         "em_producao": ordem_em_producao(pecas_ordem),
+        "tipo_inspecao": tipo_inspecao_operador(inspecao),
     }
+
+
+def tipo_inspecao_operador(inspecao):
+    """Tipo de inspeção que o operador faz ao finalizar (checkbox marcado e
+    travado no modal): serra -> "serra"; usinagem em furadeira -> "furacao";
+    demais máquinas da usinagem -> "usinagem"."""
+    if inspecao.pecas_ordem_serra_id:
+        return "serra"
+    ordem = inspecao.pecas_ordem_usinagem.ordem if inspecao.pecas_ordem_usinagem_id else None
+    nome_maquina = (ordem.maquina.nome if ordem and ordem.maquina else "") or ""
+    if nome_maquina.strip().lower().startswith(("furadeira", "furar")):
+        return "furacao"
+    return "usinagem"
 
 
 def inspecoes_pendentes_operador(inspecoes):
