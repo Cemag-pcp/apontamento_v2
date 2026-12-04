@@ -28,20 +28,17 @@ urlpatterns = [
     path('api/editar/<str:tipo_solicitacao>/<int:requisicao_id>/', views.edit_solicitacao, name='edit_solicitacao'),
 
     path('erros/', views.home_erros, name='home_erros'),
-    path('api/erros/data-transferencia/', views.data_erros_transferencia, name='data_erros_transferencia'),
-    path('api/erros/data-requisicao/', views.data_erros_requisicao, name='data_erros_requisicao'),
 
     path('log-robo/', views_log_robo.log_robo, name='log_robo_almox'),
     path('api/log-robo/resumo/', views_log_robo.api_log_robo_resumo, name='api_log_robo_resumo'),
     path('api/log-robo/solicitacoes/', views_log_robo.api_log_robo_solicitacoes, name='api_log_robo_solicitacoes'),
     path('api/log-robo/solicitacao/<int:solicitacao_id>/tentativas/', views_log_robo.api_log_robo_tentativas, name='api_log_robo_tentativas'),
     path('api/log-robo/solicitacao/<int:solicitacao_id>/retornar-fila/', views_log_robo.api_log_robo_retornar_fila, name='api_log_robo_retornar_fila'),
+    path('api/log-robo/solicitacao/<int:solicitacao_id>/confirmar-ok/', views_log_robo.api_log_robo_confirmar_ok, name='api_log_robo_confirmar_ok'),
+    path('api/log-robo/solicitacao/<int:solicitacao_id>/editar/', views_log_robo.api_log_robo_editar, name='api_log_robo_editar'),
 
-    path('api/get-dados/', views.get_data_solicitacao, name='get_data_solicitacao'),
     path('api/get-recursos/', views.get_recursos, name='get_recursos'),
 
-    path('api/receber-edicao/', views.receber_edicao, name='receber_edicao'),
-    path('api/receber-ajuste-manual/', views.receber_ajuste_manual, name='receber_edicao'),
 
 
     # teste

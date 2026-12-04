@@ -14,6 +14,7 @@
     .log-robo table td { font-size: .85rem; vertical-align: middle; }
     .log-robo td.msg { max-width: 360px; white-space: normal; word-break: break-word; color: #842029; }
     .log-robo tr.linha-sol { cursor: pointer; }
+    .log-robo tr.linha-atualizada td { background-color: #d1e7dd !important; transition: background-color .4s; }
     .log-robo .lista-top li { display: flex; justify-content: space-between; gap: .5rem; font-size: .85rem; padding: .2rem 0; border-bottom: 1px dashed #eee; }
     .log-robo .lista-top li span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .log-robo .lista-top li.clicavel { cursor: pointer; border-radius: 4px; padding-left: .25rem; padding-right: .25rem; }
@@ -174,6 +175,70 @@
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button>
                 <button type="button" class="btn btn-primary btn-sm" id="btn-confirmar-retorno" disabled>Retornar para a fila</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Modal: editar requisição com erro (devolve para a fila do robô) -->
+<div class="modal fade" id="modalEditarReq" tabindex="-1" aria-labelledby="modalEditarReqLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="modalEditarReqLabel">Editar requisição <span id="ed-id"></span></h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <p class="small text-muted mb-2" id="ed-rpa"></p>
+                <label class="form-label small mb-1" for="ed-item">Item</label>
+                <select class="form-select form-select-sm mb-2" id="ed-item"></select>
+                <div class="row g-2 mt-1">
+                    <div class="col-5">
+                        <label class="form-label small mb-1" for="ed-quantidade">Quantidade</label>
+                        <input type="number" class="form-control form-control-sm" id="ed-quantidade" step="0.01" min="0">
+                    </div>
+                    <div class="col-7">
+                        <label class="form-label small mb-1" for="ed-classe">Classe</label>
+                        <select class="form-select form-select-sm" id="ed-classe"></select>
+                    </div>
+                </div>
+                <label class="form-label small mb-1 mt-2" for="ed-observacao">Observação (opcional)</label>
+                <textarea class="form-control form-control-sm" id="ed-observacao" rows="2" placeholder="Ex.: classe errada, corrigida para consumo"></textarea>
+                <div class="alert alert-info small mt-2 mb-0 py-2">
+                    <i class="bi bi-info-circle"></i> Ao salvar, a requisição volta para a <strong>fila do robô</strong> e ele tenta lançar de novo com os dados corrigidos.
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="btn btn-primary btn-sm" id="btn-salvar-edicao">Salvar e devolver para a fila</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Modal: confirmar que a requisição está OK no ERP -->
+<div class="modal fade" id="modalConfirmarOk" tabindex="-1" aria-labelledby="modalConfirmarOkLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="modalConfirmarOkLabel">Manual: requisição já lançada no ERP</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <p class="mb-2">Use quando a requisição <strong id="ok-id"></strong> já está lançada no ERP. Ela passa a <strong>OK</strong> e o robô não mexe mais nela.</p>
+                <p class="small text-muted mb-2" id="ok-rpa"></p>
+                <label class="form-label small mb-1" for="ok-chave">Chave no ERP (opcional)</label>
+                <input type="text" class="form-control form-control-sm mb-2" id="ok-chave" maxlength="255" placeholder="Sem chave fica como OK manual">
+                <label class="form-label small mb-1" for="ok-observacao">Observação (opcional)</label>
+                <textarea class="form-control form-control-sm" id="ok-observacao" rows="2" placeholder="Ex.: conferido no ERP, lançada manualmente"></textarea>
+                <div class="form-check mt-2">
+                    <input class="form-check-input" type="checkbox" id="ok-conferido">
+                    <label class="form-check-label small" for="ok-conferido">Conferi no ERP e a requisição está lançada</label>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="btn btn-success btn-sm" id="btn-confirmar-ok" disabled>Confirmar manual</button>
             </div>
         </div>
     </div>
