@@ -1,5 +1,5 @@
 from django.shortcuts import render, get_object_or_404
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
 from django.core.paginator import Paginator
 from django.db.models import Q, Max, F
 from django.db import transaction
@@ -31,6 +31,7 @@ from core.models import Profile
 from datetime import datetime, timedelta
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+import csv
 import json
 
 from storages.backends.s3boto3 import S3Boto3Storage
@@ -637,6 +638,63 @@ def listar_analises_banho_ezinger(request):
     ]
 
     return JsonResponse({"dados": dados}, status=200)
+
+
+def exportar_analises_banho_ezinger(request):
+    """CSV com todos os registros da tela de banhos EZINGER (análises e medições)."""
+    if request.method != "GET":
+        return JsonResponse({"error": "Método não permitido"}, status=405)
+
+    registros = AnaliseBanhoEzinger.objects.select_related(
+        "registrado_por__user", "adicao_registrada_por__user"
+    ).order_by("-registrado_em")
+
+    def num(valor):
+        return "" if valor is None else f"{Decimal(valor):f}".replace(".", ",")
+
+    def data_hora(valor):
+        return (valor - timedelta(hours=3)).strftime("%d/%m/%Y %H:%M:%S") if valor else ""
+
+    def usuario(profile):
+        return profile.user.username if profile and profile.user else ""
+
+    resposta = HttpResponse(content_type="text/csv; charset=utf-8")
+    resposta["Content-Disposition"] = (
+        f'attachment; filename="banhos_ezinger_{timezone.localdate():%Y%m%d}.csv"'
+    )
+    resposta.write("﻿")
+    writer = csv.writer(resposta, delimiter=";")
+    writer.writerow([
+        "Data", "Tipo", "Tanque", "Pressao bicos (bar/kgf)", "Temp. (C)", "Registrado por", "Obs.",
+        "HCl amostra 1", "HCl amostra 2", "HCl amostra 3", "HCl (ml)", "Acum. Desengraxante", "% AK L95",
+        "NaOH amostra 1", "NaOH amostra 2", "NaOH amostra 3", "NaOH (mL)", "Acum. Fosfatizante", "% M FE 212",
+        "AK L95 adic.", "Aditivo", "M FE 212 adic.", "Adicao registrada em", "Adicao registrada por",
+    ])
+    for r in registros:
+        medicao = r.tipo == AnaliseBanhoEzinger.TIPO_MEDICAO
+        writer.writerow([
+            data_hora(r.registrado_em),
+            r.get_tipo_display(),
+            (r.get_tanque_display() if r.tanque else "") if medicao else "",
+            num(r.pressao_bicos) if medicao else "",
+            num(r.temperatura) if medicao else "",
+            usuario(r.registrado_por),
+            "" if medicao else " ".join((r.observacao or "").split()),
+            *([""] * 6 if medicao else [
+                num(r.desengraxante_amostra_1), num(r.desengraxante_amostra_2), num(r.desengraxante_amostra_3),
+                num(r.desengraxante_media), num(r.desengraxante_acumulado), num(r.ak_l95_atual),
+            ]),
+            *([""] * 6 if medicao else [
+                num(r.fosfatizante_amostra_1), num(r.fosfatizante_amostra_2), num(r.fosfatizante_amostra_3),
+                num(r.fosfatizante_media), num(r.fosfatizante_acumulado), num(r.m_fe_212_atual),
+            ]),
+            *([""] * 3 if medicao else [
+                num(r.ak_l95_adicionar), num(r.aditivo_adicionar), num(r.m_fe_212_adicionar),
+            ]),
+            data_hora(r.adicao_registrada_em),
+            usuario(r.adicao_registrada_por),
+        ])
+    return resposta
 
 
 def salvar_analise_banho_ezinger(request):

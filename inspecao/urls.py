@@ -27,6 +27,7 @@ urlpatterns = [
     path('api/itens-reinspecao-pintura/', pintura.get_itens_reinspecao_pintura, name='itens-reinspecao-pintura'),
     path('api/alerta-itens-pintura/', pintura.alerta_itens_pintura, name='alerta-itens-pintura'),
     path('api/banhos-ezinger/', pintura.listar_analises_banho_ezinger, name='listar-banhos-ezinger'),
+    path('api/banhos-ezinger/exportar/', pintura.exportar_analises_banho_ezinger, name='exportar-banhos-ezinger'),
     path('api/banhos-ezinger/salvar/', pintura.salvar_analise_banho_ezinger, name='salvar-banhos-ezinger'),
     path('api/banhos-ezinger/salvar-medicao/', pintura.salvar_medicao_banho_ezinger, name='salvar-medicao-banhos-ezinger'),
     path('api/banhos-ezinger/registrar-adicao/', pintura.registrar_adicao_banho_ezinger, name='registrar-adicao-banhos-ezinger'),
