@@ -17,6 +17,9 @@
         <p class="text-muted mb-0 mt-2">Registro das amostras, concentração atual e quantidade sugerida para correção.</p>
     </div>
     <div class="d-flex gap-2">
+        <a class="btn btn-outline-success" href="{% url 'inspecao:exportar-banhos-ezinger' %}" title="Exportar todos os registros da tabela">
+            <i class="bi bi-filetype-csv"></i> Exportar CSV
+        </a>
         <button class="btn btn-outline-dark" type="button" data-bs-toggle="modal" data-bs-target="#modal-medicao-ezinger">
             <i class="bi bi-thermometer-half"></i> Nova medição
         </button>
