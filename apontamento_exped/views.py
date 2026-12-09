@@ -23,6 +23,7 @@ from .services import (
     salvar_fornecedores_carga, excluir_carga_service,
     atualizar_quantidade_item_service, excluir_item_pacote_service,
     mover_item_pacote, sugerir_pacote_service, avancar_stage_service,
+    AgruparCargasError, agrupar_cargas,
 )
 from cadastro.models import CarretasExplodidas
 
@@ -258,7 +259,7 @@ def relatorios_clientes_api(request):
 
     clientes = (
         Carga.objects
-        .filter(data_carga=data_consulta)
+        .filter(data_carga=data_consulta, agrupada_em__isnull=True)
         .values_list('cliente', flat=True)
         .distinct()
         .order_by('cliente')
@@ -295,7 +296,7 @@ def relatorios_impressao(request):
             .order_by('nome', 'id')
         )
 
-        cargas_qs = Carga.objects.filter(data_carga=data_consulta)
+        cargas_qs = Carga.objects.filter(data_carga=data_consulta, agrupada_em__isnull=True)
         cargas = cargas_qs
         if cliente:
             cargas = cargas.filter(cliente=cliente)
@@ -304,7 +305,8 @@ def relatorios_impressao(request):
             cargas
             .prefetch_related(
                 Prefetch('pacotes', queryset=pacotes_qs),
-                Prefetch('fornecedores_itens', queryset=FornecedorItemCarga.objects.all())
+                Prefetch('fornecedores_itens', queryset=FornecedorItemCarga.objects.all()),
+                Prefetch('agrupados', queryset=Carga.objects.order_by('data_carga', 'id')),
             )
             .order_by('cliente', 'carga', 'id')
         )
@@ -537,6 +539,37 @@ def criar_caixa(request):
 
 def buscar_cargas(request):
     return JsonResponse(listar_cargas_ativas(), safe=False)
+
+@require_http_methods(["POST"])
+def agrupar_cargas_view(request):
+    """Junta carregamentos do mesmo cliente num só. Body: {ids: [...], data_carga: 'AAAA-MM-DD'}."""
+    if not request.user.is_authenticated:
+        return JsonResponse({'erro': 'Faça login novamente.'}, status=401)
+    try:
+        data = json.loads(request.body or '{}')
+    except json.JSONDecodeError:
+        return JsonResponse({'erro': 'JSON invalido'}, status=400)
+
+    try:
+        ids = [int(i) for i in (data.get('ids') or [])]
+    except (TypeError, ValueError):
+        return JsonResponse({'erro': 'Carregamentos inválidos.'}, status=400)
+    try:
+        data_carga = datetime.strptime((data.get('data_carga') or '').strip(), '%Y-%m-%d').date()
+    except ValueError:
+        return JsonResponse({'erro': 'Informe a data do carregamento agrupado.'}, status=400)
+
+    try:
+        agrupado = agrupar_cargas(ids, data_carga, profile=getattr(request.user, 'profile', None))
+    except AgruparCargasError as exc:
+        return JsonResponse({'erro': str(exc)}, status=400)
+
+    return JsonResponse({
+        'mensagem': f'Carregamentos agrupados no #{agrupado.id}.',
+        'id': agrupado.id,
+        'carga': agrupado.carga,
+        'stage': agrupado.stage,
+    }, status=201)
 
 @csrf_exempt
 @require_http_methods(["DELETE", "POST"])

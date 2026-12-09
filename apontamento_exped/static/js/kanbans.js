@@ -5,6 +5,88 @@ import { renderStatusCarretas } from './verificar_carretas.js'
 // Cache simples para não bombardear a API ao renderizar vários cards
 const _pendenciasCache = new Map();
 
+// Carregamentos marcados para agrupar: id -> { id, carga, cliente, data_carga }
+const _selecionadasAgrupar = new Map();
+
+function atualizarBotaoAgrupar() {
+  const btn = document.getElementById('btnAgruparCargas');
+  if (!btn) return;
+  const n = _selecionadasAgrupar.size;
+  btn.classList.toggle('d-none', n < 2);
+  const clientes = new Set([..._selecionadasAgrupar.values()].map((c) => (c.cliente || '').trim().toUpperCase()));
+  const mesmoCliente = clientes.size <= 1;
+  btn.disabled = !mesmoCliente;
+  btn.title = mesmoCliente
+    ? 'Juntar os carregamentos selecionados num só'
+    : 'Só é possível agrupar carregamentos do mesmo cliente';
+  btn.querySelector('span').textContent = mesmoCliente ? `Agrupar (${n})` : `Agrupar (${n}) · clientes diferentes`;
+}
+
+function abrirModalAgrupar() {
+  const selecionadas = [..._selecionadasAgrupar.values()]
+    .sort((a, b) => String(a.data_carga || '').localeCompare(String(b.data_carga || '')) || a.id - b.id);
+  if (selecionadas.length < 2) return;
+
+  document.getElementById('agruparCliente').textContent = selecionadas[0].cliente || '—';
+  const lista = document.getElementById('agruparLista');
+  lista.innerHTML = '';
+  selecionadas.forEach((c) => {
+    const li = document.createElement('li');
+    li.className = 'list-group-item d-flex justify-content-between align-items-center py-2';
+    const nome = document.createElement('span');
+    nome.textContent = `#${c.id} — ${c.carga}`;
+    const data = document.createElement('small');
+    data.className = 'text-muted';
+    data.textContent = formatarData(c.data_carga);
+    li.append(nome, data);
+    lista.appendChild(li);
+  });
+  // sugere a data mais recente; o usuário escolhe a de despacho
+  const datas = selecionadas.map((c) => c.data_carga).filter(Boolean).sort();
+  document.getElementById('agruparData').value = datas.length ? datas[datas.length - 1] : '';
+  document.getElementById('agruparErro').classList.add('d-none');
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('modalAgruparCargas')).show();
+}
+
+async function confirmarAgrupar() {
+  const btn = document.getElementById('btnConfirmarAgrupar');
+  const erroEl = document.getElementById('agruparErro');
+  const dataCarga = document.getElementById('agruparData').value;
+  erroEl.classList.add('d-none');
+  if (!dataCarga) {
+    erroEl.textContent = 'Informe a data do carregamento agrupado.';
+    erroEl.classList.remove('d-none');
+    return;
+  }
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Agrupando...';
+  try {
+    const resp = await fetch('api/agrupar-cargas/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCookie('csrftoken') },
+      body: JSON.stringify({ ids: [..._selecionadasAgrupar.keys()], data_carga: dataCarga }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.erro || 'Não foi possível agrupar.');
+
+    bootstrap.Modal.getInstance(document.getElementById('modalAgruparCargas'))?.hide();
+    await carregarCargasKanban();
+    const novo = document.querySelector(`.card-kanban[data-id="${data.id}"]`);
+    if (novo) {
+      novo.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      novo.classList.add('ck-selecionado');
+      setTimeout(() => novo.classList.remove('ck-selecionado'), 2500);
+    }
+    if (window.Swal) Swal.fire({ icon: 'success', title: 'Agrupado', text: data.mensagem, timer: 2500, showConfirmButton: false });
+  } catch (err) {
+    erroEl.textContent = err.message;
+    erroEl.classList.remove('d-none');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Agrupar';
+  }
+}
+
 function escapeHtml(value) {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -368,6 +450,32 @@ export function createKanbanCard(carga) {
   title.title = `#${carga.id} — ${carga.carga}`;
   title.textContent = `#${carga.id} — ${carga.carga}`;
 
+  // seleção para agrupar (em bipagem ou despachado não agrupa)
+  const titleWrap = document.createElement('div');
+  titleWrap.className = 'ck-title-wrap';
+  if (stage !== 'despachado' && stage !== 'bipagem') {
+    const sel = document.createElement('input');
+    sel.type = 'checkbox';
+    sel.className = 'form-check-input ck-sel';
+    sel.title = 'Selecionar para agrupar';
+    sel.checked = _selecionadasAgrupar.has(carga.id);
+    card.classList.toggle('ck-selecionado', sel.checked);
+    sel.addEventListener('click', (e) => e.stopPropagation());
+    sel.addEventListener('change', () => {
+      if (sel.checked) {
+        _selecionadasAgrupar.set(carga.id, {
+          id: carga.id, carga: carga.carga, cliente: carga.cliente, data_carga: carga.data_carga,
+        });
+      } else {
+        _selecionadasAgrupar.delete(carga.id);
+      }
+      card.classList.toggle('ck-selecionado', sel.checked);
+      atualizarBotaoAgrupar();
+    });
+    titleWrap.appendChild(sel);
+  }
+  titleWrap.appendChild(title);
+
   const deleteBtn = document.createElement('button');
   deleteBtn.className = 'btn btn-sm btn-outline-danger py-0 px-1 flex-shrink-0';
   deleteBtn.title = 'Excluir carregamento';
@@ -386,7 +494,7 @@ export function createKanbanCard(carga) {
     }
   });
 
-  header.appendChild(title);
+  header.appendChild(titleWrap);
   header.appendChild(deleteBtn);
 
   // ── Body ─────────────────────────────────────────────
@@ -485,6 +593,15 @@ export function createKanbanCard(carga) {
 
   body.appendChild(infoRow);
   body.appendChild(clienteDiv);
+  if (Array.isArray(carga.agrupa) && carga.agrupa.length) {
+    const agrupaDiv = document.createElement('div');
+    agrupaDiv.className = 'ck-agrupa';
+    const texto = carga.agrupa.map((o) => `${o.carga} (${formatarData(o.data_carga)})`).join(' · ');
+    agrupaDiv.title = `Agrupa: ${texto}`;
+    agrupaDiv.innerHTML = '<i class="fas fa-object-group me-1"></i>';
+    agrupaDiv.appendChild(document.createTextNode(`Agrupa: ${texto}`));
+    body.appendChild(agrupaDiv);
+  }
   body.appendChild(carretasDiv);
   body.appendChild(alertsDiv);
   body.appendChild(footer);
@@ -621,6 +738,10 @@ export async function carregarCargasKanban() {
     if (!resp.ok) throw new Error('Erro ao buscar cargas');
     const cargas = await resp.json();
 
+    // seleção para agrupar não sobrevive ao recarregar (ids podem ter sumido)
+    _selecionadasAgrupar.clear();
+    atualizarBotaoAgrupar();
+
     // limpar colunas
     [colPlanej, colVerif, colBip, colDesp].forEach(col => col.innerHTML = '');
 
@@ -690,6 +811,8 @@ document.addEventListener('DOMContentLoaded', () => {
   wireModalAlterarPacote();
   carregarCargasKanban();
   document.getElementById('btnRefreshKanban')?.addEventListener('click', carregarCargasKanban);
+  document.getElementById('btnAgruparCargas')?.addEventListener('click', abrirModalAgrupar);
+  document.getElementById('btnConfirmarAgrupar')?.addEventListener('click', confirmarAgrupar);
 });
 
 window.addEventListener('expedicao:carretas-reprocessadas', (event) => {

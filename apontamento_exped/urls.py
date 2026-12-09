@@ -20,6 +20,7 @@ urlpatterns = [
     path('api/clientes_disponiveis/', views.clientes, name='clientes'),
     path('api/criar-caixa/', views.criar_caixa, name='criar_caixa'),
     path('api/buscar-cargas/', views.buscar_cargas, name='buscar_cargas'),
+    path('api/agrupar-cargas/', views.agrupar_cargas_view, name='agrupar_cargas'),
     path('api/excluir-carga/<int:id>/', views.excluir_carga, name='excluir_carga'),
     path('api/pacotes/deletar/<int:id>/', views.deletar_pacote, name='deletar_pacote'),
     path('api/pacotes/itens/<int:item_id>/deletar/', views.deletar_item_pacote, name='deletar_item_pacote'),

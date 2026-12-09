@@ -67,6 +67,15 @@ class AvancoEstagioError(Exception):
     pass
 
 
+def _propagar_despacho_agrupados(carga):
+    """Os originais acompanham o despacho do agrupado (a linha do tempo da
+    tela de cargas procura a expedição pela data/cliente de cada um)."""
+    if carga.stage == 'despachado':
+        Carga.objects.filter(agrupada_em=carga).update(
+            stage='despachado', data_despachado=carga.data_despachado
+        )
+
+
 def avancar_stage_carga(carga):
     """Avanca a carga pro proximo estagio (planejamento -> verificacao -> despachado).
 
@@ -74,6 +83,9 @@ def avancar_stage_carga(carga):
     informados. Levanta AvancoEstagioError quando nao pode avancar.
     """
     stage_atual = carga.stage
+
+    if carga.agrupada_em_id:
+        raise AvancoEstagioError(f'Este carregamento foi agrupado no #{carga.agrupada_em_id}.')
 
     if stage_atual == 'planejamento':
         carga.stage = 'verificacao'
@@ -98,6 +110,8 @@ def avancar_stage_carga(carga):
 
     carga.save()
 
+    _propagar_despacho_agrupados(carga)
+
     return {
         'mensagem': 'Estágio alterado com sucesso!',
         'stage_antigo': stage_atual,
@@ -115,6 +129,7 @@ def listar_cargas_ativas():
     corte_despachado = timezone.now() - timedelta(days=30)
     cargas = list(
         Carga.objects
+        .filter(agrupada_em__isnull=True)
         .exclude(
             Q(stage='despachado') & (
                 Q(data_despachado__lt=corte_despachado) |
@@ -128,6 +143,15 @@ def listar_cargas_ativas():
         return []
 
     carga_ids = [c['id'] for c in cargas]
+
+    # 1 query: carregamentos originais de cada agrupado
+    agrupa_map = defaultdict(list)
+    for r in (Carga.objects.filter(agrupada_em_id__in=carga_ids)
+              .order_by('data_carga', 'id')
+              .values('agrupada_em_id', 'id', 'carga', 'data_carga')):
+        agrupa_map[r['agrupada_em_id']].append(
+            {'id': r['id'], 'carga': r['carga'], 'data_carga': r['data_carga']}
+        )
 
     # 1 query: total de pacotes por carga
     total_pacotes_map = {
@@ -217,6 +241,7 @@ def listar_cargas_ativas():
         carga['total_pendente'] = pendente
         carga['total_pacotes'] = total_pac
         carga['total_bipados'] = bipados_map.get(cid, 0)
+        carga['agrupa'] = agrupa_map.get(cid, [])
 
         # Badge de fornecedores pendentes
         if carga['stage'] == 'verificacao':
@@ -417,6 +442,103 @@ def excluir_foto_pacote(imagem):
     """Remove uma ImagemPacote (arquivo + registro)."""
     imagem.arquivo.delete(save=False)
     imagem.delete()
+
+
+class AgruparCargasError(Exception):
+    pass
+
+
+_ORDEM_STAGE = {'planejamento': 0, 'apontamento': 0, 'verificacao': 1, 'bipagem': 2, 'despachado': 3}
+
+
+def agrupar_cargas(carga_ids, data_carga, profile=None):
+    """Junta carregamentos do mesmo cliente num carregamento novo.
+
+    Carretas (com as pendências), pacotes (com itens e fotos) e fornecedores
+    passam para o agrupado; os originais ficam guardados com agrupada_em
+    apontando para ele e somem do kanban/app. Não tem desagrupar.
+    O agrupado fica na etapa mais atrasada entre os selecionados.
+    """
+    ids = sorted({int(i) for i in carga_ids})
+    if len(ids) < 2:
+        raise AgruparCargasError('Selecione pelo menos 2 carregamentos para agrupar.')
+    if not data_carga:
+        raise AgruparCargasError('Informe a data do carregamento agrupado.')
+
+    with transaction.atomic():
+        cargas = list(Carga.objects.select_for_update().filter(id__in=ids).order_by('data_carga', 'id'))
+        if len(cargas) != len(ids):
+            raise AgruparCargasError('Algum carregamento selecionado não existe mais. Atualize a tela.')
+
+        ja_agrupadas = [c.id for c in cargas if c.agrupada_em_id]
+        if ja_agrupadas:
+            raise AgruparCargasError(f'Carregamento(s) já agrupado(s): {", ".join(f"#{i}" for i in ja_agrupadas)}.')
+
+        despachadas = [c.id for c in cargas if c.stage in ('bipagem', 'despachado')]
+        if despachadas:
+            raise AgruparCargasError(
+                f'Não dá para agrupar carregamento em bipagem ou despachado: {", ".join(f"#{i}" for i in despachadas)}.'
+            )
+
+        clientes = {(c.cliente or '').strip().upper() for c in cargas}
+        if len(clientes) != 1:
+            raise AgruparCargasError('Só é possível agrupar carregamentos do mesmo cliente.')
+
+        cliente = cargas[0].cliente
+        stage = min((c.stage for c in cargas), key=lambda st: _ORDEM_STAGE.get(st, 0))
+        if stage == 'apontamento':
+            stage = 'planejamento'
+        agora = timezone.now()
+        obs = '\n'.join(f'[{c.carga}] {c.obs_pacote.strip()}' for c in cargas if (c.obs_pacote or '').strip())
+
+        agrupado = Carga.objects.create(
+            nome=f"AGRUPADO_{cliente}_{str(data_carga).replace('-', '')}_{localtime(agora).strftime('%H%M%S')}"[:100],
+            carga=' + '.join(c.carga for c in cargas)[:100],
+            data_carga=data_carga,
+            cliente=cliente,
+            obs_pacote=obs,
+            stage=stage,
+            responsavel_criacao=profile,
+        )
+
+        for c in cargas:
+            # se o selecionado já era um agrupado, a origem continua sendo a carga original
+            CarretaCarga.objects.filter(carga=c, carga_origem__isnull=True).update(carga_origem=c)
+            CarretaCarga.objects.filter(carga=c).update(carga=agrupado)
+
+        # pacotes: mesmo nome vindo de carregamentos diferentes ganha o nome da carga
+        nomes = Counter(Pacote.objects.filter(carga__in=cargas).values_list('nome', flat=True))
+        for pacote in Pacote.objects.filter(carga__in=cargas).select_related('carga'):
+            if nomes[pacote.nome] > 1:
+                pacote.nome = f'{pacote.nome} ({pacote.carga.carga})'[:100]
+            pacote.carga = agrupado
+            pacote.save(update_fields=['nome', 'carga'])
+
+        # fornecedores: um por (tipo, código); fica o que estiver preenchido
+        fornecedores = {}
+        for f in FornecedorItemCarga.objects.filter(carga__in=cargas).order_by('id'):
+            chave = (f.tipo, f.codigo)
+            if (f.fornecedor or '').strip() or chave not in fornecedores:
+                fornecedores[chave] = f.fornecedor
+        FornecedorItemCarga.objects.filter(carga__in=cargas).delete()
+        FornecedorItemCarga.objects.bulk_create([
+            FornecedorItemCarga(carga=agrupado, tipo=tipo, codigo=codigo, fornecedor=fornecedor)
+            for (tipo, codigo), fornecedor in fornecedores.items()
+        ])
+
+        # Selecionado que já era um agrupado vira casca vazia: os originais dele
+        # passam para o novo e a casca é apagada (não aparece duplicado na origem).
+        cascas = set(
+            Carga.objects.filter(agrupada_em__in=cargas).values_list('agrupada_em_id', flat=True)
+        )
+        Carga.objects.filter(agrupada_em__in=cargas).update(agrupada_em=agrupado)
+        Carga.objects.filter(id__in=[i for i in ids if i not in cascas]).update(
+            agrupada_em=agrupado, data_agrupamento=agora
+        )
+        if cascas:
+            Carga.objects.filter(id__in=cascas).delete()
+
+    return agrupado
 
 
 def excluir_carga_service(carga):
@@ -686,6 +808,8 @@ def verificar_avanco_stage(carga):
 def avancar_stage_service(carga):
     """Leva a carga pra próxima etapa. Levanta PacoteValidationError se
     alguma regra de verificar_avanco_stage bloquear."""
+    if carga.agrupada_em_id:
+        raise PacoteValidationError(f'Este carregamento foi agrupado no #{carga.agrupada_em_id}.')
     requisitos = verificar_avanco_stage(carga)
     if requisitos['proximo_stage'] is None:
         raise PacoteValidationError('Estágio atual inválido para avanço automático.')
@@ -697,6 +821,7 @@ def avancar_stage_service(carga):
     if carga.stage == 'despachado':
         carga.data_despachado = timezone.now()
     carga.save()
+    _propagar_despacho_agrupados(carga)
 
     return {
         'mensagem': 'Estágio alterado com sucesso!',
@@ -856,6 +981,7 @@ def bipar_pacote_service(carga, codigo, profile=None, data_bipagem=None):
             stage='despachado', data_despachado=timezone.now(),
         )
         carga.refresh_from_db(fields=['stage', 'data_despachado'])
+        _propagar_despacho_agrupados(carga)
 
     return {
         'resultado': 'ok' if criado else 'duplicado',
