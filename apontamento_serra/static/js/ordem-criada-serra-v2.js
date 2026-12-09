@@ -112,8 +112,8 @@ export const loadOrdens = (container, page = 1, limit = 10, filtros = {}) => {
                                 <button class="btn btn-danger btn-sm btn-interromper me-2" title="Interromper">
                                     <i class="fa fa-stop"></i>
                                 </button>
-                                <button class="btn btn-success btn-sm btn-finalizar" title="Finalizar e ir para a inspeção">
-                                    <i class="bi bi-clipboard-check"></i> Ir para inspeção
+                                <button class="btn btn-success btn-sm btn-finalizar" title="Finalizar">
+                                    <i class="fa fa-check"></i>
                                 </button>
                                 <button class="btn btn-primary btn-sm btn-duplicar" title="Duplicar Ordem">
                                     <i class="fa fa-clone"></i>
@@ -417,8 +417,8 @@ export function carregarOrdensIniciadas(container, filtros={}) {
                             <button class="btn btn-warning btn-sm btn-interromper m-2" title="Interromper">
                                 <i class="fa fa-stop"></i>
                             </button>
-                            <button class="btn btn-success btn-sm btn-finalizar m-2" title="Finalizar e ir para a inspeção">
-                                <i class="bi bi-clipboard-check"></i> Ir para inspeção
+                            <button class="btn btn-success btn-sm btn-finalizar m-2" title="Finalizar">
+                                <i class="fa fa-check"></i>
                             </button>
                         </div>
                     `;
@@ -2104,29 +2104,13 @@ function mostrarModalFinalizar(ordemId, grupoMaquina) {
                 });
             };
 
-            // Inspeção obrigatória: abre o modal de inspeção assim que o de
-            // finalizar fechar; o "iniciar restante" vem depois da inspeção.
-            const inspecoes = Array.isArray(data.inspecoes) ? data.inspecoes : [];
-            if (inspecoes.length && typeof window.iniciarInspecaoOperadorSerraUsinagem === 'function') {
-                Swal.close();
-                const modalFinalizarEl = document.getElementById('modalFinalizar');
-                const abrirInspecao = () => window.iniciarInspecaoOperadorSerraUsinagem(inspecoes, {
-                    aoConcluir: mostrarPromptIniciarRestante,
-                });
-                if (modalFinalizarEl && modalFinalizarEl.classList.contains('show')) {
-                    modalFinalizarEl.addEventListener('hidden.bs.modal', abrirInspecao, { once: true });
-                } else {
-                    abrirInspecao();
-                }
-            } else {
-                Swal.fire({
-                    icon: 'success',
-                    title: 'Sucesso',
-                    text: mensagemParcial,
-                }).then(() => {
-                    mostrarPromptIniciarRestante();
-                });
-            }
+            Swal.fire({
+                icon: 'success',
+                title: 'Sucesso',
+                text: mensagemParcial,
+            }).then(() => {
+                mostrarPromptIniciarRestante();
+            });
             
             const containerIniciado = document.querySelector('.containerProcesso');
             carregarOrdensIniciadas(containerIniciado);
