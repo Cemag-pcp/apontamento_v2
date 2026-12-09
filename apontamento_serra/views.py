@@ -19,7 +19,6 @@ from .utils import hora_operacao_maquina, hora_parada_maquina, formatar_timedelt
 from core.utils import notificar_ordem
 from core.permissoes import tem_subacesso
 from inspecao.models import Inspecao
-from inspecao.views.serra_usinagem import contexto_inspecao_operador, inspecoes_pendentes_operador
 
 # Sub-acesso da tela /serra/ (ver core/permissoes.py e a migracao de sub-acessos)
 SUBACESSO_PLANEJAR = 'serra#planejar'
@@ -96,9 +95,7 @@ def planejamento(request):
                                                                     'operadores':operadores,
                                                                     'motivos_maquina_parada':motivos_maquina_parada,
                                                                     'motivos_exclusao': motivos_exclusao,
-                                                                    'pode_planejar': tem_subacesso(request.user, SUBACESSO_PLANEJAR),
-                                                                    # Inspeção obrigatória ao finalizar (modal de inspeção no apontamento)
-                                                                    **contexto_inspecao_operador(request, 'serra')})
+                                                                    'pode_planejar': tem_subacesso(request.user, SUBACESSO_PLANEJAR)})
 
 @login_required
 def get_pecas_ordem(request, pk_ordem, name_maquina):
@@ -242,7 +239,6 @@ def atualizar_status_ordem(request):
                         ordem.propriedade.save()
 
                     pecas_restantes = []
-                    inspecoes_lote_final = []
                     for peca in pecas_geral:
                         peca_id = peca.get('peca')
                         planejada = peca.get('planejadas')
@@ -285,10 +281,8 @@ def atualizar_status_ordem(request):
                                 nova_ordem = criar_ordem_usinagem(dados_usinagem) 
 
                         # já criada no início da ordem: não duplica
-                        inspecao_peca = Inspecao.objects.filter(pecas_ordem_serra=peca_obj).first()
-                        if not inspecao_peca:
-                            inspecao_peca = Inspecao.objects.create(pecas_ordem_serra=peca_obj)
-                        inspecoes_lote_final.append(inspecao_peca)
+                        if not Inspecao.objects.filter(pecas_ordem_serra=peca_obj).exists():
+                            Inspecao.objects.create(pecas_ordem_serra=peca_obj)
 
                     nova_ordem = None
                     if finalizar_parcial and pecas_restantes:
@@ -342,10 +336,6 @@ def atualizar_status_ordem(request):
                     'maquina_id': ordem.maquina.id if ordem.maquina else None,
                 }
 
-
-                if status == 'finalizada':
-                    # Inspeções que o operador faz logo após finalizar (obrigatórias)
-                    response_payload['inspecoes'] = inspecoes_pendentes_operador(inspecoes_lote_final)
 
                 if status == 'finalizada' and 'nova_ordem' in locals() and nova_ordem:
                     response_payload['nova_ordem_id'] = nova_ordem.id
