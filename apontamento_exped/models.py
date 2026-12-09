@@ -15,6 +15,14 @@ class Carga(models.Model):
     data_despachado = models.DateTimeField(null=True, blank=True)
     status = models.CharField(max_length=50, choices=[('pendente', 'Pendente'), ('ok', 'Confirmado'), ('erro', 'Erro identificado')], default='pendente')
 
+    # Agrupamento: carregamentos do mesmo cliente juntados num só para despachar
+    # juntos. O original fica guardado (fora do kanban) apontando para o agrupado;
+    # carretas, pacotes e fornecedores passam para o agrupado.
+    agrupada_em = models.ForeignKey(
+        'self', on_delete=models.CASCADE, null=True, blank=True, related_name='agrupados'
+    )
+    data_agrupamento = models.DateTimeField(null=True, blank=True)
+
     def __str__(self):
         return self.nome
 
@@ -23,6 +31,10 @@ class CarretaCarga(models.Model):
     carreta = models.CharField(max_length=100)  # Ex: VM1234
     quantidade = models.PositiveIntegerField()
     cor = models.CharField(max_length=50)  # Ex: vermelho, azul, etc.
+    # Carregamento de onde a carreta veio quando foi agrupada (rastreabilidade)
+    carga_origem = models.ForeignKey(
+        Carga, on_delete=models.SET_NULL, null=True, blank=True, related_name='carretas_origem'
+    )
 
     def __str__(self):
         return f"{self.recurso} - {self.quantidade}"
