@@ -2,81 +2,114 @@
 
 {% load static %}
 
-{% block title %} <title>Inspeção Montagem</title> {% endblock %}
+{% block title %} <title>Peças inspecionadas · Montagem</title> {% endblock %}
 
 {% block links %}
     <link rel="stylesheet" href="/static/css/inspecao.css">
-    <link rel="stylesheet" href="/static/css/select2.css">
+    <style>
+        #tabela-pecas td, #tabela-pecas th { vertical-align: middle; }
+        #tabela-pecas th.ordenavel { cursor: pointer; user-select: none; white-space: nowrap; }
+        #tabela-pecas .badge-celula { font-weight: 500; }
+        #barra-selecao { position: sticky; bottom: 0; z-index: 5; }
+        .form-switch .form-check-input { width: 2.4em; height: 1.25em; cursor: pointer; }
+    </style>
 {% endblock %}
 
 {% block content %}
-<div class="d-flex justify-content-between align-items-baseline">
-    <h2 class="my-4">Conjuntos Inspecionados Montagem</h2>
-    <button class="btn btn-primary" id="btn-abrir-modal-adicionar">Adicionar Conjunto</button>
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 my-4">
+    <div>
+        <h2 class="mb-1">Peças inspecionadas · Montagem</h2>
+        <div class="text-muted small">
+            Ao finalizar na montagem, a peça gera inspeção se o código estiver <b>na lista</b>
+            ou se a célula for {% for c in celulas_sempre %}<b>{{ c }}</b>{% if not forloop.last %}{% if forloop.revcounter == 2 %} ou {% else %}, {% endif %}{% endif %}{% endfor %}
+            (essas inspecionam qualquer peça). Alterar a lista vale para as próximas finalizações.
+        </div>
+    </div>
+    <button class="btn btn-primary" id="btn-adicionar-codigo"><i class="bi bi-plus-lg"></i> Adicionar peça</button>
 </div>
 
 <!-- Filtros -->
-<div class="card mb-4">
-    <div class="card-body">
-        <form id="form-filtro">
-            <div class="row">
-                <div class="col-md-4">
-                    <label for="filtro-codigo" class="form-label">Código</label>
-                    <input type="text" class="form-control" id="filtro-codigo" placeholder="Filtrar por código">
-                </div>
-                <div class="col-md-4">
-                    <label for="filtro-descricao" class="form-label">Descrição</label>
-                    <input type="text" class="form-control" id="filtro-descricao" placeholder="Filtrar por descrição">
-                </div>
-                <div class="col-md-4 d-flex align-items-end">
-                    <button type="button" class="btn btn-primary me-2" id="btn-filtrar">Filtrar</button>
-                    <button type="button" class="btn btn-secondary" id="btn-limpar-filtros">Limpar</button>
-                </div>
+<div class="card mb-3">
+    <div class="card-body py-2">
+        <div class="row g-2 align-items-end">
+            <div class="col-md-5">
+                <label for="filtro-pesquisa" class="form-label small mb-1">Código ou descrição</label>
+                <input type="search" class="form-control form-control-sm" id="filtro-pesquisa" placeholder="Pesquisar...">
             </div>
-        </form>
+            <div class="col-md-3">
+                <label for="filtro-celula" class="form-label small mb-1">Célula</label>
+                <select class="form-select form-select-sm" id="filtro-celula">
+                    <option value="">Todas</option>
+                </select>
+            </div>
+            <div class="col-md-4">
+                <label for="filtro-situacao" class="form-label small mb-1">Situação</label>
+                <select class="form-select form-select-sm" id="filtro-situacao">
+                    <option value="">Todas</option>
+                    <option value="gera">Gera inspeção</option>
+                    <option value="nao">Não gera inspeção</option>
+                    <option value="parcial">Parcial (só em algumas células)</option>
+                    <option value="lista">Na lista</option>
+                    <option value="fora_lista">Fora da lista</option>
+                    <option value="fora_cadastro">Na lista, sem célula no cadastro</option>
+                </select>
+            </div>
+        </div>
     </div>
 </div>
 
-<table class="table" id="tabela-conjuntos">
-    <thead>
-        <tr>
-            <th>Código</th>
-            <th>Descrição</th>
-            <th>Remover</th>
-        </tr>
-    </thead>
-    <tbody>
-        {% for conjunto in conjuntos %}
-        <tr>
-            <td>{{ conjunto.codigo }}</td>
-            <td>{{ conjunto.descricao }}</td>
-            <td>
-                <div class="dropdown">
-                    <button class="btn btn-danger dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
-                      Remover
-                    </button>
-                    <ul class="dropdown-menu">
-                      <li><button class="dropdown-item abrir-modal-remover" type="button">Remover</button></li>
-                    </ul>
-                </div>
-            </td>
-        </tr>
-        {% endfor %}
-    </tbody>
-</table>
+<div class="small text-muted mb-2" id="contador-linhas"></div>
 
-<!-- Paginação aqui -->
-<nav aria-label="Navegação da tabela">
-    <ul class="pagination" id="pagination">
-    </ul>
+<div class="table-responsive">
+    <table class="table table-sm table-hover align-middle" id="tabela-pecas">
+        <thead class="table-light">
+            <tr>
+                <th style="width: 32px;"><input class="form-check-input" type="checkbox" id="selecionar-todos" title="Selecionar os da página"></th>
+                <th class="ordenavel" data-ordem="codigo">Código <i class="bi"></i></th>
+                <th class="ordenavel" data-ordem="descricao">Descrição <i class="bi"></i></th>
+                <th>Célula</th>
+                <th>Gera inspeção</th>
+                <th class="text-center">Na lista</th>
+            </tr>
+        </thead>
+        <tbody id="corpo-tabela">
+            <tr><td colspan="6" class="text-center text-muted py-4"><span class="spinner-border spinner-border-sm me-2"></span>Carregando...</td></tr>
+        </tbody>
+    </table>
+</div>
+
+<nav aria-label="Paginação">
+    <ul class="pagination pagination-sm flex-wrap" id="paginacao"></ul>
 </nav>
 
-{% include 'modal_inspecao/modal_inspecao_conjuntos_inspecionados.html' %}
+<div id="barra-selecao" class="card shadow d-none mb-3">
+    <div class="card-body py-2 d-flex flex-wrap align-items-center gap-2">
+        <span class="fw-bold" id="qtd-selecionados"></span>
+        <button class="btn btn-sm btn-success" id="btn-incluir-selecionados"><i class="bi bi-check2-circle"></i> Incluir na inspeção</button>
+        <button class="btn btn-sm btn-outline-danger" id="btn-retirar-selecionados"><i class="bi bi-x-circle"></i> Retirar da inspeção</button>
+        <button class="btn btn-sm btn-link" id="btn-limpar-selecao">Limpar seleção</button>
+    </div>
+</div>
 
+<!-- Modal adicionar código: busca nos cadastros, sem texto livre -->
+<div class="modal fade" id="modal-adicionar-codigo" tabindex="-1" aria-labelledby="modal-adicionar-codigo-titulo" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="modal-adicionar-codigo-titulo">Adicionar peça à inspeção</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <label for="busca-codigo" class="form-label">Buscar por código ou descrição</label>
+                <input type="search" class="form-control" id="busca-codigo" placeholder="Ex.: 011290 ou fueiro dianteiro" autocomplete="off">
+                <div class="form-text mb-2">Procura no cadastro de Carretas explodidas e nas peças já apontadas na montagem.</div>
+                <div id="resultados-busca" class="list-group"></div>
+            </div>
+        </div>
+    </div>
+</div>
 {% endblock %}
 
 {% block scripts %}
-<script src="{% static 'js/montagem/conjuntos_inspecionados/conjunto-inspecionar.js' %}"></script>
-<script src="{% static 'js/montagem/conjuntos_inspecionados/filtro_paginacao.js' %}"></script>
-
+<script src="{% static 'js/montagem/conjuntos_inspecionados/pecas-inspecao.js' %}"></script>
 {% endblock %}

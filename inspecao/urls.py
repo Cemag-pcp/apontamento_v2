@@ -19,6 +19,9 @@ urlpatterns = [
     path('api/indicadores-inspetores/', indicadores.api_indicadores_inspetores, name='api-indicadores-inspetores'),
     path('api/conjuntos-inspecionados/<str:codigo>/', montagem.add_remove_conjuntos_inspecionados, name='remover_conjunto'),
     path('api/conjuntos-inspecionados/', montagem.add_remove_conjuntos_inspecionados, name='adicionar_conjunto'),
+    path('api/montagem/pecas-inspecao/', montagem.api_pecas_inspecao_montagem, name='api-pecas-inspecao-montagem'),
+    path('api/montagem/pecas-inspecao/buscar/', montagem.api_buscar_pecas_inspecao_montagem, name='api-buscar-pecas-inspecao-montagem'),
+    path('api/montagem/pecas-inspecao/alterar/', montagem.api_alterar_pecas_inspecao_montagem, name='api-alterar-pecas-inspecao-montagem'),
     path('api/cadastro-pecas-estanqueidade/<str:codigo>/', estanqueidade.crud_pecas_estanqueidade, name='cadastro-pecas-estanqueidade-editar-remover'),
     path('api/cadastro-pecas-estanqueidade/', estanqueidade.crud_pecas_estanqueidade, name='cadastro-pecas-estanqueidade-criar'),
 
