@@ -204,7 +204,7 @@ def atualizar_status_ordem(request):
                     # em tempo real. Uma por peça da ordem; a finalização reaproveita.
                     for peca_ordem in PecasOrdem.objects.filter(ordem=ordem):
                         if not Inspecao.objects.filter(pecas_ordem_serra=peca_ordem).exists():
-                            Inspecao.objects.create(pecas_ordem_serra=peca_ordem)
+                            Inspecao.objects.create(pecas_ordem_serra=peca_ordem, maquina=ordem.maquina)
 
                 elif status == 'finalizada':
                     tamanho_vara = body.get('tamanho_vara')
@@ -282,7 +282,7 @@ def atualizar_status_ordem(request):
 
                         # já criada no início da ordem: não duplica
                         if not Inspecao.objects.filter(pecas_ordem_serra=peca_obj).exists():
-                            Inspecao.objects.create(pecas_ordem_serra=peca_obj)
+                            Inspecao.objects.create(pecas_ordem_serra=peca_obj, maquina=ordem.maquina)
 
                     nova_ordem = None
                     if finalizar_parcial and pecas_restantes:

@@ -239,7 +239,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
         section.innerHTML = `
             <div id="sectionMedicao${typeName}">
-                <label class="form-label">Medidas especificadas em desenho t&eacute;cnico - (<span class="fw-bold">${typeName}</span>)</label>
+                <label class="form-label">Medidas especificadas em desenho t&eacute;cnico - (<span class="fw-bold">${typeName === 'Furacao' ? 'Furação' : typeName}</span>)</label>
                 <div class="table-responsive">
                     <table class="table table-bordered inspection-table" style="width: 730px;">
                         <thead class="table-light">

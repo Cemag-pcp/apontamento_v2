@@ -38,7 +38,35 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 });
 
-// Abre o modal de inspeção já preenchido. dados: {id, peca, maquina, qtd, em_producao}
+// Processo da inspeção (vem do servidor): serra, usinagem ou furacao
+const PROCESSOS_INSPECAO_SERRA_USINAGEM = {
+    serra: { rotulo: 'Serra', classe: 'bg-secondary' },
+    usinagem: { rotulo: 'Usinagem', classe: 'bg-primary' },
+    furacao: { rotulo: 'Furação', classe: 'bg-warning text-dark' },
+};
+
+function badgeProcessoSerraUsinagem(tipo) {
+    const processo = PROCESSOS_INSPECAO_SERRA_USINAGEM[tipo];
+    if (!processo) return '';
+    return `<span class="badge ${processo.classe}" title="Processo da inspeção">${processo.rotulo}</span>`;
+}
+
+// Marca o tipo de inspeção do processo e trava todos os checkboxes: o
+// inspetor não escolhe o tipo. Tipo já medido numa execução anterior
+// continua marcado (veio do preencherLinhasMedicao).
+function travarTipoInspecaoSerraUsinagem(tipo) {
+    if (!PROCESSOS_INSPECAO_SERRA_USINAGEM[tipo]) return;
+    document.querySelectorAll('#inspectionModal .inspection-checkbox').forEach((checkbox) => {
+        const tipoCheckbox = checkbox.id.replace('checkbox-inspecao-', '');
+        if (tipoCheckbox === tipo && !checkbox.checked) {
+            checkbox.checked = true;
+            checkbox.dispatchEvent(new Event('change'));
+        }
+        checkbox.disabled = true;
+    });
+}
+
+// Abre o modal de inspeção já preenchido. dados: {id, peca, maquina, qtd, em_producao, tipo_inspecao}
 // Usado pelos cards da tela de inspeção e pelo apontamento (inspeção do operador).
 function abrirModalInspecaoSerraUsinagem(dados) {
     // Remover itens anteriores e resetar o modal
@@ -112,6 +140,7 @@ function abrirModalInspecaoSerraUsinagem(dados) {
             const inspecaoTotal = document.getElementById('inspecao_total');
             inspecaoTotal.value = data.dados.inspecao_completa ? "Sim" : "Não";
         }
+        travarTipoInspecaoSerraUsinagem(dados.tipo_inspecao);
         // Só agora mostrar o modal
         bootstrap.Modal.getOrCreateInstance(modalInspecao).show();
         return true;

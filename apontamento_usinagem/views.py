@@ -503,6 +503,7 @@ def atualizar_status_ordem(request):
 
                 # Obtém a ordem
                 ordem = Ordem.objects.get(pk=ordem_id)
+                status_anterior = ordem.status_atual
 
                 # Trava: não inicia uma ordem nova se a mesma peça está numa
                 # ordem interrompida; a tela pergunta se reinicia aquela.
@@ -557,9 +558,20 @@ def atualizar_status_ordem(request):
 
                     # Inspeção já no início (como na estamparia): o inspetor acompanha
                     # em tempo real. Fica na peça base da ordem até a finalização.
+                    # Uma por processo: vindo de "próximo processo" (ex.: torno ->
+                    # furadeira) abre outra; reinício após interrupção reaproveita.
                     peca_inicial = PecasOrdem.objects.filter(ordem=ordem).order_by('id').first()
-                    if peca_inicial and not Inspecao.objects.filter(pecas_ordem_usinagem=peca_inicial).exists():
-                        Inspecao.objects.create(pecas_ordem_usinagem=peca_inicial)
+                    if peca_inicial:
+                        inspecao_atual = (
+                            Inspecao.objects.filter(pecas_ordem_usinagem__ordem=ordem)
+                            .order_by('-id').first()
+                        )
+                        if inspecao_atual is None or status_anterior == 'agua_prox_proc':
+                            Inspecao.objects.create(pecas_ordem_usinagem=peca_inicial, maquina=ordem.maquina)
+                        elif inspecao_atual.maquina_id is None:
+                            # aberta antes de a inspeção guardar a máquina
+                            inspecao_atual.maquina = ordem.maquina
+                            inspecao_atual.save(update_fields=['maquina'])
 
                 elif status == 'finalizada':
                     operador_final = int(body.get('operador_final'))
@@ -584,14 +596,21 @@ def atualizar_status_ordem(request):
 
                     peca.save()
 
-                    # A inspeção aberta no início passa para o lote produzido (com o que o
-                    # inspetor já mediu); sem ela, cria como antes.
-                    inspecao_inicial = Inspecao.objects.filter(pecas_ordem_usinagem=peca).first()
+                    # A inspeção aberta no início do processo atual (a mais recente da
+                    # peça base) passa para o lote produzido, com o que o inspetor já
+                    # mediu; as de processos anteriores ficam onde estão. Sem ela, cria.
+                    inspecao_inicial = (
+                        Inspecao.objects.filter(pecas_ordem_usinagem=peca).order_by('-id').first()
+                    )
                     if inspecao_inicial:
                         inspecao_inicial.pecas_ordem_usinagem = peca_obj
-                        inspecao_inicial.save(update_fields=['pecas_ordem_usinagem'])
+                        campos = ['pecas_ordem_usinagem']
+                        if inspecao_inicial.maquina_id is None:
+                            inspecao_inicial.maquina = ordem.maquina
+                            campos.append('maquina')
+                        inspecao_inicial.save(update_fields=campos)
                     else:
-                        Inspecao.objects.create(pecas_ordem_usinagem=peca_obj)
+                        Inspecao.objects.create(pecas_ordem_usinagem=peca_obj, maquina=ordem.maquina)
 
                     # Envio silencioso ao ERP após confirmar a transação de finalização.
                     transaction.on_commit(
