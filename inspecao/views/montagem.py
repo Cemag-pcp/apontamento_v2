@@ -1255,15 +1255,34 @@ def indicador_montagem_resumo_analise_temporal(request):
         INNER JOIN apontamento_v2.inspecao_dadosexecucaoinspecao dei ON dei.inspecao_id = i.id
         WHERE app.data >= %(data_inicio)s AND app.data < %(data_fim)s
         GROUP BY EXTRACT(YEAR FROM app.data), EXTRACT(MONTH FROM app.data)
+    ),
+    -- peças que geraram inspeção ao finalizar (código na lista de conjuntos
+    -- inspecionados ou célula que sempre inspeciona): base do percentual
+    -- "proporcional" do quadro do topo da tela de inspeção
+    elegiveis_total AS (
+        SELECT
+            EXTRACT(YEAR FROM app.data) AS ano,
+            EXTRACT(MONTH FROM app.data) AS mes,
+            SUM(app.qtd_boa) AS total_elegivel
+        FROM apontamento_v2.apontamento_montagem_pecasordem app
+        WHERE app.qtd_boa IS NOT NULL
+            AND app.data >= %(data_inicio)s AND app.data < %(data_fim)s
+            AND EXISTS (
+                SELECT 1 FROM apontamento_v2.inspecao_inspecao i
+                WHERE i.pecas_ordem_montagem_id = app.id
+            )
+        GROUP BY EXTRACT(YEAR FROM app.data), EXTRACT(MONTH FROM app.data)
     )
     SELECT 
         p.ano,
         p.mes,
         p.total_produzido,
+        COALESCE(e.total_elegivel, 0) AS total_elegivel,
         (COALESCE(i.total_conforme, 0) - COALESCE(i.total_nao_conforme, 0)) AS total_conforme,
         COALESCE(i.total_nao_conforme, 0) AS total_nao_conforme
     FROM producao_total p
     LEFT JOIN inspecoes_total i ON p.ano = i.ano AND p.mes = i.mes
+    LEFT JOIN elegiveis_total e ON p.ano = e.ano AND p.mes = e.mes
     ORDER BY p.ano, p.mes;
     """
 
@@ -1279,7 +1298,7 @@ def indicador_montagem_resumo_analise_temporal(request):
 
     resultado = []
     for row in rows:
-        ano, mes_num, total_prod, total_conf, total_nc = row
+        ano, mes_num, total_prod, total_elegivel, total_conf, total_nc = row
         total_insp = total_nc + total_conf
         perc_insp = (total_insp / total_prod) * 100 if total_prod else 0
 
@@ -1287,6 +1306,7 @@ def indicador_montagem_resumo_analise_temporal(request):
             {
                 "Data": f"{int(ano)}-{int(mes_num):02}",
                 "N° de peças produzidas": int(total_prod or 0),
+                "N° de peças que geram inspeção": int(total_elegivel or 0),
                 "N° de inspeções": int(total_insp or 0),
                 "N° de não conformidades": int(total_nc or 0),
                 "% de inspeção": f"{perc_insp:.2f} %",
