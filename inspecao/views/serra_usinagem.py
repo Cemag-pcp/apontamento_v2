@@ -66,6 +66,25 @@ def ordem_em_producao(peca_ordem):
     return not peca_ordem.qtd_boa and peca_ordem.ordem.status_atual != "finalizada"
 
 
+def maquina_da_inspecao(inspecao, peca_ordem=None):
+    """Máquina do processo inspecionado: a guardada na inspeção ou, nas antigas,
+    a atual da ordem."""
+    if inspecao.maquina_id:
+        return inspecao.maquina
+    peca_ordem = peca_ordem or inspecao.pecas_ordem_serra or inspecao.pecas_ordem_usinagem
+    return peca_ordem.ordem.maquina if peca_ordem else None
+
+
+def inspecao_em_producao(inspecao, peca_ordem):
+    """Ordem em produção e ainda no processo desta inspeção (na usinagem a ordem
+    segue para outro processo e a inspeção do anterior deixa de estar em produção)."""
+    if not ordem_em_producao(peca_ordem):
+        return False
+    if inspecao.maquina_id and peca_ordem.ordem.maquina_id != inspecao.maquina_id:
+        return False
+    return True
+
+
 def dados_inspecao_operador_serra_usinagem(inspecao):
     """Dados para o operador abrir a inspeção no apontamento (serra/usinagem).
 
@@ -91,23 +110,23 @@ def dados_inspecao_operador_serra_usinagem(inspecao):
         "ordem_id": ordem.id,
         "ordem_numero": ordem.ordem,
         "peca": f"{pecas_ordem.peca.codigo} - {pecas_ordem.peca.descricao}",
-        "maquina": ordem.maquina.nome if ordem.maquina else "N/A",
+        "maquina": getattr(maquina_da_inspecao(inspecao, pecas_ordem), "nome", None) or "N/A",
         "qtd": qtd_referencia_inspecao(
             pecas_ordem, info_adicionais.qtd_inspecionar if info_adicionais else None
         ),
-        "em_producao": ordem_em_producao(pecas_ordem),
+        "em_producao": inspecao_em_producao(inspecao, pecas_ordem),
         "tipo_inspecao": tipo_inspecao_operador(inspecao),
     }
 
 
 def tipo_inspecao_operador(inspecao):
-    """Tipo de inspeção que o operador faz ao finalizar (checkbox marcado e
-    travado no modal): serra -> "serra"; usinagem em furadeira -> "furacao";
-    demais máquinas da usinagem -> "usinagem"."""
+    """Processo da inspeção (badge do card e único tipo marcado, travado, no
+    modal): serra -> "serra"; usinagem em furadeira -> "furacao"; demais
+    máquinas da usinagem -> "usinagem"."""
     if inspecao.pecas_ordem_serra_id:
         return "serra"
-    ordem = inspecao.pecas_ordem_usinagem.ordem if inspecao.pecas_ordem_usinagem_id else None
-    nome_maquina = (ordem.maquina.nome if ordem and ordem.maquina else "") or ""
+    maquina = maquina_da_inspecao(inspecao) if inspecao.pecas_ordem_usinagem_id else None
+    nome_maquina = (maquina.nome if maquina else "") or ""
     if nome_maquina.strip().lower().startswith(("furadeira", "furar")):
         return "furacao"
     return "usinagem"
@@ -167,6 +186,7 @@ def api_inspecao_operador_serra_usinagem(request, inspecao_id):
     inspecao = (
         Inspecao.objects.select_related(
             "pecas_ordem_serra__ordem__maquina",
+            "maquina",
             "pecas_ordem_serra__peca",
             "pecas_ordem_usinagem__ordem__maquina",
             "pecas_ordem_usinagem__peca",
@@ -275,6 +295,7 @@ def get_itens_inspecao_serra_usinagem(request):
                     query_maquinas |= Q(
                         pecas_ordem_usinagem__ordem__maquina__nome__icontains=maquina
                     )
+                    query_maquinas |= Q(maquina__nome__icontains=maquina)
                 query &= query_maquinas
 
         if not data_fim:
@@ -320,6 +341,7 @@ def get_itens_inspecao_serra_usinagem(request):
             .distinct()
             .select_related(
                 "pecas_ordem_serra__ordem__maquina",
+                "maquina",
                 "pecas_ordem_serra__peca",
                 "pecas_ordem_serra__ordem__operador_final",
                 "pecas_ordem_usinagem__ordem__maquina",
@@ -360,9 +382,7 @@ def get_itens_inspecao_serra_usinagem(request):
             if not ordem_peca:
                 continue
 
-            maquina_nome = (
-                ordem_peca.ordem.maquina.nome if ordem_peca.ordem.maquina else "N/A"
-            )
+            maquina_nome = getattr(maquina_da_inspecao(inspecao, ordem_peca), "nome", None) or "N/A"
             peca_info = f"{ordem_peca.peca.codigo} - {ordem_peca.peca.descricao}"
 
             data_ajustada = inspecao.data_inspecao - timedelta(hours=3)
@@ -419,9 +439,18 @@ def get_itens_inspecao_serra_usinagem(request):
                     "qtd_planejada": ordem_peca.qtd_planejada,
                     "qtd_inspecionar": qtd_inspecionar,
                     # inspeção aberta no início da ordem: operador ainda produzindo
-                    "em_producao": ordem_em_producao(ordem_peca),
+                    "em_producao": inspecao_em_producao(inspecao, ordem_peca),
+                    # usinagem: a ordem já seguiu para outro processo (este não aponta
+                    # produção, só passa a quantidade adiante)
+                    "processo_anterior": bool(
+                        inspecao.pecas_ordem_usinagem_id
+                        and inspecao.maquina_id
+                        and not ordem_peca.qtd_boa
+                        and ordem_peca.ordem.maquina_id != inspecao.maquina_id
+                    ),
                     "status_ordem": ordem_peca.ordem.status_atual,
                     "operador": matricula_nome_operador,
+                    "tipo_inspecao": tipo_inspecao_operador(inspecao),
                     **status_info,
                 }
             )
@@ -559,6 +588,7 @@ def get_itens_reinspecao_serra_usinagem(request):
         reinspecoes = reinspecoes.filter(
             Q(inspecao__pecas_ordem_serra__ordem__maquina__nome__in=maquinas_lista)
             | Q(inspecao__pecas_ordem_usinagem__ordem__maquina__nome__in=maquinas_lista)
+            | Q(inspecao__maquina__nome__in=maquinas_lista)
         )
 
     # Filtro por data (usa intervalo quando fornecido; considera o dia inteiro com lookup __date)
@@ -588,6 +618,7 @@ def get_itens_reinspecao_serra_usinagem(request):
         reinspecoes.select_related(
             "inspecao__pecas_ordem_serra__peca",
             "inspecao__pecas_ordem_serra__ordem__maquina",
+            "inspecao__maquina",
             "inspecao__pecas_ordem_serra__ordem__operador_final",
             "inspecao__pecas_ordem_usinagem__peca",
             "inspecao__pecas_ordem_usinagem__ordem__maquina",
@@ -621,9 +652,7 @@ def get_itens_reinspecao_serra_usinagem(request):
             continue
 
         peca_info = f"{ordem_peca.peca.codigo or ''} - {ordem_peca.peca.descricao or ''}"
-        maquina_nome = (
-            ordem_peca.ordem.maquina.nome if ordem_peca.ordem.maquina else "N/A"
-        )
+        maquina_nome = getattr(maquina_da_inspecao(inspecao, ordem_peca), "nome", None) or "N/A"
         operador_user = (
             ordem_peca.ordem.operador_final if ordem_peca.ordem.operador_final else None
         )
@@ -638,6 +667,7 @@ def get_itens_reinspecao_serra_usinagem(request):
 
         item = {
             "id": inspecao.id,
+            "tipo_inspecao": tipo_inspecao_operador(inspecao),
             "num_execucao": ultima_execucao.num_execucao,
             "id_inspecao": inspecao.id,
             "data": data_ajustada.strftime(
@@ -714,6 +744,7 @@ def get_itens_inspecionados_serra_usinagem(request):
         inspecoes = inspecoes.filter(
             Q(pecas_ordem_serra__ordem__maquina__nome__in=maquinas_lista)
             | Q(pecas_ordem_usinagem__ordem__maquina__nome__in=maquinas_lista)
+            | Q(maquina__nome__in=maquinas_lista)
         )
     
         # Filtro de status de conformidade
@@ -787,6 +818,7 @@ def get_itens_inspecionados_serra_usinagem(request):
         ),
         "pecas_ordem_serra__peca",
         "pecas_ordem_serra__ordem__maquina",
+        "maquina",
         "pecas_ordem_serra__ordem__operador_final",
         "pecas_ordem_usinagem__peca",
         "pecas_ordem_usinagem__ordem__maquina",
@@ -808,9 +840,7 @@ def get_itens_inspecionados_serra_usinagem(request):
             continue
 
         peca_info = f"{ordem_peca.peca.codigo or ''} - {ordem_peca.peca.descricao or ''}"
-        maquina_nome = (
-            ordem_peca.ordem.maquina.nome if ordem_peca.ordem.maquina else "N/A"
-        )
+        maquina_nome = getattr(maquina_da_inspecao(inspecao, ordem_peca), "nome", None) or "N/A"
         operador_user = (
             ordem_peca.ordem.operador_final if ordem_peca.ordem.operador_final else None
         )
@@ -829,6 +859,7 @@ def get_itens_inspecionados_serra_usinagem(request):
 
             item = {
                 "id": inspecao.id,
+                "tipo_inspecao": tipo_inspecao_operador(inspecao),
                 "data": data_ajustada.strftime("%d/%m/%Y %H:%M:%S"),
                 "peca": peca_info,
                 "maquina": maquina_nome,
@@ -1081,7 +1112,7 @@ def envio_inspecao_serra_usinagem(request):
 
             # Ordem em produção: o operador pode produzir mais que o planejado,
             # então vale a quantidade a inspecionar informada pelo inspetor
-            if pecas_ordem and ordem_em_producao(pecas_ordem):
+            if pecas_ordem and inspecao_em_producao(inspecao, pecas_ordem):
                 try:
                     qtd_informada = int(data.get("pecasProduzidas") or 0)
                 except ValueError:

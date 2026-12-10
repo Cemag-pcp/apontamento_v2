@@ -149,7 +149,9 @@ function buscarItensInspecao(pagina) {
                 : '';
             let linhaQuantidade = item.em_producao
                 ? `<strong>🔢 Quantidade Planejada:</strong> ${item.qtd_planejada} <small class="text-muted">(em produção)</small>`
-                : `<strong>🔢 Quantidade Produzida:</strong> ${item.qtd_apontada}`;
+                : item.processo_anterior
+                    ? `<strong>🔢 Quantidade:</strong> ${item.qtd_planejada} <small class="text-muted">(passou para o próximo processo)</small>`
+                    : `<strong>🔢 Quantidade Produzida:</strong> ${item.qtd_apontada}`;
             if (item.em_producao && item.qtd_inspecionar) {
                 linhaQuantidade += `<br><strong>🔍 Quantidade a Inspecionar:</strong> ${item.qtd_inspecionar}`;
             }
@@ -166,7 +168,7 @@ function buscarItensInspecao(pagina) {
                             ${badgeProducao}
                         </div>
                     </div>
-                    <p>Inspecao #${item.id}</p>
+                    <p>Inspecao #${item.id} ${badgeProcessoSerraUsinagem(item.tipo_inspecao)}</p>
                     <p>
                         <strong>📅 Data:</strong> ${item.data}<br>
                         <strong>⚙️ Máquina:</strong> ${item.maquina}<br>
@@ -181,6 +183,7 @@ function buscarItensInspecao(pagina) {
                         data-em-producao="${item.em_producao ? 'true' : 'false'}"
                         data-peca="${item.peca}"
                         data-maquina="${item.maquina}"
+                        data-tipo-inspecao="${item.tipo_inspecao || ''}"
                     class="btn btn-dark w-100 iniciar-inspecao" id="openModalButton">
                     ${emAndamento ? 'Continuar Inspeção' : 'Iniciar Inspeção'}</button>
                 </div>
@@ -199,6 +202,7 @@ function buscarItensInspecao(pagina) {
                     peca: this.getAttribute('data-peca'),
                     maquina: this.getAttribute('data-maquina'),
                     em_producao: this.getAttribute('data-em-producao') === 'true',
+                    tipo_inspecao: this.getAttribute('data-tipo-inspecao'),
                 });
             });
         });

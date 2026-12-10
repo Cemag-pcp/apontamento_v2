@@ -48,6 +48,16 @@ class Inspecao(models.Model):
         null=True,
         blank=True,
     )
+    # Máquina do processo inspecionado (serra/usinagem). A ordem da usinagem
+    # passa por vários processos (ex.: torno -> furadeira) e muda de máquina;
+    # cada processo tem a própria inspeção, que guarda onde foi aberta.
+    maquina = models.ForeignKey(
+        "cadastro.Maquina",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="inspecoes",
+    )
 
     estanqueidade = models.ForeignKey(
         "InspecaoEstanqueidade",
