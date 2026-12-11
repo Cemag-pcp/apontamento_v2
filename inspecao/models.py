@@ -269,11 +269,13 @@ class AnaliseBanhoEzinger(models.Model):
     ]
 
     # analise: amostras de desengraxante/fosfatizante e quanto adicionar;
-    # medicao: coleta operacional de um tanque (pressao dos bicos e temperatura)
+    # medicao: coleta operacional de um tanque. Pressao dos bicos em todos;
+    # temperatura so no desengraxante; pH nos demais tanques.
     tipo = models.CharField(max_length=10, choices=TIPO_CHOICES, default=TIPO_ANALISE)
     tanque = models.CharField(max_length=20, choices=TANQUE_CHOICES, null=True, blank=True)
     pressao_bicos = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
     temperatura = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    ph = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
 
     registrado_em = models.DateTimeField(default=timezone.now)
     registrado_por = models.ForeignKey(
