@@ -21,8 +21,9 @@ from cadastro_almox.models import (
 )
 from core.models import Profile
 from core_almox.models import RegistroAcaoSolicitacaoAlmox
-from core_almox.etiquetas import MAX_COPIAS, imprimir_etiqueta_prateleira
+from core_almox.etiquetas import MAX_COPIAS, MAX_ITENS_POR_ENVIO, imprimir_etiquetas_prateleira
 from core.utils import notificar_acao_almox
+from core.respostas import requisicao_fetch, resposta_erro, resposta_ok
 
 from datetime import datetime
 from urllib.parse import urlencode
@@ -819,14 +820,27 @@ def gerenciar_funcionarios_almox(request):
 
 @login_required
 def imprimir_etiqueta_item(request):
-    """Manda a etiqueta de prateleira (código de barras do item) pra Zebra do almox."""
+    """Manda as etiquetas de prateleira (código de barras do item) pra Zebra do
+    almox. Aceita um item (item_id) ou vários (item_ids), todos num job só."""
     if request.method != "POST":
         return JsonResponse({"erro": "Método não permitido."}, status=405)
     if not _usuario_pode_gerir_cadastro_almox(request):
         return JsonResponse({"erro": "Sem permissão para imprimir etiquetas."}, status=403)
 
     modelo = ItensSolicitacao if request.POST.get("tipo") == "requisicao" else ItensTransferencia
-    item = get_object_or_404(modelo, pk=request.POST.get("item_id"))
+    try:
+        ids = [int(i) for i in (request.POST.getlist("item_ids") or [request.POST.get("item_id")])]
+    except (TypeError, ValueError):
+        return JsonResponse({"erro": "Itens inválidos."}, status=400)
+    ids = list(dict.fromkeys(ids))  # sem repetir, mantendo a ordem
+    if not ids:
+        return JsonResponse({"erro": "Selecione ao menos um item."}, status=400)
+    if len(ids) > MAX_ITENS_POR_ENVIO:
+        return JsonResponse({"erro": f"Selecione no máximo {MAX_ITENS_POR_ENVIO} itens por vez."}, status=400)
+    por_id = modelo.objects.in_bulk(ids)
+    if len(por_id) != len(ids):
+        return JsonResponse({"erro": "Algum item selecionado não foi encontrado. Atualize a página."}, status=404)
+    itens = [por_id[i] for i in ids]
     try:
         copias = int(request.POST.get("copias") or 1)
     except ValueError:
@@ -835,10 +849,13 @@ def imprimir_etiqueta_item(request):
         return JsonResponse({"erro": f"Informe de 1 a {MAX_COPIAS} cópias."}, status=400)
 
     try:
-        job_id = imprimir_etiqueta_prateleira(item, copias)
+        job_id = imprimir_etiquetas_prateleira(itens, copias)
     except Exception as exc:
         return JsonResponse({"erro": f"Não foi possível enviar para a impressora: {exc}"}, status=502)
-    return JsonResponse({"status": "Sucesso", "job_id": job_id, "copias": copias})
+    return JsonResponse({
+        "status": "Sucesso", "job_id": job_id, "copias": copias,
+        "itens": len(itens), "total_etiquetas": len(itens) * copias,
+    })
 
 
 # Configuração das duas telas de cadastro de produtos do almox (mesmo template).
@@ -850,7 +867,6 @@ CADASTROS_PRODUTO_ALMOX = {
         "com_classes": True,
         "url_name": "gerenciar_requisicoes_almox",
         "titulo": "Requisições do Almoxarifado",
-        "subtitulo": "Controle quais produtos podem ser requisitados pelos colaboradores.",
         "titulo_lista": "Produtos requisitáveis",
         "rotulo_ativo": "Produto ativo para requisição",
         "rotulo_uso": "requisição",
@@ -863,7 +879,6 @@ CADASTROS_PRODUTO_ALMOX = {
         "com_classes": False,
         "url_name": "gerenciar_transferencias_almox",
         "titulo": "Transferências do Almoxarifado",
-        "subtitulo": "Controle quais produtos podem ser usados em transferências pelos colaboradores.",
         "titulo_lista": "Produtos transferíveis",
         "rotulo_ativo": "Produto ativo para transferência",
         "rotulo_uso": "transferência",
@@ -904,6 +919,8 @@ def _gerenciar_produtos_almox(request, tipo):
         url = redirect(config["url_name"]).url
         return redirect(f"{url}?{urlencode(params)}" if params else url)
 
+    fetch = requisicao_fetch(request)
+
     if request.method == "POST":
         acao = request.POST.get("acao")
 
@@ -931,12 +948,19 @@ def _gerenciar_produtos_almox(request, tipo):
             if item:
                 duplicado = duplicado.exclude(pk=item.pk)
 
-            if not codigo or not nome:
-                erro_cadastro = "Informe código e nome do produto."
-            elif com_classes and not classe_ids:
-                erro_cadastro = "Selecione ao menos uma classe de requisição."
-            elif duplicado.exists():
-                erro_cadastro = "Já existe um produto com este código."
+            erros = {}
+            if not codigo:
+                erros["codigo"] = "Informe o código."
+            if not nome:
+                erros["nome"] = "Informe o nome."
+            if com_classes and not classe_ids:
+                erros["classes"] = "Selecione ao menos uma classe de requisição."
+            if codigo and duplicado.exists():
+                erros["codigo"] = "Já existe um produto com este código."
+            if erros:
+                if fetch:
+                    return resposta_erro("Corrija os campos destacados.", erros=erros)
+                erro_cadastro = next(iter(erros.values()))
             else:
                 with transaction.atomic():
                     if item is None:
@@ -948,6 +972,12 @@ def _gerenciar_produtos_almox(request, tipo):
                     item.save()
                     if com_classes:
                         item.classe_requisicao.set(classe_ids)
+                if fetch:
+                    return resposta_ok(
+                        f"Produto {item.codigo} {'criado' if acao == 'criar' else 'atualizado'}.",
+                        status=201 if acao == "criar" else 200,
+                        item={"id": item.id, "codigo": item.codigo},
+                    )
                 if acao == "criar":
                     return voltar_para_lista(busca=codigo)
                 return voltar_para_lista()
@@ -957,6 +987,13 @@ def _gerenciar_produtos_almox(request, tipo):
             usos = getattr(item, config["relacao_uso"]).count()
             if usos:
                 # Excluir apagaria em cascata as solicitações do produto.
+                if fetch:
+                    return resposta_erro(
+                        f"O produto {item.codigo} não pode ser excluído: tem {usos} "
+                        f"solicitaç{'ões' if usos > 1 else 'ão'} de {config['rotulo_uso']} no histórico. "
+                        "Desative o produto para tirá-lo de uso.",
+                        status=409,
+                    )
                 erro_cadastro = (
                     f"O produto {item.codigo} não pode ser excluído: tem {usos} "
                     f"solicitaç{'ões' if usos > 1 else 'ão'} de {config['rotulo_uso']} no histórico. "
@@ -971,13 +1008,18 @@ def _gerenciar_produtos_almox(request, tipo):
                     "classes": [str(c) for c in item.classe_requisicao.values_list("id", flat=True)] if com_classes else [],
                 }
             else:
+                codigo_excluido = item.codigo
                 item.delete()
+                if fetch:
+                    return resposta_ok(f"Produto {codigo_excluido} excluído.")
                 return voltar_para_lista()
 
         else:
             item = get_object_or_404(modelo, pk=request.POST.get("item_id"))
             item.ativo = not item.ativo
             item.save(update_fields=["ativo"])
+            if fetch:
+                return resposta_ok(f"Produto {item.codigo} {'ativado' if item.ativo else 'desativado'}.")
             return voltar_para_lista()
 
     itens_qs = modelo.objects.annotate(total_usos=Count(config["relacao_uso"], distinct=True))
@@ -1018,6 +1060,9 @@ def _gerenciar_produtos_almox(request, tipo):
         "erro_cadastro": erro_cadastro,
         "item_form": item_form,
     }
+    if fetch:
+        # filtro, busca, paginação e recarga depois de salvar: só a tabela
+        return render(request, "home/_produtos_almox_lista.html", context)
     return render(request, "home/produtos_almox.html", context)
 
 

@@ -1,0 +1,135 @@
+{# Tabela + rodapé da tela de produtos. Devolvido sozinho quando a tela filtra/pagina/salva (UI.carregarParcial). #}
+<div id="produtosResumoDados" class="d-none"
+     data-total="{{ total_itens }}" data-ativos="{{ total_ativos }}" data-inativos="{{ total_inativos }}"></div>
+
+<div class="ui-card">
+    <div class="table-responsive">
+        <table class="table ui-tabela">
+            <thead>
+                <tr>
+                    <th style="width: 40px;">
+                        <input type="checkbox" class="form-check-input" id="etiquetaMarcarPagina" title="Marcar todos desta página" aria-label="Marcar todos desta página">
+                    </th>
+                    <th>Código</th>
+                    <th>Código de barras</th>
+                    <th>Nome</th>
+                    <th>Unidade</th>
+                    {% if config.com_classes %}<th>Classes de requisição</th>{% endif %}
+                    <th>Status</th>
+                    <th style="width: 48px;"><span class="visually-hidden">Ações</span></th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in itens %}
+                    <tr>
+                        <td>
+                            <input type="checkbox" class="form-check-input" data-etiqueta-check="{{ item.id }}" data-codigo="{{ item.codigo }}" data-nome="{{ item.nome }}" aria-label="Selecionar {{ item.codigo }} para etiqueta">
+                        </td>
+                        <td class="ui-destaque">{{ item.codigo }}</td>
+                        <td><svg data-barras="{{ item.codigo }}" class="produto-barras" aria-label="Código de barras {{ item.codigo }}"></svg></td>
+                        <td>{{ item.nome }}</td>
+                        <td class="ui-cinza">{{ item.unidade|default:"-" }}</td>
+                        {% if config.com_classes %}
+                        <td>
+                            <div class="d-flex flex-wrap gap-1">
+                                {% for classe in item.classe_requisicao.all %}
+                                    <span class="ui-pill ui-pill-azul">{{ classe.nome }}</span>
+                                {% empty %}
+                                    <span class="ui-cinza">Sem classe</span>
+                                {% endfor %}
+                            </div>
+                        </td>
+                        {% endif %}
+                        <td>
+                            {% if item.ativo %}
+                                <span class="ui-pill ui-pill-verde">Ativo</span>
+                            {% else %}
+                                <span class="ui-pill ui-pill-cinza">Inativo</span>
+                            {% endif %}
+                        </td>
+                        <td class="text-end">
+                            <div class="dropdown">
+                                <button type="button" class="ui-acoes" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false" aria-label="Ações de {{ item.codigo }}">
+                                    <i class="bi bi-three-dots"></i>
+                                </button>
+                                <ul class="dropdown-menu dropdown-menu-end ui-menu">
+                                    <li>
+                                        <button type="button" class="dropdown-item" data-etiqueta-item="{{ item.id }}" data-codigo="{{ item.codigo }}" data-nome="{{ item.nome }}">
+                                            <i class="bi bi-upc"></i> Imprimir etiqueta
+                                        </button>
+                                    </li>
+                                    <li>
+                                        <button
+                                            type="button"
+                                            class="dropdown-item"
+                                            data-produto-editar
+                                            data-id="{{ item.id }}"
+                                            data-codigo="{{ item.codigo }}"
+                                            data-nome="{{ item.nome }}"
+                                            data-unidade="{{ item.unidade|default:'' }}"
+                                            data-ativo="{{ item.ativo|yesno:'1,0' }}"
+                                            data-usos="{{ item.total_usos }}"
+                                            data-classes="{% if config.com_classes %}{% for classe in item.classe_requisicao.all %}{{ classe.id }}{% if not forloop.last %},{% endif %}{% endfor %}{% endif %}"
+                                        >
+                                            <i class="bi bi-pencil"></i> Editar
+                                        </button>
+                                    </li>
+                                    <li><hr class="dropdown-divider"></li>
+                                    <li>
+                                        <button type="button"
+                                                class="dropdown-item {% if item.ativo %}text-danger{% else %}text-success{% endif %}"
+                                                data-produto-alternar="{{ item.id }}"
+                                                data-codigo="{{ item.codigo }}"
+                                                data-nome="{{ item.nome }}"
+                                                data-ativo="{{ item.ativo|yesno:'1,0' }}">
+                                            <i class="bi {% if item.ativo %}bi-slash-circle{% else %}bi-check-circle{% endif %}"></i>
+                                            {% if item.ativo %}Desativar{% else %}Ativar{% endif %}
+                                        </button>
+                                    </li>
+                                </ul>
+                            </div>
+                        </td>
+                    </tr>
+                {% empty %}
+                    <tr>
+                        <td colspan="{% if config.com_classes %}8{% else %}7{% endif %}" class="ui-vazio">
+                            Nenhum produto encontrado.
+                            {% if search or status %}
+                                <div class="mt-2"><button type="button" class="ui-btn ui-btn-claro" data-produtos-limpar>Limpar filtros</button></div>
+                            {% endif %}
+                        </td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mt-3 mb-5 ui-rodape">
+    <div>
+        {% if total_itens %}
+            Resultados: {{ page_obj.start_index }} - {{ page_obj.end_index }} de {{ page_obj.paginator.count }}
+        {% else %}
+            Resultados: 0
+        {% endif %}
+    </div>
+    <nav class="ui-paginas" aria-label="Paginação">
+        <a class="ui-paginacao-item {% if not page_obj.has_previous %}desabilitada{% endif %}" aria-label="Página anterior"
+           href="{% if page_obj.has_previous %}?{% if query_string %}{{ query_string }}&{% endif %}page={{ page_obj.previous_page_number }}{% else %}#{% endif %}">
+            <i class="bi bi-chevron-left"></i>
+        </a>
+        {% for num in page_obj.paginator.page_range %}
+            {% if num == page_obj.number %}
+                <span class="ui-paginacao-item ativa" aria-current="page">{{ num }}</span>
+            {% elif num == 1 or num == page_obj.paginator.num_pages or num >= page_obj.number|add:"-2" and num <= page_obj.number|add:"2" %}
+                <a class="ui-paginacao-item" href="?{% if query_string %}{{ query_string }}&{% endif %}page={{ num }}">{{ num }}</a>
+            {% elif num == page_obj.number|add:"-3" or num == page_obj.number|add:"3" %}
+                <span class="ui-paginacao-item desabilitada">…</span>
+            {% endif %}
+        {% endfor %}
+        <a class="ui-paginacao-item {% if not page_obj.has_next %}desabilitada{% endif %}" aria-label="Próxima página"
+           href="{% if page_obj.has_next %}?{% if query_string %}{{ query_string }}&{% endif %}page={{ page_obj.next_page_number }}{% else %}#{% endif %}">
+            <i class="bi bi-chevron-right"></i>
+        </a>
+    </nav>
+</div>
