@@ -6,16 +6,7 @@
 </style>
 
 <div class="container-fluid px-4 mt-4 ui-pagina">
-    <div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-end gap-2 mb-3">
-        <div>
-            <h2 class="ui-titulo mb-0">{{ config.titulo }}</h2>
-        </div>
-        <div class="ui-resumo" id="produtosResumo">
-            <strong data-resumo="total">{{ total_itens }}</strong> produto<span data-plural="total">{{ total_itens|pluralize }}</span> ·
-            <strong data-resumo="ativos">{{ total_ativos }}</strong> ativo<span data-plural="ativos">{{ total_ativos|pluralize }}</span> ·
-            <strong data-resumo="inativos">{{ total_inativos }}</strong> inativo<span data-plural="inativos">{{ total_inativos|pluralize }}</span>
-        </div>
-    </div>
+    <h2 class="ui-titulo mb-3">{{ config.titulo }}</h2>
 
     <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3 ui-toolbar">
         <form id="produtosFiltros" class="d-flex flex-wrap align-items-center gap-2" role="search" onsubmit="return false;">
@@ -179,18 +170,6 @@ document.addEventListener('DOMContentLoaded', function () {
         }
         if (ev.target.closest('[data-produtos-limpar]')) limparFiltros();
     });
-
-    // contadores do topo acompanham a lista
-    function atualizarResumo() {
-        var dados = document.getElementById('produtosResumoDados');
-        if (!dados) return;
-        ['total', 'ativos', 'inativos'].forEach(function (chave) {
-            var n = parseInt(dados.dataset[chave] || '0', 10);
-            document.querySelector('[data-resumo="' + chave + '"]').textContent = n.toLocaleString('pt-BR');
-            document.querySelector('[data-plural="' + chave + '"]').textContent = n === 1 ? '' : 's';
-        });
-    }
-    lista.addEventListener('ui:atualizado', atualizarResumo);
 
     // ---------------- modal de criar / editar ----------------
     function marcarClasses(ids) {

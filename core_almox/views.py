@@ -1015,8 +1015,6 @@ def _gerenciar_produtos_almox(request, tipo):
 
     itens_qs = itens_qs.order_by("-ativo", "codigo", "nome")
     total_itens = itens_qs.count()
-    total_ativos = itens_qs.filter(ativo=True).count()
-    total_inativos = total_itens - total_ativos
     paginator = Paginator(itens_qs, 20)
     page_obj = paginator.get_page(page)
 
@@ -1035,8 +1033,6 @@ def _gerenciar_produtos_almox(request, tipo):
         "search": search,
         "status": status,
         "total_itens": total_itens,
-        "total_ativos": total_ativos,
-        "total_inativos": total_inativos,
         "classes_requisicao": ClasseRequisicao.objects.order_by("nome") if com_classes else [],
         "erro_cadastro": erro_cadastro,
         "item_form": item_form,

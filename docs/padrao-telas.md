@@ -169,11 +169,11 @@ function obrigatoriosVazios(form) {
 
 ## 5. Layout de tabelas
 
-Toda listagem segue o mesmo layout. Referência pronta: `core_almox/templates/home/produtos_almox.html` + `_produtos_almox_lista.html`, usando as classes `ui-*` de `static/css/ui-padrao.css` (`ui-pagina`, `ui-titulo`, `ui-subtitulo`, `ui-resumo`, `ui-toolbar`, `ui-busca`, `ui-btn ui-btn-primario|claro|perigo`, `ui-card`, `ui-tabela`, `ui-destaque`, `ui-cinza`, `ui-num`, `ui-pill ui-pill-verde|azul|laranja|vermelho|cinza`, `ui-progresso`, `ui-acoes`, `ui-menu`, `ui-vazio`, `ui-rodape`, `ui-paginas`, `ui-paginacao-item`, `ui-barra-selecao`).
+Toda listagem segue o mesmo layout. Referência pronta: `core_almox/templates/home/produtos_almox.html` + `_produtos_almox_lista.html`, usando as classes `ui-*` de `static/css/ui-padrao.css` (`ui-pagina`, `ui-titulo`, `ui-toolbar`, `ui-busca`, `ui-btn ui-btn-primario|claro|perigo`, `ui-card`, `ui-tabela`, `ui-destaque`, `ui-cinza`, `ui-num`, `ui-pill ui-pill-verde|azul|laranja|vermelho|cinza`, `ui-progresso`, `ui-acoes`, `ui-menu`, `ui-vazio`, `ui-rodape`, `ui-paginas`, `ui-paginacao-item`, `ui-barra-selecao`).
 
 ### Estrutura da tela (de cima para baixo)
 
-1. **Cabeçalho**: título à esquerda (22px, negrito 700) com subtítulo curto em cinza (13px) abaixo. À direita, um resumo discreto em texto (12px, cinza, números em negrito): `1145 produtos · 1143 ativos · 2 inativos`. Nada de badges coloridos para contagem.
+1. **Cabeçalho**: só o título à esquerda (22px, negrito 700). Sem subtítulo e sem resumo de contagens (ex.: "1145 produtos · 1143 ativos"); o total já aparece no rodapé da tabela.
 2. **Barra de ferramentas** (uma linha):
    - **Esquerda**: filtros — select de status/categoria ("Todos os produtos"), busca com ícone de lupa dentro do campo (placeholder "Buscar código ou nome"), outros filtros.
    - **Direita**: ação principal em botão azul sólido com ícone `+` ("+ Novo produto"). Ações secundárias em botão branco com borda.
