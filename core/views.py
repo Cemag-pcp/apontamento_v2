@@ -1243,6 +1243,11 @@ def retornar_processo(request):
             status=500
         )
 
+@login_required
+def leitor_nf(request):
+    """Página de teste: lê a chave de acesso do DANFE (câmera ou leitor USB) e decodifica."""
+    return render(request, 'home/leitor-nf.html')
+
 #Consultas de peças
 
 def consulta_pecas(request):
