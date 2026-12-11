@@ -58,6 +58,7 @@
                     <thead>
                         <tr>
                             <th>Código</th>
+                            <th>Código de barras</th>
                             <th>Nome</th>
                             <th>Unidade</th>
                             {% if config.com_classes %}<th>Classes de requisição</th>{% endif %}
@@ -69,6 +70,7 @@
                         {% for item in itens %}
                             <tr>
                                 <td class="fw-semibold">{{ item.codigo }}</td>
+                                <td><svg data-barras="{{ item.codigo }}" aria-label="Código de barras {{ item.codigo }}"></svg></td>
                                 <td>{{ item.nome }}</td>
                                 <td>{{ item.unidade|default:"-" }}</td>
                                 {% if config.com_classes %}
@@ -88,7 +90,10 @@
                                     {% endif %}
                                 </td>
                                 <td class="text-end">
-                                    <div class="d-inline-flex gap-1">
+                                    <div class="d-inline-flex gap-1 align-items-center">
+                                        <button type="button" class="btn btn-outline-primary btn-sm" data-etiqueta-item="{{ item.id }}" data-codigo="{{ item.codigo }}" data-nome="{{ item.nome }}">
+                                            <i class="bi bi-upc"></i> Etiqueta
+                                        </button>
                                         <button
                                             type="button"
                                             class="btn btn-outline-primary btn-sm"
@@ -119,7 +124,7 @@
                             </tr>
                         {% empty %}
                             <tr>
-                                <td colspan="{% if config.com_classes %}6{% else %}5{% endif %}" class="text-center text-muted py-4">
+                                <td colspan="{% if config.com_classes %}7{% else %}6{% endif %}" class="text-center text-muted py-4">
                                     Nenhum produto encontrado.
                                 </td>
                             </tr>
@@ -386,4 +391,5 @@ document.addEventListener('DOMContentLoaded', function () {
     {% endif %}
 });
 </script>
+{% include 'home/_etiqueta_almox.html' with tipo=config.tipo %}
 {% endblock %}

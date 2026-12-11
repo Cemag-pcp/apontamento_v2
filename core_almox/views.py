@@ -21,6 +21,7 @@ from cadastro_almox.models import (
 )
 from core.models import Profile
 from core_almox.models import RegistroAcaoSolicitacaoAlmox
+from core_almox.etiquetas import MAX_COPIAS, imprimir_etiqueta_prateleira
 from core.utils import notificar_acao_almox
 
 from datetime import datetime
@@ -797,9 +798,34 @@ def gerenciar_funcionarios_almox(request):
     return render(request, 'home/funcionarios_almox.html', context)
 
 
+@login_required
+def imprimir_etiqueta_item(request):
+    """Manda a etiqueta de prateleira (código de barras do item) pra Zebra do almox."""
+    if request.method != "POST":
+        return JsonResponse({"erro": "Método não permitido."}, status=405)
+    if not _usuario_pode_gerir_cadastro_almox(request):
+        return JsonResponse({"erro": "Sem permissão para imprimir etiquetas."}, status=403)
+
+    modelo = ItensSolicitacao if request.POST.get("tipo") == "requisicao" else ItensTransferencia
+    item = get_object_or_404(modelo, pk=request.POST.get("item_id"))
+    try:
+        copias = int(request.POST.get("copias") or 1)
+    except ValueError:
+        return JsonResponse({"erro": "Quantidade de cópias inválida."}, status=400)
+    if copias < 1 or copias > MAX_COPIAS:
+        return JsonResponse({"erro": f"Informe de 1 a {MAX_COPIAS} cópias."}, status=400)
+
+    try:
+        job_id = imprimir_etiqueta_prateleira(item, copias)
+    except Exception as exc:
+        return JsonResponse({"erro": f"Não foi possível enviar para a impressora: {exc}"}, status=502)
+    return JsonResponse({"status": "Sucesso", "job_id": job_id, "copias": copias})
+
+
 # Configuração das duas telas de cadastro de produtos do almox (mesmo template).
 CADASTROS_PRODUTO_ALMOX = {
     "requisicao": {
+        "tipo": "requisicao",
         "modelo": ItensSolicitacao,
         "relacao_uso": "requisicao_itens",
         "com_classes": True,
@@ -812,6 +838,7 @@ CADASTROS_PRODUTO_ALMOX = {
         "max_nome": 120,
     },
     "transferencia": {
+        "tipo": "transferencia",
         "modelo": ItensTransferencia,
         "relacao_uso": "transferencia_itens",
         "com_classes": False,
