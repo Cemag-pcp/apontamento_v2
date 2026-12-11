@@ -87,10 +87,22 @@ def zpl_etiqueta_prateleira(codigo, nome, unidade=None, copias=1):
 """
 
 
+MAX_ITENS_POR_ENVIO = 200
+
+
 def imprimir_etiqueta_prateleira(item, copias=1):
     """Coloca a etiqueta na fila da Zebra do almox. Retorna o job_id."""
+    return imprimir_etiquetas_prateleira([item], copias)
+
+
+def imprimir_etiquetas_prateleira(itens, copias=1):
+    """Várias etiquetas (copias de cada item) num job só, na ordem dos itens.
+    Retorna o job_id."""
     copias = max(1, min(int(copias), MAX_COPIAS))
-    zpl = zpl_etiqueta_prateleira(item.codigo, item.nome, item.unidade, copias)
+    zpl = "".join(
+        zpl_etiqueta_prateleira(item.codigo, item.nome, item.unidade, copias)
+        for item in itens
+    )
     job_id = str(uuid.uuid4())
     r = redis.from_url(ZEBRA_REDIS_URL)
     r.rpush(FILA_ZEBRA_ALMOX, json.dumps({"job_id": job_id, "zpl": zpl}))
