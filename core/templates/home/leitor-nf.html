@@ -1,0 +1,320 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}
+    <title>Leitor de NF</title>
+{% endblock %}
+
+{% block links %}
+<style>
+    .leitor-nf { max-width: 720px; margin: 0 auto; }
+    #nf-reader { position: relative; width: 100%; border-radius: .5rem; overflow: hidden; background: #000; }
+    #nf-reader video { display: block; width: 100%; }
+    /* faixa guia = área recortada para a leitura (40% central da altura) */
+    .nf-faixa { position: absolute; left: 3%; right: 3%; top: 30%; height: 40%; border: 3px solid rgba(34,197,94,.9);
+                border-radius: .4rem; box-shadow: 0 0 0 9999px rgba(0,0,0,.35); pointer-events: none; }
+    .nf-chave { font-family: monospace; font-size: .95rem; word-break: break-all; }
+    .nf-dados th { width: 40%; font-weight: 600; color: #475569; }
+    .nf-historico li { font-family: monospace; font-size: .8rem; word-break: break-all; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="container py-3 leitor-nf">
+    <h4 class="mb-1"><i class="bi bi-upc-scan"></i> Leitor de NF (teste)</h4>
+    <p class="text-muted small mb-3">Bipe o código de barras do DANFE (chave de acesso de 44 posições) pela câmera ou pelo leitor USB.</p>
+
+    <div class="card mb-3">
+        <div class="card-body">
+            <label for="nf-input" class="form-label fw-semibold">Leitor USB / digitar a chave</label>
+            <div class="input-group">
+                <input id="nf-input" type="text" class="form-control nf-chave" inputmode="numeric"
+                       autocomplete="off" placeholder="Clique aqui e bipe o DANFE">
+                <button id="nf-btn-decodificar" class="btn btn-outline-primary" type="button">Decodificar</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-body">
+            <div class="d-flex flex-wrap gap-2 mb-2">
+                <button id="nf-btn-camera" class="btn btn-primary" type="button"><i class="bi bi-camera"></i> Ler com a câmera</button>
+                <button id="nf-btn-parar" class="btn btn-outline-secondary d-none" type="button"><i class="bi bi-stop-circle"></i> Parar</button>
+                <label class="btn btn-outline-secondary mb-0">
+                    <i class="bi bi-image"></i> Ler de uma foto
+                    <input id="nf-foto" type="file" accept="image/*" capture="environment" hidden>
+                </label>
+            </div>
+            <div id="nf-reader" class="d-none">
+                <video id="nf-video" playsinline muted autoplay></video>
+                <div class="nf-faixa"></div>
+            </div>
+            <div id="nf-zoom-box" class="d-none mt-2">
+                <label for="nf-zoom" class="form-label small mb-0">Zoom</label>
+                <input id="nf-zoom" type="range" class="form-range">
+            </div>
+            <div id="nf-camera-msg" class="small text-muted mt-2"></div>
+        </div>
+    </div>
+
+    <div id="nf-resultado" class="card mb-3 d-none">
+        <div class="card-body">
+            <div class="d-flex justify-content-between align-items-start mb-2">
+                <h6 class="mb-0">Resultado</h6>
+                <span id="nf-status" class="badge"></span>
+            </div>
+            <div id="nf-chave-lida" class="nf-chave mb-2"></div>
+            <table class="table table-sm nf-dados mb-0"><tbody id="nf-dados"></tbody></table>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-body">
+            <h6>Leituras desta sessão</h6>
+            <ul id="nf-historico" class="nf-historico list-unstyled mb-0 small text-muted"><li>Nenhuma ainda.</li></ul>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script type="module">
+import { BarcodeDetector } from 'https://cdn.jsdelivr.net/npm/barcode-detector@3.2.5/dist/es/ponyfill.js/+esm';
+
+(() => {
+    const UF = {
+        11: 'RO', 12: 'AC', 13: 'AM', 14: 'RR', 15: 'PA', 16: 'AP', 17: 'TO', 21: 'MA', 22: 'PI',
+        23: 'CE', 24: 'RN', 25: 'PB', 26: 'PE', 27: 'AL', 28: 'SE', 29: 'BA', 31: 'MG', 32: 'ES',
+        33: 'RJ', 35: 'SP', 41: 'PR', 42: 'SC', 43: 'RS', 50: 'MS', 51: 'MT', 52: 'GO', 53: 'DF',
+    };
+    const MODELO = { '55': 'NF-e', '65': 'NFC-e', '57': 'CT-e', '58': 'MDF-e', '67': 'CT-e OS' };
+    const TP_EMIS = {
+        '1': 'Normal', '2': 'Contingência FS-IA', '3': 'Contingência SCAN', '4': 'Contingência EPEC',
+        '5': 'Contingência FS-DA', '6': 'Contingência SVC-AN', '7': 'Contingência SVC-RS', '9': 'Contingência off-line NFC-e',
+    };
+
+    // DV da chave: módulo 11, pesos 2..9 da direita para a esquerda. Valor de cada
+    // posição = código ASCII - 48 (vale para dígitos e para o CNPJ alfanumérico).
+    function dvChave(base43) {
+        let soma = 0, peso = 2;
+        for (let i = base43.length - 1; i >= 0; i--) {
+            soma += (base43.charCodeAt(i) - 48) * peso;
+            peso = peso === 9 ? 2 : peso + 1;
+        }
+        const resto = soma % 11;
+        return resto < 2 ? 0 : 11 - resto;
+    }
+
+    function formatarDoc(doc) {
+        if (/^000\d{11}$/.test(doc)) { // CPF (emitente pessoa física)
+            const c = doc.slice(3);
+            return { tipo: 'CPF', valor: `${c.slice(0,3)}.${c.slice(3,6)}.${c.slice(6,9)}-${c.slice(9)}` };
+        }
+        return { tipo: 'CNPJ', valor: `${doc.slice(0,2)}.${doc.slice(2,5)}.${doc.slice(5,8)}/${doc.slice(8,12)}-${doc.slice(12)}` };
+    }
+
+    function decodificar(bruto) {
+        const chave = String(bruto || '').toUpperCase().replace(/^NFE/, '').replace(/[^0-9A-Z]/g, '');
+        if (chave.length !== 44) {
+            return { ok: false, chave, erro: `A chave tem ${chave.length} posições (esperado 44).` };
+        }
+        if (!/^\d{6}[0-9A-Z]{12}\d{26}$/.test(chave)) {
+            return { ok: false, chave, erro: 'Formato inválido para chave de acesso.' };
+        }
+        const dvCalc = dvChave(chave.slice(0, 43));
+        const dvLido = Number(chave[43]);
+        const doc = formatarDoc(chave.slice(6, 20));
+        const ano = 2000 + Number(chave.slice(2, 4));
+        const mes = chave.slice(4, 6);
+        return {
+            ok: dvCalc === dvLido,
+            chave,
+            erro: dvCalc === dvLido ? '' : `Dígito verificador não confere (lido ${dvLido}, calculado ${dvCalc}). Leitura provavelmente errada.`,
+            dados: [
+                ['UF do emitente', `${UF[Number(chave.slice(0, 2))] || '?'} (${chave.slice(0, 2)})`],
+                ['Emissão (mês/ano)', `${mes}/${ano}`],
+                [`${doc.tipo} do emitente`, doc.valor],
+                ['Modelo', `${MODELO[chave.slice(20, 22)] || 'Desconhecido'} (${chave.slice(20, 22)})`],
+                ['Série', String(Number(chave.slice(22, 25)))],
+                ['Número da nota', Number(chave.slice(25, 34)).toLocaleString('pt-BR')],
+                ['Tipo de emissão', `${TP_EMIS[chave[34]] || 'Desconhecido'} (${chave[34]})`],
+                ['Código numérico', chave.slice(35, 43)],
+                ['Dígito verificador', `${dvLido} ${dvCalc === dvLido ? '✔' : '✘ (calculado ' + dvCalc + ')'}`],
+            ],
+        };
+    }
+
+    const el = (id) => document.getElementById(id);
+    const historico = [];
+
+    function mostrar(bruto, origem) {
+        const r = decodificar(bruto);
+        el('nf-resultado').classList.remove('d-none');
+        el('nf-chave-lida').textContent = r.chave.replace(/(.{4})/g, '$1 ').trim();
+        const status = el('nf-status');
+        status.className = 'badge ' + (r.ok ? 'bg-success' : 'bg-danger');
+        status.textContent = r.ok ? 'Chave válida' : 'Inválida';
+        const tbody = el('nf-dados');
+        tbody.innerHTML = '';
+        if (r.erro) {
+            const tr = document.createElement('tr');
+            tr.innerHTML = '<td colspan="2" class="text-danger"></td>';
+            tr.firstChild.textContent = r.erro;
+            tbody.appendChild(tr);
+        }
+        (r.dados || []).forEach(([k, v]) => {
+            const tr = document.createElement('tr');
+            const th = document.createElement('th'); th.textContent = k;
+            const td = document.createElement('td'); td.textContent = v;
+            tr.append(th, td); tbody.appendChild(tr);
+        });
+        historico.unshift(`${new Date().toLocaleTimeString('pt-BR')} · ${origem} · ${r.ok ? 'OK' : 'inválida'} · ${r.chave}`);
+        el('nf-historico').innerHTML = '';
+        historico.slice(0, 20).forEach((h) => {
+            const li = document.createElement('li'); li.textContent = h; el('nf-historico').appendChild(li);
+        });
+        if (navigator.vibrate) navigator.vibrate(r.ok ? 120 : [80, 60, 80]);
+        return r;
+    }
+
+    // Leitor USB: funciona como teclado e manda Enter no fim
+    const input = el('nf-input');
+    input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); if (input.value.trim()) { mostrar(input.value, 'leitor'); input.select(); } }
+    });
+    el('nf-btn-decodificar').addEventListener('click', () => input.value.trim() && mostrar(input.value, 'digitado'));
+
+    // Câmera: motor ZXing (WebAssembly) via BarcodeDetector ponyfill; no iPhone
+    // não existe leitor nativo e o html5-qrcode não lia o código longo do DANFE.
+    const msg = el('nf-camera-msg');
+    const leitorEl = el('nf-reader');
+    const video = el('nf-video');
+    const zoomBox = el('nf-zoom-box');
+    const zoomInput = el('nf-zoom');
+    const detector = new BarcodeDetector({ formats: ['code_128', 'itf', 'qr_code', 'data_matrix'] });
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    let stream = null;
+    let rodando = false;
+    let ultimoInvalido = '';
+    let quadro = 0;
+
+    async function lerDe(fonte) {
+        const codigos = await detector.detect(fonte);
+        // prefere o que tem cara de chave (44 posições)
+        codigos.sort((a, b) => (b.rawValue.replace(/\D/g, '').length === 44) - (a.rawValue.replace(/\D/g, '').length === 44));
+        return codigos.map((c) => c.rawValue);
+    }
+
+    function recorteFaixa() {
+        // faixa central (largura total, ~40% da altura), na resolução real do vídeo
+        const w = video.videoWidth, h = video.videoHeight;
+        if (!w || !h) return null;
+        const alt = Math.floor(h * 0.4);
+        canvas.width = w; canvas.height = alt;
+        ctx.drawImage(video, 0, Math.floor((h - alt) / 2), w, alt, 0, 0, w, alt);
+        return canvas;
+    }
+
+    async function loop() {
+        if (!rodando) return;
+        try {
+            quadro++;
+            // alterna: faixa central (mais rápido/preciso) e quadro inteiro
+            const fonte = quadro % 3 === 0 ? video : recorteFaixa();
+            if (fonte) {
+                for (const texto of await lerDe(fonte)) {
+                    const r = decodificar(texto);
+                    if (r.ok) {
+                        mostrar(texto, 'câmera');
+                        msg.textContent = 'Chave lida.';
+                        await pararCamera();
+                        return;
+                    }
+                    if (texto !== ultimoInvalido) {
+                        ultimoInvalido = texto;
+                        msg.textContent = `Li "${texto.slice(0, 50)}", mas não é uma chave válida. Continue apontando...`;
+                    }
+                }
+            }
+        } catch (e) {
+            console.warn('[leitor-nf]', e);
+        }
+        setTimeout(loop, 120);
+    }
+
+    async function pararCamera() {
+        rodando = false;
+        if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; }
+        video.srcObject = null;
+        leitorEl.classList.add('d-none');
+        zoomBox.classList.add('d-none');
+        el('nf-btn-parar').classList.add('d-none');
+        el('nf-btn-camera').classList.remove('d-none');
+    }
+
+    el('nf-btn-camera').addEventListener('click', async () => {
+        if (!window.isSecureContext || !navigator.mediaDevices) {
+            msg.textContent = 'A câmera só funciona em HTTPS. Abra esta página pelo endereço https.';
+            return;
+        }
+        msg.textContent = 'Carregando o leitor...';
+        try {
+            stream = await navigator.mediaDevices.getUserMedia({
+                audio: false,
+                video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+            });
+        } catch (e) {
+            msg.textContent = 'Não foi possível abrir a câmera: ' + (e && e.message ? e.message : e);
+            return;
+        }
+        video.srcObject = stream;
+        await video.play().catch(() => {});
+        leitorEl.classList.remove('d-none');
+        el('nf-btn-camera').classList.add('d-none');
+        el('nf-btn-parar').classList.remove('d-none');
+
+        // zoom, quando o aparelho permite: ajuda a focar sem encostar no papel
+        const track = stream.getVideoTracks()[0];
+        const cap = track && track.getCapabilities ? track.getCapabilities() : {};
+        if (cap.zoom) {
+            zoomInput.min = cap.zoom.min; zoomInput.max = cap.zoom.max; zoomInput.step = cap.zoom.step || 0.1;
+            const inicial = Math.min(cap.zoom.max, Math.max(cap.zoom.min, 2));
+            zoomInput.value = inicial;
+            track.applyConstraints({ advanced: [{ zoom: inicial }] }).catch(() => {});
+            zoomInput.oninput = () => track.applyConstraints({ advanced: [{ zoom: Number(zoomInput.value) }] }).catch(() => {});
+            zoomBox.classList.remove('d-none');
+        }
+        msg.textContent = 'Encaixe o código de barras na faixa, com a nota na horizontal, a uns 15–20 cm.';
+        ultimoInvalido = '';
+        rodando = true;
+        loop();
+    });
+    el('nf-btn-parar').addEventListener('click', pararCamera);
+
+    // Foto: lê da imagem em resolução cheia; tenta também girada 90°
+    el('nf-foto').addEventListener('change', async (e) => {
+        const arquivo = e.target.files && e.target.files[0];
+        if (!arquivo) return;
+        await pararCamera();
+        msg.textContent = 'Lendo a foto...';
+        try {
+            const img = await createImageBitmap(arquivo);
+            let textos = await lerDe(img);
+            if (!textos.length) {
+                canvas.width = img.height; canvas.height = img.width;
+                ctx.save(); ctx.translate(img.height, 0); ctx.rotate(Math.PI / 2); ctx.drawImage(img, 0, 0); ctx.restore();
+                textos = await lerDe(canvas);
+            }
+            if (!textos.length) throw new Error('nada');
+            mostrar(textos[0], 'foto');
+            msg.textContent = '';
+        } catch (_) {
+            msg.textContent = 'Não encontrei o código de barras na foto. Tire mais perto, com o código nítido e inteiro na imagem.';
+        } finally {
+            e.target.value = '';
+        }
+    });
+})();
+</script>
+{% endblock %}
