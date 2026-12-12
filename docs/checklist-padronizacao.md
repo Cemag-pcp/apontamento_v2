@@ -32,26 +32,26 @@ Acompanhamento da aplicação do [padrão de telas](padrao-telas.md) em todo o s
 | # | Tela | Arquivo | Hoje | 1 | 2 | 3 | 4 | 5 | Aprovado em |
 |---|---|---|---|---|---|---|---|---|---|
 | 1 | core_almox · produtos almox (piloto) | `core_almox/templates/home/produtos_almox.html` | feito na Onda 0 | ☑ | ☑ | ☑ | ☑ | ☑ | 11/12/2026 |
-| 2 | core_almox · funcionarios almox | `core_almox/templates/home/funcionarios_almox.html` | 2 form POST (recarrega); 1 confirm(); 1 tabela(s) | ☐ | ☐ | ☐ | ☐ | ☐ | |
-| 3 | core_almox · configuracoes sla | `core_almox/templates/home/configuracoes_sla.html` | 2 form POST (recarrega); 1 confirm(); 1 tabela(s) | ☐ | ☐ | ☐ | ☐ | ☐ | |
-| 4 | cadastro · maquinas | `cadastro/templates/maquinas/maquinas.html` | 1 tabela(s); já usa Swal/toast | ☐ | ☐ | ☐ | ☐ | ☐ | |
-| 5 | cadastro · operadores | `cadastro/templates/operadores/operadores.html` | 1 tabela(s); já usa Swal/toast | ☐ | ☐ | ☐ | ☐ | ☐ | |
-| 6 | cadastro · chapas corte | `cadastro/templates/chapas_corte.html` | 1 tabela(s); já usa Swal/toast | ☐ | ☐ | ☐ | ☐ | ☐ | |
-| 7 | cadastro · cadastro pecas | `cadastro/templates/cadastro_pecas.html` | 1 alert(); 1 tabela(s); já usa Swal/toast | ☐ | ☐ | ☐ | ☐ | ☐ | |
-| 8 | cadastro · cadastro conjuntos | `cadastro/templates/cadastro_conjuntos.html` | 1 alert(); 1 tabela(s); já usa Swal/toast | ☐ | ☐ | ☐ | ☐ | ☐ | |
-| 9 | cadastro · cadastro tubos | `cadastro/templates/cadastro_tubos.html` | 1 confirm(); 1 alert(); 1 tabela(s); já usa Swal/toast | ☐ | ☐ | ☐ | ☐ | ☐ | |
-| 10 | cadastro · cadastro carretas explodidas | `cadastro/templates/cadastro_carretas_explodidas.html` | 1 alert(); 1 tabela(s); já usa Swal/toast | ☐ | ☐ | ☐ | ☐ | ☐ | |
-| 11 | cadastro · cadastro itens explodidos | `cadastro/templates/cadastro_itens_explodidos.html` | 3 form POST (recarrega); 1 confirm(); 1 tabela(s) | ☐ | ☐ | ☐ | ☐ | ☐ | |
-| 12 | cadastro · configuracoes | `cadastro/templates/configuracoes/configuracoes.html` | já usa Swal/toast | ☐ | ☐ | ☐ | ☐ | — | |
-| 13 | inspecao · conjuntos inspecionados | `inspecao/templates/conjuntos_inspecionados.html` | 1 tabela(s); já usa Swal/toast | ☐ | ☐ | ☐ | ☐ | ☐ | |
-| 14 | inspecao · cadastro pecas estanqueidade | `inspecao/templates/cadastro_pecas_estanqueidade.html` | 1 tabela(s); já usa Swal/toast | ☐ | ☐ | ☐ | ☐ | ☐ | |
-| 15 | core · acessos | `core/templates/acessos/acessos.html` | 1 tabela(s); já usa Swal/toast | ☐ | ☐ | ☐ | ☐ | ☐ | |
+| 2 | core_almox · funcionarios almox | `core_almox/templates/home/funcionarios_almox.html` | feito | ☑ | ☑ | ☑ | ☑ | ☑ | 11/12/2026 |
+| 3 | core_almox · configuracoes sla | `core_almox/templates/home/configuracoes_sla.html` | feito | ☑ | — | ☑ | ☑ | ☑ | 11/12/2026 |
+| 4 | cadastro · maquinas | `cadastro/templates/maquinas/maquinas.html` | feito | ☑ | ☑ | ☑ | ☑ | ☑ | 12/12/2026 |
+| 5 | cadastro · operadores | `cadastro/templates/operadores/operadores.html` | feito | ☑ | ☑ | ☑ | ☑ | ☑ | 12/12/2026 |
+| 6 | cadastro · chapas corte | `cadastro/templates/chapas_corte.html` | feito | ☑ | ☑ | ☑ | ☑ | ☑ | 12/12/2026 |
+| 7 | cadastro · cadastro pecas | `cadastro/templates/cadastro_pecas.html` | feito | ☑ | ☑ | ☑ | ☑ | ☑ | 12/12/2026 |
+| 8 | cadastro · cadastro conjuntos | `cadastro/templates/cadastro_conjuntos.html` | feito | ☑ | ☑ | ☑ | ☑ | ☑ | 12/12/2026 |
+| 9 | cadastro · cadastro tubos | `cadastro/templates/cadastro_tubos.html` | feito | ☑ | ☑ | ☑ | ☑ | ☑ | 12/12/2026 |
+| 10 | cadastro · cadastro carretas explodidas | `cadastro/templates/cadastro_carretas_explodidas.html` | feito | ☑ | ☑ | ☑ | ☑ | ☑ | 12/12/2026 |
+| 11 | cadastro · cadastro itens explodidos | `cadastro/templates/cadastro_itens_explodidos.html` | feito | ☑ | ☑ | ☑ | ☑ | ☑ | 12/12/2026 |
+| 12 | cadastro · notificação whatsapp (antiga "configuracoes") | `cadastro/templates/configuracoes/configuracoes.html` | feito | ☑ | ☑ | ☑ | ☑ | ☑ | 12/12/2026 |
+| 13 | inspecao · conjuntos inspecionados | `inspecao/templates/conjuntos_inspecionados.html` | feito | ☑ | ☑ | ☑ | ☑ | ☑ | 12/12/2026 |
+| 14 | inspecao · cadastro pecas estanqueidade | `inspecao/templates/cadastro_pecas_estanqueidade.html` | feito | ☑ | ☑ | ☑ | ☑ | ☑ | 12/12/2026 |
+| 15 | core · acessos | `core/templates/acessos/acessos.html` | feito | ☑ | ☑ | ☑ | ☑ | ☑ | 12/12/2026 |
 
 ## Onda 2 — Almoxarifado (solicitações e históricos)
 
 | # | Tela | Arquivo | Hoje | 1 | 2 | 3 | 4 | 5 | Aprovado em |
 |---|---|---|---|---|---|---|---|---|---|
-| 1 | solicitacao_almox · solicitacao | `solicitacao_almox/templates/solicitacao.html` | 4 form POST (recarrega); 1 alert(); já usa Swal/toast | ☐ | ☐ | ☐ | ☐ | — | |
+| 1 | solicitacao_almox · solicitacao | `solicitacao_almox/templates/solicitacao.html` | feito — aguardando aprovação | ☑ | — | ☑ | ☑ | — | |
 | 2 | solicitacao_almox · solicitacao cadastro | `solicitacao_almox/templates/solicitacao-cadastro.html` | 2 form POST (recarrega); 4 alert(); 2 tabela(s) | ☐ | ☐ | ☐ | ☐ | ☐ | |
 | 3 | solicitacao_almox · editar solicitacao | `solicitacao_almox/templates/editar_solicitacao.html` | 2 form POST (recarrega) | ☐ | ☐ | ☐ | ☐ | — | |
 | 4 | core_almox · lista solicitacoes | `core_almox/templates/home/lista_solicitacoes.html` | 2 form POST (recarrega); 7 alert(); 3 tabela(s) | ☐ | ☐ | ☐ | ☐ | ☐ | |

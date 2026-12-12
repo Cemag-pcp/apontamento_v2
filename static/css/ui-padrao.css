@@ -26,7 +26,7 @@
 .ui-toolbar .form-select,
 .ui-toolbar .form-control,
 .ui-btn {
-    height: 32px; font-size: 13px; border-radius: 6px;
+    height: 32px; font-size: 13px; border-radius: 6px; white-space: nowrap;
     border-color: var(--ui-borda-campo); box-shadow: var(--ui-sombra-campo);
 }
 .ui-toolbar .form-select { width: auto; padding-right: 2rem; }
@@ -57,6 +57,9 @@
 .ui-tabela .ui-cinza, .ui-cinza { color: var(--ui-suave); }
 .ui-tabela .ui-num { text-align: right; font-variant-numeric: tabular-nums; }
 .ui-tabela .form-check-input { margin: 0; cursor: pointer; vertical-align: middle; }
+/* linha que abre um detalhe ao clicar (ex.: tipos de notificação) */
+.ui-tabela tr.ui-linha-clicavel { cursor: pointer; }
+.ui-tabela tr.ui-linha-clicavel:focus-visible td { background: var(--ui-hover); outline: none; }
 .ui-vazio { text-align: center; color: var(--ui-suave); padding: 40px 12px !important; }
 
 /* conteúdo sendo recarregado (filtro/paginação): mantém no lugar, esmaecido */
@@ -117,6 +120,8 @@ select.is-invalid + .select2-container .select2-selection,
 }
 /* grupo de checkboxes/radios obrigatório (ex.: "selecione ao menos uma classe") */
 /* (o Bootstrap já mostra o .invalid-feedback irmão de qualquer .is-invalid) */
+/* campo dentro de .input-group: o UI.marcarErros põe a mensagem depois do grupo */
+.input-group:has(.is-invalid) + .invalid-feedback { display: block; }
 .ui-grupo { border: 1px solid var(--ui-borda-campo); border-radius: 6px; }
 
 @media (max-width: 576px) {

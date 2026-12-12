@@ -12,6 +12,8 @@ from django.utils.timesince import timesince
 from django.db import transaction, IntegrityError
 from django.db.models import Prefetch, Count, Q
 from django.contrib.auth.models import User
+
+from core.respostas import resposta_erro, resposta_ok
 from django.contrib import messages
 from django.views.decorators.http import require_GET, require_POST
 from django.core.paginator import Paginator
@@ -27,6 +29,7 @@ from apontamento_usinagem.models import PecasOrdem as PecasOrdemUsinagem
 from apontamento_estamparia.models import PecasOrdem as PecasOrdemEstamparia
 
 import json
+import re
 import time
 
 @login_required  # Garante que apenas usuários autenticados possam acessar a view
@@ -938,9 +941,12 @@ def get_maquinas_disponiveis(request):
 
 @login_required
 def acessos(request):
-    if not hasattr(request.user, 'profile') or request.user.profile.tipo_acesso != 'admin':
+    if not _usuario_e_admin(request.user):
         return render(request, 'home/erro-acesso.html', status=403)
-    return render(request, 'acessos/acessos.html')
+    return render(request, 'acessos/acessos.html', {
+        'tipos': Profile.ACESSO_CHOICES,
+        'setores': list(Setor.objects.order_by('nome').values('id', 'nome')),
+    })
 
 
 def _usuario_e_admin(user):
@@ -968,30 +974,79 @@ def _setores_por_ids(setor_ids):
     return setores
 
 
+def _usuario_json(user, profile, setores=None):
+    setores = profile.setores.all() if setores is None else setores
+    return {
+        "id": user.id,
+        "username": user.username,
+        "ativo": user.is_active,
+        "tipo_acesso": profile.tipo_acesso,
+        "tipo_rotulo": profile.get_tipo_acesso_display(),
+        "setores": [{"id": setor.id, "nome": setor.nome} for setor in setores],
+    }
+
+
+_USERNAME_VALIDO = re.compile(r'^[\w.@+-]+$')
+
+
+def _validar_usuario(data, user_id=None, criando=False):
+    """Valida nome, senha, tipo e setores; devolve (campos, setores, erros por campo)."""
+    username = str(data.get("username") or "").strip()
+    password = str(data.get("password") or "").strip()
+    tipo_acesso = str(data.get("tipo_acesso") or "").strip()
+    erros = {}
+
+    if not username:
+        erros["username"] = "Informe o nome de usuário."
+    elif len(username) > 150:
+        erros["username"] = "Use no máximo 150 caracteres."
+    elif not _USERNAME_VALIDO.match(username):
+        erros["username"] = "Use só letras, números e . @ + - _ (sem espaços)."
+    elif User.objects.filter(username__iexact=username).exclude(pk=user_id).exists():
+        erros["username"] = "Já existe um usuário com esse nome."
+
+    if criando and not password:
+        erros["password"] = "Informe a senha."
+
+    if criando:
+        if not tipo_acesso:
+            erros["tipo_acesso"] = "Selecione o tipo de acesso."
+        elif tipo_acesso not in dict(Profile.ACESSO_CHOICES):
+            erros["tipo_acesso"] = "Tipo de acesso inválido."
+
+    setores = []
+    try:
+        setores = _setores_por_ids(data.get("setor_ids", []))
+    except ValueError as e:
+        erros["setor_ids"] = str(e)
+
+    return {"username": username, "password": password, "tipo_acesso": tipo_acesso}, setores, erros
+
+
+def _ler_json_corpo(request):
+    try:
+        data = json.loads(request.body or b"{}")
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
 @login_required
 def api_listar_usuarios(request):
     if not _usuario_e_admin(request.user):
-        return JsonResponse({"error": "Acesso negado."}, status=403)
+        return resposta_erro("Acesso negado.", status=403)
 
-    users = (
+    profiles = (
         Profile.objects
         .select_related("user")
-        .prefetch_related("permissoes", "setores")
-        .all()
+        .prefetch_related("setores")
+        .annotate(total_permissoes=Count("permissoes", distinct=True))
+        .order_by("user__username")
     )
 
     usuarios_json = [
-        {
-            "id": user.user.id,
-            "username": user.user.username,
-            "tipo_acesso": user.tipo_acesso,
-            "permissoes": list(user.permissoes.values_list("nome", flat=True)),
-            "setores": [
-                {"id": setor.id, "nome": setor.nome}
-                for setor in user.setores.all()
-            ],
-        }
-        for user in users
+        {**_usuario_json(p.user, p), "total_permissoes": p.total_permissoes}
+        for p in profiles
     ]
     return JsonResponse(usuarios_json, safe=False)
 
@@ -999,36 +1054,25 @@ def api_listar_usuarios(request):
 @login_required
 def api_listar_acessos(request, user_id):
     if not _usuario_e_admin(request.user):
-        return JsonResponse({"error": "Acesso negado."}, status=403)
+        return resposta_erro("Acesso negado.", status=403)
 
-    try:
-        # Obtém todas as permissões cadastradas no sistema
-        todas_as_rotas = RotaAcesso.objects.all()
+    profile = Profile.objects.filter(user_id=user_id).first()
+    if profile is None:
+        return resposta_erro("Usuário não encontrado.", status=404)
 
-        # Obtém o perfil do usuário
-        profile = Profile.objects.get(user_id=user_id)
+    permissoes_usuario = set(profile.permissoes.values_list("id", flat=True))
+    acessos = [
+        {
+            "id": rota.id,
+            "nome": rota.nome,
+            "descricao": rota.descricao,
+            "ativo": rota.id in permissoes_usuario,
+            "app": rota.get_app_display(),
+        }
+        for rota in RotaAcesso.objects.all()
+    ]
+    return JsonResponse(acessos, safe=False)
 
-        # Obtém os IDs das permissões que o usuário já possui
-        permissoes_usuario = set(profile.permissoes.all().values_list("id", flat=True))
-
-        # Estrutura a resposta JSON
-        acessos = [
-            {
-                "id": rota.id, 
-                "nome": rota.nome, 
-                "descricao": rota.descricao, 
-                "ativo": rota.id in permissoes_usuario,  # Verifica se o usuário tem essa permissão
-                "app": rota.get_app_display()
-            }
-            for rota in todas_as_rotas
-        ]
-
-        return JsonResponse(acessos, safe=False)
-
-    except Profile.DoesNotExist:
-        return JsonResponse({"error": "Perfil não encontrado!"}, status=404)
-    except Exception as e:
-        return JsonResponse({"error": str(e)}, status=500)
 
 def api_usuario_acessos(request, user_id):
     user = get_object_or_404(User, id=user_id)
@@ -1040,150 +1084,131 @@ def api_usuario_acessos(request, user_id):
 
     return JsonResponse({"acessos": acessos})
 
-@csrf_exempt
 @login_required
 def api_criar_usuario(request):
     if request.method != "POST":
-        return JsonResponse({"error": "Método não permitido!"}, status=405)
+        return resposta_erro("Método não permitido.", status=405)
+    if not _usuario_e_admin(request.user):
+        return resposta_erro("Acesso negado.", status=403)
 
-    if not hasattr(request.user, 'profile') or request.user.profile.tipo_acesso != 'admin':
-        return JsonResponse({"error": "Acesso negado."}, status=403)
+    data = _ler_json_corpo(request)
+    if data is None:
+        return resposta_erro("Dados inválidos.")
 
-    try:
-        data = json.loads(request.body)
-        username = data.get("username", "").strip()
-        password = data.get("password", "").strip()
-        tipo_acesso = data.get("tipo_acesso", "").strip()
-        setores = _setores_por_ids(data.get("setor_ids", []))
+    campos, setores, erros = _validar_usuario(data, criando=True)
+    if erros:
+        return resposta_erro("Corrija os campos destacados.", erros=erros)
 
-        if not username or not password or not tipo_acesso:
-            return JsonResponse({"error": "Usuário, senha e tipo de acesso são obrigatórios."}, status=400)
+    with transaction.atomic():
+        user = User.objects.create_user(username=campos["username"], password=campos["password"])
+        profile = Profile.objects.create(user=user, tipo_acesso=campos["tipo_acesso"])
+        profile.setores.set(setores)
 
-        tipos_validos = [c[0] for c in Profile.ACESSO_CHOICES]
-        if tipo_acesso not in tipos_validos:
-            return JsonResponse({"error": "Tipo de acesso inválido."}, status=400)
-
-        if User.objects.filter(username=username).exists():
-            return JsonResponse({"error": "Já existe um usuário com esse nome."}, status=400)
-
-        with transaction.atomic():
-            user = User.objects.create_user(username=username, password=password)
-            profile = Profile.objects.create(user=user, tipo_acesso=tipo_acesso)
-            profile.setores.set(setores)
-
-        return JsonResponse({
-            "message": "Usuário criado com sucesso!",
-            "user": {
-                "id": user.id,
-                "username": user.username,
-                "tipo_acesso": tipo_acesso,
-                "setores": [
-                    {"id": setor.id, "nome": setor.nome}
-                    for setor in setores
-                ],
-            }
-        }, status=201)
-
-    except ValueError as e:
-        return JsonResponse({"error": str(e)}, status=400)
-    except Exception as e:
-        return JsonResponse({"error": str(e)}, status=500)
+    return resposta_ok(
+        f'Usuário "{user.username}" cadastrado.',
+        status=201,
+        user=_usuario_json(user, profile, setores),
+    )
 
 
-@csrf_exempt
 @login_required
 def api_editar_usuario(request, user_id):
     if request.method != "POST":
-        return JsonResponse({"error": "Método não permitido!"}, status=405)
-
+        return resposta_erro("Método não permitido.", status=405)
     if not _usuario_e_admin(request.user):
-        return JsonResponse({"error": "Acesso negado."}, status=403)
+        return resposta_erro("Acesso negado.", status=403)
 
-    try:
-        data = json.loads(request.body)
-        username = data.get("username", "").strip()
-        password = data.get("password", "").strip()
-        setores = _setores_por_ids(data.get("setor_ids", []))
+    user = User.objects.filter(pk=user_id).first()
+    profile = Profile.objects.filter(user_id=user_id).first()
+    if user is None or profile is None:
+        return resposta_erro("Usuário não encontrado.", status=404)
 
-        if not username:
-            return JsonResponse({"error": "Nome de usuário é obrigatório."}, status=400)
+    data = _ler_json_corpo(request)
+    if data is None:
+        return resposta_erro("Dados inválidos.")
 
-        user = get_object_or_404(User, id=user_id)
-        profile = get_object_or_404(Profile, user=user)
+    campos, setores, erros = _validar_usuario(data, user_id=user.id)
+    if erros:
+        return resposta_erro("Corrija os campos destacados.", erros=erros)
 
-        if User.objects.filter(username=username).exclude(pk=user.id).exists():
-            return JsonResponse(
-                {"error": "Já existe um usuário com esse nome."},
-                status=400,
-            )
+    senha_alterada = bool(campos["password"])
+    with transaction.atomic():
+        user.username = campos["username"]
+        if senha_alterada:
+            user.set_password(campos["password"])
+        user.save()
+        profile.setores.set(setores)
 
-        senha_alterada = bool(password)
-        with transaction.atomic():
-            user.username = username
-            if senha_alterada:
-                user.set_password(password)
-            user.save()
-            profile.setores.set(setores)
+    if senha_alterada and request.user.id == user.id:
+        update_session_auth_hash(request, user)
 
-        if senha_alterada and request.user.id == user.id:
-            update_session_auth_hash(request, user)
-
-        return JsonResponse({
-            "message": "Usuário atualizado com sucesso!",
-            "user": {
-                "id": user.id,
-                "username": user.username,
-                "tipo_acesso": profile.tipo_acesso,
-                "setores": [
-                    {"id": setor.id, "nome": setor.nome}
-                    for setor in setores
-                ],
-            },
-        })
-
-    except Http404:
-        return JsonResponse({"error": "Usuário não encontrado."}, status=404)
-    except json.JSONDecodeError:
-        return JsonResponse({"error": "JSON inválido."}, status=400)
-    except ValueError as e:
-        return JsonResponse({"error": str(e)}, status=400)
-    except Exception as e:
-        return JsonResponse({"error": str(e)}, status=500)
+    return resposta_ok(
+        f'Usuário "{user.username}" atualizado.',
+        user=_usuario_json(user, profile, setores),
+    )
 
 
-@csrf_exempt
+@login_required
+def api_ativar_usuario(request, user_id):
+    """Ativa/desativa o usuário. Inativo não entra no sistema nem no app (sessão e token deixam de valer)."""
+    if request.method != "POST":
+        return resposta_erro("Método não permitido.", status=405)
+    if not _usuario_e_admin(request.user):
+        return resposta_erro("Acesso negado.", status=403)
+
+    user = User.objects.filter(pk=user_id).first()
+    if user is None:
+        return resposta_erro("Usuário não encontrado.", status=404)
+
+    data = _ler_json_corpo(request)
+    if data is None or not isinstance(data.get("ativo"), bool):
+        return resposta_erro("Dados inválidos.")
+    ativo = data["ativo"]
+
+    # quem desativa é sempre um admin ativo, então nunca fica sem admin
+    if not ativo and user.pk == request.user.pk:
+        return resposta_erro("Você não pode desativar o seu próprio usuário.")
+
+    if user.is_active != ativo:
+        user.is_active = ativo
+        user.save(update_fields=["is_active"])
+
+    return resposta_ok(
+        f'Usuário "{user.username}" {"ativado" if ativo else "desativado"}.',
+        ativo=user.is_active,
+    )
+
+
 @login_required
 def api_atualizar_acessos(request, user_id):
     if request.method != "POST":
-        return JsonResponse({"error": "Método não permitido!"}, status=405)
-
+        return resposta_erro("Método não permitido.", status=405)
     if not _usuario_e_admin(request.user):
-        return JsonResponse({"error": "Acesso negado."}, status=403)
+        return resposta_erro("Acesso negado.", status=403)
+
+    profile = Profile.objects.select_related("user").filter(user_id=user_id).first()
+    if profile is None:
+        return resposta_erro("Usuário não encontrado.", status=404)
+
+    data = _ler_json_corpo(request)
+    if data is None:
+        return resposta_erro("Dados inválidos.")
 
     try:
-        data = json.loads(request.body)
-        profile = Profile.objects.get(user_id=user_id)
+        permissoes_ids = {int(i) for i in (data.get("permissoes") or [])}
+    except (TypeError, ValueError):
+        return resposta_erro("Uma ou mais permissões são inválidas.")
 
-        # Converte os IDs para inteiros
-        permissoes_ids = list(map(int, data.get("permissoes", [])))
-        # Busca as permissões pelo ID corretamente
-        permissoes_novas = RotaAcesso.objects.filter(id__in=permissoes_ids)
-        if permissoes_novas.count() != len(set(permissoes_ids)):
-            return JsonResponse({"error": "Uma ou mais permissões são inválidas."}, status=400)
+    permissoes_novas = list(RotaAcesso.objects.filter(id__in=permissoes_ids))
+    if len(permissoes_novas) != len(permissoes_ids):
+        return resposta_erro("Uma ou mais permissões são inválidas.")
 
-        # Atualiza as permissões do perfil
-        profile.permissoes.set(permissoes_novas)
+    profile.permissoes.set(permissoes_novas)
+    return resposta_ok(
+        f'Permissões de "{profile.user.username}" atualizadas.',
+        total_permissoes=len(permissoes_novas),
+    )
 
-        return JsonResponse({
-            "message": "Acessos atualizados com sucesso!",
-        })
-
-    except Profile.DoesNotExist:
-        return JsonResponse({"error": "Perfil não encontrado!"}, status=404)
-    except (TypeError, ValueError) as e:
-        return JsonResponse({"error": str(e)}, status=400)
-    except Exception as e:
-        return JsonResponse({"error": str(e)}, status=500)
 
 def retornar_processo(request):
     if request.method != 'POST':

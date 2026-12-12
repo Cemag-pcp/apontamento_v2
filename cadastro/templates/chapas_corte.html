@@ -5,128 +5,100 @@
 <title>Chapas de corte</title>
 {% endblock %}
 
-{% block links %}
-<link rel="stylesheet" href="{% static 'css/operadores-admin.css' %}">
-{% endblock %}
-
 {% block content %}
-<div id="chapas-corte-app" data-api-url="{% url 'cadastro:chapas_corte_api' %}">
-    <div class="operators-admin-page">
-        <section class="operators-shell">
-            <header class="operators-topbar">
-                <h1 class="operators-title">Chapas de corte</h1>
-                <button class="primary-toolbar-button" id="btn-add-chapa" type="button">
-                    <i class="bi bi-plus-lg"></i>
-                    <span>Nova chapa</span>
-                </button>
-            </header>
+<div class="container-fluid px-4 mt-4 ui-pagina" id="chapas-corte-app" data-api-url="{% url 'cadastro:chapas_corte_api' %}">
+    <h2 class="ui-titulo mb-3">Chapas de corte</h2>
 
-            <div class="card card-surface mb-3">
-                <div class="card-body">
-                    <div class="row g-3 align-items-end">
-                        <div class="col-md-6 col-12">
-                            <label class="form-label small text-secondary">Busca</label>
-                            <input id="f-search-chapa" type="text" class="form-control form-control-sm" placeholder="Texto da planilha ou codigo">
-                        </div>
-                        <div class="col-md-3 col-12">
-                            <label class="form-label small text-secondary">Status</label>
-                            <select id="f-ativo-chapa" class="form-select form-select-sm">
-                                <option value="true">Ativas</option>
-                                <option value="false">Inativas</option>
-                                <option value="all">Todas</option>
-                            </select>
-                        </div>
-                        <div class="col-md-3 col-12 d-flex gap-2">
-                            <button id="apply-filters-chapa" class="btn btn-primary btn-sm flex-fill" type="button">
-                                <i class="bi bi-funnel me-1"></i>Aplicar
-                            </button>
-                            <button id="clear-filters-chapa" class="btn btn-outline-secondary btn-sm" type="button">
-                                Limpar
-                            </button>
-                        </div>
-                    </div>
-                </div>
+    <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3 ui-toolbar">
+        <form id="chapasFiltros" class="d-flex flex-wrap align-items-center gap-2" role="search" onsubmit="return false;">
+            <select id="f-ativo-chapa" name="ativo" class="form-select" aria-label="Filtro de status">
+                <option value="true">Apenas ativas</option>
+                <option value="false">Apenas inativas</option>
+                <option value="all">Todas</option>
+            </select>
+            <div class="ui-busca">
+                <i class="bi bi-search"></i>
+                <input id="f-search-chapa" type="search" name="search" class="form-control" placeholder="Buscar texto da planilha ou código" aria-label="Buscar por texto da planilha ou código" autocomplete="off">
             </div>
+            <button type="button" class="ui-btn ui-btn-claro d-none" data-chapas-limpar>Limpar</button>
+        </form>
 
-            <section class="operators-table-card">
-                <div class="table-responsive" style="max-height: 65vh; overflow: auto;">
-                    <table class="operators-table">
-                        <thead>
-                            <tr>
-                                <th>Como aparece na planilha</th>
-                                <th class="text-end">Espessura</th>
-                                <th>Codigo</th>
-                                <th class="text-end">Largura</th>
-                                <th>Tipo</th>
-                                <th>Status</th>
-                                <th class="col-actions text-end">Acoes</th>
-                            </tr>
-                        </thead>
-                        <tbody id="chapas-corte-body">
-                            <tr>
-                                <td colspan="7">
-                                    <div id="overlayLoading" class="operators-loading">
-                                        <div class="spinner-border text-primary" role="status"></div>
-                                        <span>Carregando chapas...</span>
-                                    </div>
-                                </td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
+        <button class="ui-btn ui-btn-primario" id="btn-add-chapa" type="button">
+            <i class="bi bi-plus-lg"></i> Nova chapa
+        </button>
+    </div>
 
-                <footer class="operators-table-footer">
-                    <div class="footer-left">
-                        <label for="page-size-chapa" class="footer-label">Linhas por pagina</label>
-                        <select id="page-size-chapa" class="footer-select">
-                            <option value="25">25</option>
-                            <option value="50" selected>50</option>
-                            <option value="100">100</option>
-                        </select>
-                        <span id="pagination-summary-chapa" class="footer-summary">0-0 de 0</span>
-                    </div>
-                    <nav class="operators-pagination" id="chapas-corte-pagination"></nav>
-                </footer>
-            </section>
-        </section>
+    <div id="chapasLista">
+        <div class="ui-card">
+            <div class="table-responsive">
+                <table class="table ui-tabela">
+                    <thead>
+                        <tr>
+                            <th>Como aparece na planilha</th>
+                            <th class="ui-num">Espessura</th>
+                            <th>Código</th>
+                            <th class="ui-num">Largura</th>
+                            <th>Tipo</th>
+                            <th>Status</th>
+                            <th style="width: 48px;"><span class="visually-hidden">Ações</span></th>
+                        </tr>
+                    </thead>
+                    <tbody id="chapas-corte-body">
+                        <tr><td colspan="7" class="ui-vazio">Carregando chapas...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mt-3 mb-5 ui-rodape">
+            <div class="d-flex align-items-center gap-2">
+                <span id="pagination-summary-chapa">Resultados: 0</span>
+                <select id="page-size-chapa" class="form-select form-select-sm w-auto" aria-label="Linhas por página">
+                    <option value="25">25 por página</option>
+                    <option value="50" selected>50 por página</option>
+                    <option value="100">100 por página</option>
+                </select>
+            </div>
+            <nav class="ui-paginas" id="chapas-corte-pagination" aria-label="Paginação"></nav>
+        </div>
     </div>
 </div>
 
 <div class="modal fade" id="chapa-modal" tabindex="-1" aria-labelledby="chapa-modal-label" aria-hidden="true">
-    <div class="modal-dialog modal-lg modal-dialog-centered">
+    <div class="modal-dialog modal-lg">
         <div class="modal-content">
-            <form id="chapa-form">
-                {% csrf_token %}
-                <input type="hidden" id="chapa-id" name="id">
-                <div class="modal-header">
-                    <h5 class="modal-title" id="chapa-modal-label">Nova chapa de corte</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
-                </div>
-                <div class="modal-body">
+            <div class="modal-header">
+                <h3 class="modal-title fs-6 fw-bold mb-0" id="chapa-modal-label">Nova chapa de corte</h3>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <form id="chapa-form" novalidate>
+                    {% csrf_token %}
+                    <input type="hidden" id="chapa-id" name="id">
                     <div class="row g-3">
                         <div class="col-md-5 col-12">
-                            <label class="form-label small text-secondary">Como aparece na planilha</label>
-                            <input id="chapa-como-aparece" name="como_aparece_planilha" type="text" class="form-control form-control-sm" required>
+                            <label for="chapa-como-aparece" class="form-label small fw-semibold">Como aparece na planilha <span class="ui-obrigatorio">*</span></label>
+                            <input id="chapa-como-aparece" name="como_aparece_planilha" type="text" class="form-control form-control-sm" maxlength="80" required data-ui-mensagem="Informe como a chapa aparece na planilha.">
                         </div>
                         <div class="col-md-3 col-12">
-                            <label class="form-label small text-secondary">Espessura</label>
-                            <input id="chapa-espessura" name="espessura" type="text" inputmode="decimal" class="form-control form-control-sm" placeholder="Ex.: 6,35" required>
+                            <label for="chapa-espessura" class="form-label small fw-semibold">Espessura <span class="ui-obrigatorio">*</span></label>
+                            <input id="chapa-espessura" name="espessura" type="text" inputmode="decimal" class="form-control form-control-sm" placeholder="Ex.: 6,35" required data-ui-mensagem="Informe a espessura.">
                         </div>
                         <div class="col-md-4 col-12">
-                            <label class="form-label small text-secondary">Codigo</label>
-                            <input id="chapa-codigo" name="codigo" type="text" class="form-control form-control-sm">
+                            <label for="chapa-codigo" class="form-label small fw-semibold">Código</label>
+                            <input id="chapa-codigo" name="codigo" type="text" class="form-control form-control-sm" maxlength="20">
                         </div>
                         <div class="col-md-4 col-12">
-                            <label class="form-label small text-secondary">Largura minima</label>
+                            <label for="chapa-largura" class="form-label small fw-semibold">Largura mínima</label>
                             <input id="chapa-largura" name="largura" type="text" inputmode="decimal" class="form-control form-control-sm" placeholder="Ex.: 1200,00">
                         </div>
                         <div class="col-md-4 col-12">
-                            <label class="form-label small text-secondary">Largura maxima</label>
+                            <label for="chapa-largura-maxima" class="form-label small fw-semibold">Largura máxima</label>
                             <input id="chapa-largura-maxima" name="largura_maxima" type="text" inputmode="decimal" class="form-control form-control-sm" placeholder="Ex.: 1300,00">
                         </div>
                         <div class="col-md-4 col-12">
-                            <label class="form-label small text-secondary">Tipo de chapa</label>
-                            <div id="chapa-tipo-chapa" class="d-grid gap-1">
+                            <label class="form-label small fw-semibold">Tipo de chapa</label>
+                            <div id="chapa-tipo-chapa" class="ui-grupo p-2 d-grid gap-1">
                                 <label class="form-check-label small">
                                     <input class="form-check-input me-1 chapa-tipo-checkbox" type="checkbox" name="tipos_chapa" value="aco_carbono">
                                     Aço carbono
@@ -146,36 +118,12 @@
                             </div>
                         </div>
                     </div>
-                </div>
-                <div class="modal-footer">
-                    <button class="btn btn-outline-secondary btn-sm" type="button" data-bs-dismiss="modal">Cancelar</button>
-                    <button class="btn btn-primary btn-sm" type="submit" id="save-chapa-btn">
-                        <i class="bi bi-check-lg me-1"></i>Salvar
-                    </button>
-                </div>
-            </form>
-        </div>
-    </div>
-</div>
-
-<div class="modal fade" id="toggle-chapa-modal" tabindex="-1" aria-labelledby="toggle-chapa-modal-label" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered">
-        <div class="modal-content">
-            <form id="toggle-chapa-form">
-                {% csrf_token %}
-                <input type="hidden" id="toggle-chapa-id" name="id">
-                <div class="modal-header">
-                    <h5 class="modal-title" id="toggle-chapa-modal-label">Alterar status</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
-                </div>
-                <div class="modal-body">
-                    <p class="mb-0" id="toggle-chapa-texto">Confirma a alteracao de status desta chapa?</p>
-                </div>
-                <div class="modal-footer">
-                    <button class="btn btn-outline-secondary btn-sm" type="button" data-bs-dismiss="modal">Cancelar</button>
-                    <button class="btn btn-primary btn-sm" type="submit" id="toggle-chapa-btn">Confirmar</button>
-                </div>
-            </form>
+                </form>
+            </div>
+            <div class="modal-footer">
+                <button class="ui-btn ui-btn-claro" type="button" data-bs-dismiss="modal">Cancelar</button>
+                <button class="ui-btn ui-btn-primario" type="submit" form="chapa-form" id="save-chapa-btn">Cadastrar chapa</button>
+            </div>
         </div>
     </div>
 </div>

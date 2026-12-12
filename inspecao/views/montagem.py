@@ -1,5 +1,8 @@
 from django.shortcuts import render, get_object_or_404
 from django.http import JsonResponse
+from django.contrib.auth.decorators import login_required
+
+from core.respostas import resposta_erro, resposta_ok
 from django.core.paginator import Paginator
 from django.db.models import (
     Q,
@@ -146,6 +149,7 @@ def inspecao_montagem(request):
     )
 
 
+@login_required
 def conjuntos_inspecionados_montagem(request):
     """Tela de gestão das peças da montagem que geram (ou não) inspeção.
 
@@ -305,18 +309,18 @@ def api_alterar_pecas_inspecao_montagem(request):
     e 030340), já que a finalização compara pela chave.
     """
     if request.method != "POST":
-        return JsonResponse({"error": "Método não permitido"}, status=405)
+        return resposta_erro("Método não permitido.", status=405)
     if not request.user.is_authenticated:
-        return JsonResponse({"error": "Não autenticado"}, status=401)
+        return resposta_erro("Sessão expirada. Entre novamente.", status=401)
     try:
         body = json.loads(request.body or "{}")
     except ValueError:
-        return JsonResponse({"error": "JSON inválido"}, status=400)
+        return resposta_erro("Dados inválidos.")
 
     inspecionar = body.get("inspecionar")
     itens = body.get("itens") or []
     if not isinstance(inspecionar, bool) or not isinstance(itens, list) or not itens:
-        return JsonResponse({"error": "Informe 'inspecionar' (true/false) e ao menos um item."}, status=400)
+        return resposta_erro("Selecione ao menos uma peça.")
 
     alvo = {}
     for it in itens:
@@ -325,11 +329,11 @@ def api_alterar_pecas_inspecao_montagem(request):
         if not chave:
             continue
         if len(codigo) > 55:
-            return JsonResponse({"error": f"Código muito longo: {codigo[:20]}..."}, status=400)
+            return resposta_erro(f"Código muito longo: {codigo[:20]}...")
         descricao = str((it or {}).get("descricao") or "").strip()[:200] or codigo
         alvo.setdefault(chave, (codigo, descricao))
     if not alvo:
-        return JsonResponse({"error": "Nenhum código válido."}, status=400)
+        return resposta_erro("Nenhum código válido.")
 
     with transaction.atomic():
         existentes = defaultdict(list)
@@ -354,7 +358,12 @@ def api_alterar_pecas_inspecao_montagem(request):
         "incluiu" if inspecionar else "retirou", alterados, request.user.username,
         ", ".join(c for c, _ in alvo.values())[:500],
     )
-    return JsonResponse({"status": "success", "alterados": alterados, "inspecionar": inspecionar})
+    codigos = [c for c, _ in alvo.values()]
+    if len(codigos) == 1:
+        mensagem = f"{codigos[0]} {'incluído na' if inspecionar else 'retirado da'} inspeção."
+    else:
+        mensagem = f"{alterados} código(s) {'incluído(s) na' if inspecionar else 'retirado(s) da'} inspeção."
+    return resposta_ok(mensagem, alterados=alterados, inspecionar=inspecionar)
 
 
 def add_remove_conjuntos_inspecionados(request, codigo=None):

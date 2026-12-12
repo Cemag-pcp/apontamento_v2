@@ -1,188 +1,215 @@
 {% extends 'base.html' %}
-{% load static %}
 
 {% block title %}
-<title>Cadastro de Itens Explodidos</title>
-{% endblock %}
-
-{% block links %}
-<link rel="stylesheet" href="{% static 'css/operadores-admin.css' %}">
-<link rel="stylesheet" href="{% static 'css/propriedades_ordem.css' %}">
+<title>Itens Explodidos</title>
 {% endblock %}
 
 {% block content %}
-<div class="operators-admin-page">
-    <section class="operators-shell">
-        <header class="operators-topbar">
-            <h1 class="operators-title">Cadastro de Itens Explodidos</h1>
-            <div class="secondary-actions-group">
-                <button class="primary-toolbar-button" data-bs-toggle="modal" data-bs-target="#cadastro-item-explodido-modal">
-                    <i class="bi bi-plus-lg"></i>
-                    <span>Cadastrar produto</span>
-                </button>
-                <button class="ghost-toolbar-button" data-bs-toggle="modal" data-bs-target="#upload-itens-explodidos-modal">
-                    <i class="bi bi-upload"></i>
-                    <span>Upload via CSV</span>
-                </button>
+<div class="container-fluid px-4 mt-4 ui-pagina">
+    <h2 class="ui-titulo mb-3">Itens Explodidos</h2>
+
+    <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3 ui-toolbar">
+        <form id="itensFiltros" class="d-flex flex-wrap align-items-center gap-2" role="search" onsubmit="return false;">
+            <div class="ui-busca">
+                <i class="bi bi-search"></i>
+                <input type="search" name="search" class="form-control" placeholder="Buscar produto" value="{{ search }}" aria-label="Buscar produto" autocomplete="off">
             </div>
-        </header>
+            <button type="button" class="ui-btn ui-btn-claro {% if not search %}d-none{% endif %}" data-itens-limpar>Limpar</button>
+        </form>
 
-        {% if messages %}
-            {% for message in messages %}
-            <div class="alert alert-{{ message.tags|default:'info' }} alert-dismissible fade show" role="alert">
-                {{ message }}
-                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Fechar"></button>
-            </div>
-            {% endfor %}
-        {% endif %}
+        <div class="d-flex gap-2">
+            <button type="button" class="ui-btn ui-btn-claro" data-itens-importar>
+                <i class="bi bi-upload"></i> Importar CSV
+            </button>
+            <button type="button" class="ui-btn ui-btn-primario" data-itens-novo>
+                <i class="bi bi-plus-lg"></i> Novo produto
+            </button>
+        </div>
+    </div>
 
-        <section class="operators-table-card">
-            <div class="card card-surface border-0 rounded-0 shadow-none">
-                <div class="card-body pb-0">
-                    <form method="get" class="row g-2 align-items-end mb-3">
-                        <div class="col-md-6 col-12">
-                            <label class="form-label small text-secondary">Buscar produto</label>
-                            <input type="text" name="search" value="{{ search }}" class="form-control form-control-sm" placeholder="Digite parte do produto">
-                        </div>
-                        <div class="col-md-6 col-12 d-flex gap-2">
-                            <button type="submit" class="btn btn-primary btn-sm">
-                                <i class="bi bi-search me-1"></i>Buscar
-                            </button>
-                            <a href="{% url 'cadastro:cadastro_itens_explodidos' %}" class="btn btn-outline-secondary btn-sm">Limpar</a>
-                        </div>
-                    </form>
-                </div>
-            </div>
-
-            <div class="table-responsive" style="max-height: 65vh; overflow: auto;">
-                <table class="operators-table">
-                    <colgroup>
-                        <col style="width: 100px;">
-                        <col>
-                        <col style="width: 120px;">
-                    </colgroup>
-                    <thead>
-                        <tr>
-                            <th>ID</th>
-                            <th>Produto</th>
-                            <th class="text-end">Acoes</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% for item in page_obj %}
-                        <tr>
-                            <td class="mono-text">{{ item.id }}</td>
-                            <td>{{ item.produto }}</td>
-                            <td>
-                                <div class="row-actions">
-                                    <form method="post" onsubmit="return confirm('Deseja realmente excluir este item?');">
-                                        {% csrf_token %}
-                                        <input type="hidden" name="action" value="delete">
-                                        <input type="hidden" name="id" value="{{ item.id }}">
-                                        <button type="submit" class="icon-action-button danger" aria-label="Excluir item {{ item.produto }}" title="Excluir">
-                                            <i class="bi bi-trash"></i>
-                                        </button>
-                                    </form>
-                                </div>
-                            </td>
-                        </tr>
-                        {% empty %}
-                        <tr>
-                            <td colspan="3">
-                                <div class="operators-empty-state">Nenhum item encontrado.</div>
-                            </td>
-                        </tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
-            </div>
-
-            <footer class="operators-table-footer">
-                <div class="footer-left">
-                    <span class="footer-summary">
-                        {% if total_items %}
-                        {{ page_obj.start_index }}-{{ page_obj.end_index }} of {{ total_items }}
-                        {% else %}
-                        0-0 of 0
-                        {% endif %}
-                    </span>
-                </div>
-                <div class="operators-pagination">
-                    {% if page_obj.has_previous %}
-                    <a class="pagination-button" href="?page={{ page_obj.previous_page_number }}{% if search %}&search={{ search }}{% endif %}" aria-label="Pagina anterior">
-                        <i class="bi bi-chevron-left"></i>
-                    </a>
-                    {% else %}
-                    <button class="pagination-button" disabled aria-label="Pagina anterior">
-                        <i class="bi bi-chevron-left"></i>
-                    </button>
-                    {% endif %}
-
-                    <span class="pagination-button is-active">{{ page_obj.number }}</span>
-
-                    {% if page_obj.has_next %}
-                    <a class="pagination-button" href="?page={{ page_obj.next_page_number }}{% if search %}&search={{ search }}{% endif %}" aria-label="Proxima pagina">
-                        <i class="bi bi-chevron-right"></i>
-                    </a>
-                    {% else %}
-                    <button class="pagination-button" disabled aria-label="Proxima pagina">
-                        <i class="bi bi-chevron-right"></i>
-                    </button>
-                    {% endif %}
-                </div>
-            </footer>
-        </section>
-    </section>
+    <div id="itensLista" data-url="{% url 'cadastro:cadastro_itens_explodidos' %}">
+        {% include 'cadastro/_itens_explodidos_lista.html' %}
+    </div>
 </div>
 
-<div class="modal fade" id="cadastro-item-explodido-modal" tabindex="-1" aria-labelledby="cadastro-item-explodido-modal-label" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered">
+<div class="modal fade" id="modalItemExplodido" tabindex="-1" aria-labelledby="modalItemExplodidoLabel" aria-hidden="true">
+    <div class="modal-dialog">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title" id="cadastro-item-explodido-modal-label">Cadastrar produto</h5>
+                <h3 class="modal-title fs-6 fw-bold mb-0" id="modalItemExplodidoLabel">Novo produto</h3>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
             </div>
             <div class="modal-body">
-                <form method="post">
+                <form id="formItemExplodido" novalidate>
                     {% csrf_token %}
                     <input type="hidden" name="action" value="add_single">
-                    <label class="form-label small text-secondary">Produto</label>
-                    <input type="text" name="produto" class="form-control form-control-sm" placeholder="Ex: 123456" required>
-                    <div class="modal-footer px-0 pb-0">
-                        <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button>
-                        <button type="submit" class="btn btn-primary btn-sm">
-                            <i class="bi bi-plus-lg me-1"></i>Adicionar
-                        </button>
-                    </div>
+                    <label for="itemProduto" class="form-label small fw-semibold">Produto <span class="ui-obrigatorio">*</span></label>
+                    <input type="text" class="form-control form-control-sm" id="itemProduto" name="produto" maxlength="255" placeholder="Ex.: 123456" required data-ui-mensagem="Informe o produto." autocomplete="off">
                 </form>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="ui-btn ui-btn-claro" data-bs-dismiss="modal">Cancelar</button>
+                <button type="submit" class="ui-btn ui-btn-primario" form="formItemExplodido" id="btnSalvarItem">Cadastrar produto</button>
             </div>
         </div>
     </div>
 </div>
 
-<div class="modal fade" id="upload-itens-explodidos-modal" tabindex="-1" aria-labelledby="upload-itens-explodidos-modal-label" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered">
+<div class="modal fade" id="modalImportarItens" tabindex="-1" aria-labelledby="modalImportarItensLabel" aria-hidden="true">
+    <div class="modal-dialog">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title" id="upload-itens-explodidos-modal-label">Upload via CSV</h5>
+                <h3 class="modal-title fs-6 fw-bold mb-0" id="modalImportarItensLabel">Importar produtos por CSV</h3>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
             </div>
             <div class="modal-body">
-                <form method="post" enctype="multipart/form-data">
-                    {% csrf_token %}
+                <form id="formImportarItens" novalidate>
                     <input type="hidden" name="action" value="upload_csv">
-                    <label class="form-label small text-secondary">Arquivo CSV (1 coluna)</label>
-                    <input type="file" name="file" class="form-control form-control-sm" accept=".csv" required>
-                    <small class="text-muted d-block mt-2">A primeira coluna sera usada como produto. Cabecalho "produto" e opcional.</small>
-                    <div class="modal-footer px-0 pb-0">
-                        <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button>
-                        <button type="submit" class="btn btn-success btn-sm">
-                            <i class="bi bi-upload me-1"></i>Importar CSV
-                        </button>
-                    </div>
+                    <label for="itensArquivo" class="form-label small fw-semibold">Arquivo CSV <span class="ui-obrigatorio">*</span></label>
+                    <input type="file" class="form-control form-control-sm" id="itensArquivo" name="file" accept=".csv" required data-ui-mensagem="Selecione o arquivo CSV.">
+                    <div class="form-text">Uma coluna: cada linha é um produto. O cabeçalho "produto" é opcional e os já cadastrados são ignorados.</div>
                 </form>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="ui-btn ui-btn-claro" data-bs-dismiss="modal">Cancelar</button>
+                <button type="submit" class="ui-btn ui-btn-primario" form="formImportarItens" id="btnImportarItens">Importar</button>
             </div>
         </div>
     </div>
 </div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    var lista = document.getElementById('itensLista');
+    var URL_LISTA = lista.dataset.url;
+    var filtros = document.getElementById('itensFiltros');
+    var campoBusca = filtros.querySelector('[name="search"]');
+    var btnLimpar = filtros.querySelector('[data-itens-limpar]');
+
+    var modalEl = document.getElementById('modalItemExplodido');
+    var modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+    var form = document.getElementById('formItemExplodido');
+    var produto = document.getElementById('itemProduto');
+    var btnSalvar = document.getElementById('btnSalvarItem');
+
+    var modalCsvEl = document.getElementById('modalImportarItens');
+    var modalCsv = bootstrap.Modal.getOrCreateInstance(modalCsvEl);
+    var formCsv = document.getElementById('formImportarItens');
+    var btnImportar = document.getElementById('btnImportarItens');
+
+    var paginaAtual = new URLSearchParams(location.search).get('page') || '';
+
+    // ---------------- lista: busca e paginação sem recarregar ----------------
+    function urlLista(pagina) {
+        var p = new URLSearchParams();
+        var busca = campoBusca.value.trim();
+        if (busca) p.set('search', busca);
+        if (pagina && pagina !== '1') p.set('page', pagina);
+        var qs = p.toString();
+        return URL_LISTA + (qs ? '?' + qs : '');
+    }
+
+    function recarregarLista(pagina) {
+        paginaAtual = pagina || '';
+        btnLimpar.classList.toggle('d-none', !campoBusca.value.trim());
+        return UI.carregarParcial(lista, urlLista(paginaAtual));
+    }
+
+    campoBusca.addEventListener('input', UI.debounce(function () {
+        if (campoBusca.value.trim().length === 1) return; // espera ao menos 2 caracteres (ou vazio para limpar)
+        recarregarLista('');
+    }, 300));
+
+    function limparFiltros() {
+        campoBusca.value = '';
+        recarregarLista('');
+    }
+    btnLimpar.addEventListener('click', limparFiltros);
+
+    // ---------------- novo produto ----------------
+    document.querySelector('[data-itens-novo]').addEventListener('click', function () {
+        form.reset();
+        UI.limparErros(form);
+        modal.show();
+    });
+    modalEl.addEventListener('shown.bs.modal', function () { produto.focus(); });
+
+    form.addEventListener('submit', async function (ev) {
+        ev.preventDefault();
+        if (Object.keys(UI.validarObrigatorios(form)).length) {
+            UI.toast('Preencha os campos destacados.', 'erro');
+            return;
+        }
+        try {
+            var r = await UI.enviar(URL_LISTA, new FormData(form), { botao: btnSalvar });
+            modal.hide();
+            UI.toast(r.mensagem);
+            // mostra o produto recém-cadastrado
+            campoBusca.value = produto.value.trim();
+            recarregarLista('');
+        } catch (e) {
+            if (e.erros && Object.keys(e.erros).length) UI.marcarErros(form, e.erros);
+            UI.toast(e.message, 'erro');
+        }
+    });
+
+    // ---------------- importar CSV ----------------
+    document.querySelector('[data-itens-importar]').addEventListener('click', function () {
+        formCsv.reset();
+        UI.limparErros(formCsv);
+        modalCsv.show();
+    });
+
+    formCsv.addEventListener('submit', async function (ev) {
+        ev.preventDefault();
+        if (Object.keys(UI.validarObrigatorios(formCsv)).length) {
+            UI.toast('Selecione o arquivo CSV.', 'erro');
+            return;
+        }
+        try {
+            var r = await UI.enviar(URL_LISTA, new FormData(formCsv), { botao: btnImportar });
+            modalCsv.hide();
+            UI.toast(r.mensagem);
+            recarregarLista(paginaAtual);
+        } catch (e) {
+            if (e.erros && Object.keys(e.erros).length) UI.marcarErros(formCsv, e.erros);
+            UI.toast(e.message, 'erro');
+        }
+    });
+
+    // ---------------- excluir / paginação (tabela trocada a cada busca: delegação) ----------------
+    lista.addEventListener('click', async function (ev) {
+        var link = ev.target.closest('.ui-paginacao-item[href]');
+        if (link) {
+            ev.preventDefault();
+            if (link.classList.contains('desabilitada')) return;
+            var pagina = new URL(link.href, location.href).searchParams.get('page') || '';
+            recarregarLista(pagina).then(function () { lista.scrollIntoView({ block: 'start', behavior: 'smooth' }); });
+            return;
+        }
+        if (ev.target.closest('[data-itens-limpar]')) { limparFiltros(); return; }
+
+        var excluir = ev.target.closest('[data-item-excluir]');
+        if (!excluir) return;
+        var nome = excluir.dataset.produto;
+        var ok = await UI.confirmar({
+            titulo: 'Excluir o produto ' + nome + '?',
+            texto: 'Esta ação não pode ser desfeita.',
+            botao: 'Excluir',
+            perigo: true,
+        });
+        if (!ok) return;
+        var dados = new FormData();
+        dados.append('action', 'delete');
+        dados.append('id', excluir.dataset.itemExcluir);
+        try {
+            var r = await UI.enviar(URL_LISTA, dados);
+            UI.toast(r.mensagem);
+            recarregarLista(paginaAtual);
+        } catch (e) {
+            UI.toast(e.message, 'erro');
+        }
+    });
+});
+</script>
 {% endblock %}

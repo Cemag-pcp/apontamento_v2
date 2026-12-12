@@ -1,32 +1,38 @@
+// Cadastro de máquinas — segue docs/padrao-telas.md (usa window.UI de static/js/ui-padrao.js).
+const API = '/cadastro/api/maquinas/';
+
+const filtros = document.getElementById('maquinasFiltros');
+const campoSetor = document.getElementById('filtroSetor');
+const campoTipo = document.getElementById('filtroTipo');
+const campoAtivo = document.getElementById('filtroAtivo');
+const campoBusca = filtros.querySelector('[name="search"]');
+const btnLimpar = filtros.querySelector('[data-maquinas-limpar]');
+const campoPorPagina = document.getElementById('rowsPerPage');
+const lista = document.getElementById('maquinasLista');
+const tbody = document.getElementById('maquinasTableBody');
+
+const modalEl = document.getElementById('maquinaModal');
+const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+const form = document.getElementById('formMaquina');
+const titulo = document.getElementById('maquinaModalLabel');
+const campoId = document.getElementById('maquinaId');
+const campoNome = document.getElementById('maquinaNome');
+const campoSetorForm = document.getElementById('maquinaSetor');
+const campoTipoForm = document.getElementById('maquinaTipo');
+const btnSalvar = document.getElementById('btnSalvarMaquina');
+
+const inicial = new URLSearchParams(location.search);
 const state = {
-    currentPage: 1,
-    rowsPerPage: 20,
-    totalPages: 1,
-    totalItems: 0,
-    setores: [],
-    filtroSetor: '',
-    filtroTipo: '',
-    filtroAtivo: 'true',
+    page: Number(inicial.get('page')) || 1,
+    pageSize: Number(inicial.get('page_size')) || 20,
+    setoresCarregados: false,
 };
+campoTipo.value = inicial.get('tipo') || '';
+campoAtivo.value = inicial.get('ativo') || 'true';
+campoBusca.value = inicial.get('search') || '';
+campoPorPagina.value = String(state.pageSize);
 
-const modalAdd = new bootstrap.Modal(document.getElementById('addMaquinaModal'));
-const modalEdit = new bootstrap.Modal(document.getElementById('editMaquinaModal'));
-const modalToggle = new bootstrap.Modal(document.getElementById('toggleMaquinaModal'));
-
-let botaoClicado = null;
-
-function showToast(tipo, titulo, mensagem) {
-    Swal.fire({
-        icon: tipo,
-        title: titulo,
-        text: mensagem,
-        position: 'bottom-end',
-        timer: 3000,
-        timerProgressBar: true,
-        toast: true,
-        showConfirmButton: false,
-    });
-}
+let controlador = null;
 
 function escapeHtml(value) {
     return String(value ?? '')
@@ -41,303 +47,227 @@ function tipoLabel(tipo) {
     return tipo === 'maquina' ? 'Máquina' : tipo === 'processo' ? 'Processo' : tipo;
 }
 
-function buttonChangeStatus(btns) {
-    btns.forEach(btn => {
-        const spinner = btn.querySelector('.spinner-border');
-        btn.disabled = !btn.disabled;
-        if (spinner) spinner.style.display = btn.disabled ? 'inline-block' : 'none';
+function temFiltro() {
+    return !!(campoSetor.value || campoTipo.value || campoAtivo.value !== 'true' || campoBusca.value.trim());
+}
+
+function parametros() {
+    const p = new URLSearchParams();
+    if (campoSetor.value) p.set('setor', campoSetor.value);
+    if (campoTipo.value) p.set('tipo', campoTipo.value);
+    if (campoAtivo.value !== 'true') p.set('ativo', campoAtivo.value);
+    const busca = campoBusca.value.trim();
+    if (busca) p.set('search', busca);
+    if (state.page > 1) p.set('page', state.page);
+    if (state.pageSize !== 20) p.set('page_size', state.pageSize);
+    return p;
+}
+
+function popularSetores(setores) {
+    const selecionado = inicial.get('setor') || '';
+    setores.forEach(s => {
+        campoSetor.add(new Option(s.nome, s.id));
+        campoSetorForm.add(new Option(s.nome, s.id));
     });
+    campoSetor.value = selecionado;
 }
 
-function renderSummary(page, pageSize, total) {
-    const summary = document.getElementById('maquinasSummary');
-    if (!summary) return;
-    const start = total === 0 ? 0 : (page - 1) * pageSize + 1;
-    const end = Math.min(page * pageSize, total);
-    summary.textContent = `${start}-${end} de ${total}`;
-}
-
-function renderPagination(current, totalPages) {
-    const pagination = document.getElementById('maquinasPagination');
-    if (!pagination) return;
-
-    const pages = new Set([1]);
-    for (let p = current - 1; p <= current + 1; p++) {
-        if (p > 1 && p < totalPages) pages.add(p);
-    }
-    if (totalPages > 1) pages.add(totalPages);
-
-    const dedupedPages = [...pages].sort((a, b) => a - b);
-    const items = [];
-
-    items.push(`<button class="pagination-button" data-page="${Math.max(1, current - 1)}" ${current === 1 ? 'disabled' : ''} aria-label="Anterior"><i class="bi bi-chevron-left"></i></button>`);
-
-    dedupedPages.forEach((page, i) => {
-        const prev = dedupedPages[i - 1];
-        if (prev && page - prev > 1) items.push('<span class="pagination-button" aria-hidden="true">...</span>');
-        items.push(`<button class="pagination-button ${page === current ? 'is-active' : ''}" data-page="${page}">${page}</button>`);
-    });
-
-    items.push(`<button class="pagination-button" data-page="${Math.min(totalPages, current + 1)}" ${current === totalPages ? 'disabled' : ''} aria-label="Próxima"><i class="bi bi-chevron-right"></i></button>`);
-
-    pagination.innerHTML = items.join('');
-}
-
-function renderTable(results) {
-    const tbody = document.getElementById('maquinasTableBody');
-    if (!tbody) return;
-
+function renderTabela(results) {
     if (!results.length) {
-        tbody.innerHTML = '<tr><td colspan="5"><div class="operators-empty-state">Nenhuma máquina encontrada.</div></td></tr>';
+        tbody.innerHTML = `<tr><td colspan="5" class="ui-vazio">Nenhuma máquina encontrada.${
+            temFiltro() ? '<div class="mt-2"><button type="button" class="ui-btn ui-btn-claro" data-maquinas-limpar>Limpar filtros</button></div>' : ''
+        }</td></tr>`;
         return;
     }
-
     tbody.innerHTML = results.map(m => {
-        const isAtivo = m.ativo;
-        const statusLabel = isAtivo ? 'Ativa' : 'Inativa';
-        const toggleTitle = isAtivo ? 'Desativar' : 'Ativar';
-        const toggleIcon = isAtivo ? 'bi-toggle-on' : 'bi-toggle-off';
-
+        const ativa = m.ativo;
         return `
-        <tr data-id="${m.id}">
-            <td>${escapeHtml(m.nome)}</td>
-            <td><span class="role-pill"><i class="bi bi-building"></i>${escapeHtml(m.setor_nome)}</span></td>
-            <td><span class="role-pill" style="background:#f0fdf4;color:#16a34a;">${escapeHtml(tipoLabel(m.tipo))}</span></td>
-            <td>
-                <span class="status-pill ${isAtivo ? 'is-active' : 'is-inactive'}">
-                    <span class="status-dot"></span>${statusLabel}
-                </span>
-            </td>
-            <td>
-                <div class="row-actions">
-                    <button type="button" class="icon-action-button btnEditMaquina"
-                        data-id="${m.id}" data-nome="${escapeHtml(m.nome)}"
-                        data-setor="${m.setor_id}" data-tipo="${escapeHtml(m.tipo)}"
-                        title="Editar">
-                        <i class="bi bi-pencil-square"></i>
+        <tr>
+            <td class="ui-destaque">${escapeHtml(m.nome)}</td>
+            <td><span class="ui-pill ui-pill-azul">${escapeHtml(m.setor_nome)}</span></td>
+            <td><span class="ui-pill ui-pill-cinza">${escapeHtml(tipoLabel(m.tipo))}</span></td>
+            <td>${ativa ? '<span class="ui-pill ui-pill-verde">Ativa</span>' : '<span class="ui-pill ui-pill-cinza">Inativa</span>'}</td>
+            <td class="text-end">
+                <div class="dropdown">
+                    <button type="button" class="ui-acoes" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false" aria-label="Ações de ${escapeHtml(m.nome)}">
+                        <i class="bi bi-three-dots"></i>
                     </button>
-                    <button type="button" class="icon-action-button btnToggleMaquina"
-                        data-id="${m.id}" data-nome="${escapeHtml(m.nome)}" data-ativo="${isAtivo}"
-                        title="${toggleTitle}">
-                        <i class="bi ${toggleIcon}"></i>
-                    </button>
+                    <ul class="dropdown-menu dropdown-menu-end ui-menu">
+                        <li>
+                            <button type="button" class="dropdown-item" data-maquina-editar
+                                data-id="${m.id}" data-nome="${escapeHtml(m.nome)}" data-setor="${m.setor_id}" data-tipo="${escapeHtml(m.tipo)}">
+                                <i class="bi bi-pencil"></i> Editar
+                            </button>
+                        </li>
+                        <li><hr class="dropdown-divider"></li>
+                        <li>
+                            <button type="button" class="dropdown-item ${ativa ? 'text-danger' : 'text-success'}" data-maquina-alternar
+                                data-id="${m.id}" data-nome="${escapeHtml(m.nome)}" data-ativo="${ativa ? '1' : '0'}">
+                                <i class="bi ${ativa ? 'bi-slash-circle' : 'bi-check-circle'}"></i> ${ativa ? 'Desativar' : 'Ativar'}
+                            </button>
+                        </li>
+                    </ul>
                 </div>
             </td>
         </tr>`;
     }).join('');
 }
 
-async function carregarTabela() {
-    const loading = document.getElementById('overlayLoading');
-    if (loading) loading.style.display = 'flex';
+function renderRodape(page, pageSize, total, totalPages) {
+    const inicio = total === 0 ? 0 : (page - 1) * pageSize + 1;
+    const fim = Math.min(page * pageSize, total);
+    document.getElementById('maquinasSummary').textContent = total ? `Resultados: ${inicio} - ${fim} de ${total}` : 'Resultados: 0';
 
-    const params = new URLSearchParams({
-        page: state.currentPage,
-        page_size: state.rowsPerPage,
-        ativo: state.filtroAtivo,
-    });
-    if (state.filtroSetor) params.set('setor', state.filtroSetor);
-    if (state.filtroTipo) params.set('tipo', state.filtroTipo);
-
-    const response = await fetch(`/cadastro/api/maquinas/?${params}`);
-    const data = await response.json();
-
-    if (loading) loading.style.display = 'none';
-
-    state.totalPages = data.total_pages || 1;
-    state.totalItems = data.total_items || 0;
-
-    if (data.meta?.setores && state.setores.length === 0) {
-        state.setores = data.meta.setores;
-        popularSetores(data.meta.setores);
+    const item = (pagina, rotulo, extra = '') =>
+        `<a href="#" class="ui-paginacao-item ${extra}" data-page="${pagina}">${rotulo}</a>`;
+    const partes = [item(page - 1, '<i class="bi bi-chevron-left"></i>', page <= 1 ? 'desabilitada' : '')];
+    for (let n = 1; n <= totalPages; n++) {
+        if (n === page) partes.push(`<span class="ui-paginacao-item ativa" aria-current="page">${n}</span>`);
+        else if (n === 1 || n === totalPages || Math.abs(n - page) <= 2) partes.push(item(n, n));
+        else if (Math.abs(n - page) === 3) partes.push('<span class="ui-paginacao-item desabilitada">…</span>');
     }
-
-    renderTable(data.results || []);
-    renderSummary(data.page, data.page_size, data.total_items);
-    renderPagination(data.page, data.total_pages);
+    partes.push(item(page + 1, '<i class="bi bi-chevron-right"></i>', page >= totalPages ? 'desabilitada' : ''));
+    document.getElementById('maquinasPagination').innerHTML = partes.join('');
 }
 
-function popularSetores(setores) {
-    const selects = [
-        document.getElementById('addMaquinaSetor'),
-        document.getElementById('editMaquinaSetor'),
-        document.getElementById('filtroSetor'),
-    ];
+async function carregarTabela() {
+    btnLimpar.classList.toggle('d-none', !temFiltro());
+    const p = parametros();
+    history.replaceState(null, '', location.pathname + (p.toString() ? `?${p}` : ''));
 
-    selects.forEach(sel => {
-        if (!sel) return;
-        const isFilter = sel.id === 'filtroSetor';
-        if (!isFilter) sel.innerHTML = '<option value="">-----</option>';
-        setores.forEach(s => {
-            const opt = document.createElement('option');
-            opt.value = s.id;
-            opt.textContent = s.nome;
-            sel.appendChild(opt);
-        });
-    });
+    const consulta = new URLSearchParams(p);
+    consulta.set('ativo', campoAtivo.value);
+    consulta.set('page', state.page);
+    consulta.set('page_size', state.pageSize);
+
+    if (controlador) controlador.abort();
+    controlador = new AbortController();
+    lista.classList.add('ui-carregando');
+    try {
+        const resp = await fetch(`${API}?${consulta}`, { signal: controlador.signal, credentials: 'same-origin' });
+        if (!resp.ok) throw new Error('Não foi possível carregar as máquinas.');
+        const data = await resp.json();
+        if (!state.setoresCarregados && data.meta?.setores) {
+            state.setoresCarregados = true;
+            popularSetores(data.meta.setores);
+            // o setor da URL só existe depois de carregar a lista de setores
+            if (campoSetor.value) return carregarTabela();
+        }
+        state.page = data.page;
+        renderTabela(data.results || []);
+        renderRodape(data.page, data.page_size, data.total_items, data.total_pages || 1);
+    } catch (e) {
+        if (e.name === 'AbortError') return;
+        UI.toast(e.message, 'erro');
+    } finally {
+        lista.classList.remove('ui-carregando');
+    }
 }
 
-function bindEvents() {
-    document.getElementById('btnAddMaquina').addEventListener('click', () => {
-        modalAdd.show();
-    });
-
-    document.getElementById('maquinasTableBody').addEventListener('click', event => {
-        const btnEdit = event.target.closest('.btnEditMaquina');
-        const btnToggle = event.target.closest('.btnToggleMaquina');
-
-        if (btnEdit) {
-            botaoClicado = btnEdit;
-            btnEdit.disabled = true;
-            document.getElementById('editMaquinaId').value = btnEdit.dataset.id;
-            document.getElementById('editMaquinaNome').value = btnEdit.dataset.nome;
-            document.getElementById('editMaquinaSetor').value = btnEdit.dataset.setor;
-            document.getElementById('editMaquinaTipo').value = btnEdit.dataset.tipo;
-            modalEdit.show();
-        }
-
-        if (btnToggle) {
-            botaoClicado = btnToggle;
-            btnToggle.disabled = true;
-            const isAtivo = btnToggle.dataset.ativo === 'true';
-            document.getElementById('toggleMaquinaId').value = btnToggle.dataset.id;
-            document.getElementById('toggleMaquinaAtivo').value = isAtivo;
-            document.getElementById('toggleMaquinaNome').textContent = btnToggle.dataset.nome;
-            document.getElementById('toggleMaquinaTitle').textContent = isAtivo ? 'Desativar Máquina' : 'Ativar Máquina';
-            document.getElementById('toggleMaquinaTexto').innerHTML = isAtivo
-                ? `Confirma a <strong>desativação</strong> da máquina <strong>${escapeHtml(btnToggle.dataset.nome)}</strong>?`
-                : `Confirma a <strong>ativação</strong> da máquina <strong>${escapeHtml(btnToggle.dataset.nome)}</strong>?`;
-            document.getElementById('toggleMaquinaBtnLabel').textContent = isAtivo ? 'Desativar' : 'Ativar';
-            document.getElementById('toggleMaquinaBtn').className = `btn ${isAtivo ? 'btn-warning' : 'btn-success'}`;
-            modalToggle.show();
-        }
-    });
-
-    $('#editMaquinaModal').on('hidden.bs.modal', () => {
-        if (botaoClicado) { botaoClicado.disabled = false; botaoClicado = null; }
-        document.getElementById('formEditMaquina').reset();
-    });
-
-    $('#toggleMaquinaModal').on('hidden.bs.modal', () => {
-        if (botaoClicado) { botaoClicado.disabled = false; botaoClicado = null; }
-    });
-
-    $('#addMaquinaModal').on('hidden.bs.modal', () => {
-        document.getElementById('formAddMaquina').reset();
-    });
-
-    document.getElementById('rowsPerPage').addEventListener('change', e => {
-        state.rowsPerPage = Number(e.target.value);
-        state.currentPage = 1;
-        carregarTabela();
-    });
-
-    document.getElementById('maquinasPagination').addEventListener('click', e => {
-        const btn = e.target.closest('[data-page]');
-        if (!btn || btn.disabled) return;
-        state.currentPage = Number(btn.dataset.page);
-        carregarTabela();
-    });
-
-    document.getElementById('filtroSetor').addEventListener('change', e => {
-        state.filtroSetor = e.target.value;
-        state.currentPage = 1;
-        carregarTabela();
-    });
-
-    document.getElementById('filtroTipo').addEventListener('change', e => {
-        state.filtroTipo = e.target.value;
-        state.currentPage = 1;
-        carregarTabela();
-    });
-
-    document.getElementById('filtroAtivo').addEventListener('change', e => {
-        state.filtroAtivo = e.target.value;
-        state.currentPage = 1;
-        carregarTabela();
-    });
+function recarregar(voltarPrimeira = true) {
+    if (voltarPrimeira) state.page = 1;
+    return carregarTabela();
 }
 
-function bindForms() {
-    document.getElementById('formAddMaquina').addEventListener('submit', async e => {
-        e.preventDefault();
-        const form = e.target;
-        const btns = form.querySelectorAll('.btn');
-        const dados = Object.fromEntries(new FormData(form).entries());
-        buttonChangeStatus(btns);
-
-        try {
-            const res = await fetch('/cadastro/api/maquinas/', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': dados.csrfmiddlewaretoken },
-                body: JSON.stringify({ nome: dados.nome, setor_id: dados.setor_id, tipo: dados.tipo }),
-            });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.error || 'Erro desconhecido.');
-            modalAdd.hide();
-            await carregarTabela();
-            showToast('success', 'Adicionado', 'Máquina criada com sucesso.');
-        } catch (err) {
-            showToast('error', 'Erro', err.message);
-        } finally {
-            buttonChangeStatus(btns);
-        }
-    });
-
-    document.getElementById('formEditMaquina').addEventListener('submit', async e => {
-        e.preventDefault();
-        const form = e.target;
-        const btns = form.querySelectorAll('.btn');
-        const dados = Object.fromEntries(new FormData(form).entries());
-        buttonChangeStatus(btns);
-
-        try {
-            const res = await fetch('/cadastro/api/maquinas/', {
-                method: 'PATCH',
-                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': dados.csrfmiddlewaretoken },
-                body: JSON.stringify({ id: dados.id, nome: dados.nome, setor_id: dados.setor_id, tipo: dados.tipo }),
-            });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.error || 'Erro desconhecido.');
-            modalEdit.hide();
-            await carregarTabela();
-            showToast('success', 'Editado', 'Máquina atualizada com sucesso.');
-        } catch (err) {
-            showToast('error', 'Erro', err.message);
-        } finally {
-            buttonChangeStatus(btns);
-        }
-    });
-
-    document.getElementById('formToggleMaquina').addEventListener('submit', async e => {
-        e.preventDefault();
-        const form = e.target;
-        const btns = form.querySelectorAll('.btn');
-        const dados = Object.fromEntries(new FormData(form).entries());
-        buttonChangeStatus(btns);
-
-        try {
-            const res = await fetch('/cadastro/api/maquinas/', {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': dados.csrfmiddlewaretoken },
-                body: JSON.stringify({ id: dados.id }),
-            });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.error || 'Erro desconhecido.');
-            modalToggle.hide();
-            await carregarTabela();
-            const label = data.ativo ? 'ativada' : 'desativada';
-            showToast('success', 'Atualizado', `Máquina ${label} com sucesso.`);
-        } catch (err) {
-            showToast('error', 'Erro', err.message);
-        } finally {
-            buttonChangeStatus(btns);
-        }
-    });
+function limparFiltros() {
+    campoSetor.value = '';
+    campoTipo.value = '';
+    campoAtivo.value = 'true';
+    campoBusca.value = '';
+    recarregar();
 }
 
-document.addEventListener('DOMContentLoaded', () => {
-    carregarTabela();
-    bindEvents();
-    bindForms();
+// ---------------- modal ----------------
+function abrirModal(d) {
+    form.reset();
+    UI.limparErros(form);
+    const editando = !!d;
+    campoId.value = editando ? d.id : '';
+    campoNome.value = editando ? d.nome : '';
+    campoSetorForm.value = editando ? d.setor : '';
+    campoTipoForm.value = editando ? d.tipo : '';
+    titulo.textContent = editando ? `Editar máquina ${d.nome}` : 'Nova máquina';
+    btnSalvar.textContent = editando ? 'Salvar alterações' : 'Cadastrar máquina';
+    modal.show();
+}
+
+async function salvar(ev) {
+    ev.preventDefault();
+    if (Object.keys(UI.validarObrigatorios(form)).length) {
+        UI.toast('Preencha os campos destacados.', 'erro');
+        return;
+    }
+    const editando = !!campoId.value;
+    const dados = { nome: campoNome.value.trim(), setor_id: campoSetorForm.value, tipo: campoTipoForm.value };
+    if (editando) dados.id = campoId.value;
+    try {
+        const r = await UI.enviar(API, dados, { metodo: editando ? 'PATCH' : 'POST', botao: btnSalvar });
+        modal.hide();
+        UI.toast(r.mensagem || 'Máquina salva.');
+        if (!editando) {
+            // mostra a máquina recém-criada
+            campoBusca.value = dados.nome;
+            campoSetor.value = '';
+            campoTipo.value = '';
+            campoAtivo.value = 'true';
+            recarregar();
+        } else {
+            recarregar(false);
+        }
+    } catch (e) {
+        if (e.erros && Object.keys(e.erros).length) UI.marcarErros(form, e.erros);
+        UI.toast(e.message, 'erro');
+    }
+}
+
+async function alternar(d) {
+    const desativar = d.ativo === '1';
+    const ok = await UI.confirmar({
+        titulo: `${desativar ? 'Desativar' : 'Ativar'} a máquina ${d.nome}?`,
+        texto: desativar ? 'Ela deixa de aparecer para apontamento.' : 'Ela volta a aparecer para apontamento.',
+        botao: desativar ? 'Desativar' : 'Ativar',
+        perigo: desativar,
+    });
+    if (!ok) return;
+    try {
+        const r = await UI.enviar(API, { id: d.id }, { metodo: 'PUT' });
+        UI.toast(r.mensagem || 'Máquina atualizada.');
+        recarregar(false);
+    } catch (e) {
+        UI.toast(e.message, 'erro');
+    }
+}
+
+// ---------------- eventos ----------------
+document.getElementById('btnAddMaquina').addEventListener('click', () => abrirModal(null));
+modalEl.addEventListener('shown.bs.modal', () => campoNome.focus());
+form.addEventListener('submit', salvar);
+
+[campoSetor, campoTipo, campoAtivo].forEach(c => c.addEventListener('change', () => recarregar()));
+campoBusca.addEventListener('input', UI.debounce(() => {
+    if (campoBusca.value.trim().length === 1) return; // espera ao menos 2 caracteres (ou vazio para limpar)
+    recarregar();
+}, 300));
+campoPorPagina.addEventListener('change', () => {
+    state.pageSize = Number(campoPorPagina.value);
+    recarregar();
 });
+
+lista.addEventListener('click', ev => {
+    const pag = ev.target.closest('.ui-paginacao-item[data-page]');
+    if (pag) {
+        ev.preventDefault();
+        if (pag.classList.contains('desabilitada')) return;
+        state.page = Number(pag.dataset.page);
+        carregarTabela().then(() => lista.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+        return;
+    }
+    if (ev.target.closest('[data-maquinas-limpar]')) { limparFiltros(); return; }
+    const editar = ev.target.closest('[data-maquina-editar]');
+    if (editar) { abrirModal(editar.dataset); return; }
+    const alt = ev.target.closest('[data-maquina-alternar]');
+    if (alt) alternar(alt.dataset);
+});
+btnLimpar.addEventListener('click', limparFiltros);
+
+carregarTabela();
