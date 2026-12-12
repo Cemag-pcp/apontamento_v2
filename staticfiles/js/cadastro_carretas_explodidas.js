@@ -1,402 +1,282 @@
+// Carretas explodidas — segue docs/padrao-telas.md (usa window.UI de static/js/ui-padrao.js).
 document.addEventListener('DOMContentLoaded', () => {
     const app = document.getElementById('carretas-explodidas-app');
     if (!app) return;
 
-    const API_URL = app.dataset.apiUrl;
-    const csrftoken = (() => {
-        const value = `; ${document.cookie}`;
-        const parts = value.split(`; csrftoken=`);
-        if (parts.length === 2) return parts.pop().split(';').shift();
-        return '';
-    })();
-
+    const API = app.dataset.apiUrl;
     const CAMPOS = [
-        'grupo1', 'grupo2', 'codigo_peca', 'descricao_peca',
-        'mp_peca', 'total_peca', 'conjunto_peca',
-        'primeiro_processo', 'segundo_processo', 'carreta', 'grupo', 'peso',
+        'grupo1', 'grupo2', 'codigo_peca', 'descricao_peca', 'mp_peca', 'total_peca',
+        'conjunto_peca', 'primeiro_processo', 'segundo_processo', 'carreta', 'grupo', 'peso',
     ];
 
-    const state = {
-        page: 1,
-        pageSize: 50,
-        filters: { search: '', carreta: '' },
-        deleteId: null,
-    };
-
+    const campoCarreta = document.getElementById('f-carreta');
+    const campoBusca = document.getElementById('f-search');
+    const btnLimpar = document.querySelector('#explodidasFiltros [data-explodidas-limpar]');
+    const campoPorPagina = document.getElementById('page-size-select');
+    const lista = document.getElementById('explodidasLista');
     const tbody = document.getElementById('table-body');
-    const summaryEl = document.getElementById('pagination-summary');
-    const pageSizeSelect = document.getElementById('page-size-select');
-    const paginationEl = document.getElementById('carretas-pagination');
-    const searchInput = document.getElementById('f-search');
-    const carretaInput = document.getElementById('f-carreta');
-    const carretaDatalist = document.getElementById('carretas-datalist');
-    const applyFiltersBtn = document.getElementById('apply-filters-btn');
-    const clearFiltersBtn = document.getElementById('clear-filters-btn');
+    const datalist = document.getElementById('carretas-datalist');
 
     const modalEl = document.getElementById('carreta-explodida-modal');
-    const modal = window.bootstrap && modalEl ? new bootstrap.Modal(modalEl) : null;
-    const modalLabel = document.getElementById('carreta-explodida-modal-label');
-    const saveModalBtn = document.getElementById('save-modal-btn');
-    const clearModalBtn = document.getElementById('clear-modal-btn');
-    const openCreateBtn = document.getElementById('open-create-modal-btn');
+    const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+    const form = document.getElementById('explodida-form');
+    const titulo = document.getElementById('carreta-explodida-modal-label');
+    const btnSalvar = document.getElementById('save-modal-btn');
+    const campoId = document.getElementById('m-id');
+    const campo = nome => document.getElementById(`m-${nome}`);
 
-    const deleteModalEl = document.getElementById('confirm-delete-modal');
-    const deleteModal = window.bootstrap && deleteModalEl ? new bootstrap.Modal(deleteModalEl) : null;
-    const confirmDeleteBtn = document.getElementById('confirm-delete-btn');
-    const deleteInfo = document.getElementById('delete-info');
+    const inicial = new URLSearchParams(location.search);
+    const state = {
+        page: Number(inicial.get('page')) || 1,
+        pageSize: Number(inicial.get('page_size')) || 25,
+        carretaInicial: inicial.get('carreta') || '',
+        carretas: null,
+        itens: new Map(),
+    };
+    campoBusca.value = inicial.get('search') || '';
+    campoPorPagina.value = String(state.pageSize);
 
-    function getField(campo) {
-        return document.getElementById(`m-${campo}`);
+    let controlador = null;
+    const temSelect2 = () => !!(window.jQuery && jQuery.fn.select2);
+
+    const escapeHtml = valor => String(valor ?? '')
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    const traco = '<span class="ui-cinza">-</span>';
+    const texto = v => (v ? escapeHtml(v) : traco);
+
+    function carretaAtual() {
+        return state.carretas ? campoCarreta.value : state.carretaInicial;
     }
 
-    function clearModalForm() {
-        document.getElementById('m-id').value = '';
-        CAMPOS.forEach(campo => {
-            const field = getField(campo);
-            if (field) field.value = '';
-        });
+    function temFiltro() {
+        return !!(carretaAtual() || campoBusca.value.trim());
     }
 
-    function fillModalForm(item) {
-        document.getElementById('m-id').value = item.id;
-        CAMPOS.forEach(campo => {
-            const field = getField(campo);
-            if (field) field.value = item[campo] ?? '';
-        });
+    function parametrosUrl() {
+        const p = new URLSearchParams();
+        if (carretaAtual()) p.set('carreta', carretaAtual());
+        const busca = campoBusca.value.trim();
+        if (busca) p.set('search', busca);
+        if (state.page > 1) p.set('page', state.page);
+        if (state.pageSize !== 25) p.set('page_size', state.pageSize);
+        return p;
     }
 
-    function setEditMode(isEdit) {
-        modalLabel.textContent = isEdit ? 'Editar registro' : 'Novo registro';
-        saveModalBtn.innerHTML = isEdit
-            ? '<i class="bi bi-save me-1"></i>Salvar alteracoes'
-            : '<i class="bi bi-plus-lg me-1"></i>Criar registro';
-    }
-
-    function showAlert(type, message) {
-        if (window.Swal) {
-            Swal.fire({
-                icon: type,
-                title: type === 'success' ? 'Sucesso' : 'Erro',
-                text: message,
-                timer: 2400,
-                showConfirmButton: false,
-            });
+    // ---------------- lista de carretas (filtro e sugestões do modal) ----------------
+    function preencherCarretas(carretas) {
+        state.carretas = carretas;
+        carretas.forEach(c => campoCarreta.add(new Option(c, c)));
+        if (state.carretaInicial && !carretas.includes(state.carretaInicial)) {
+            campoCarreta.add(new Option(state.carretaInicial, state.carretaInicial));
+        }
+        campoCarreta.value = state.carretaInicial;
+        datalist.innerHTML = carretas.map(c => `<option value="${escapeHtml(c)}"></option>`).join('');
+        if (temSelect2()) {
+            jQuery(campoCarreta).select2({
+                theme: 'bootstrap-5',
+                width: '100%',
+                language: { noResults: () => 'Nenhuma carreta encontrada' },
+            }).on('change', () => recarregar());
         } else {
-            alert(message);
+            campoCarreta.addEventListener('change', () => recarregar());
         }
     }
 
-    function setLoading(isLoading) {
-        if (!isLoading) return;
-
-        tbody.innerHTML = `
-            <tr>
-                <td colspan="10">
-                    <div class="loading-ghost w-100"></div>
-                </td>
-            </tr>
-        `;
+    function definirCarreta(valor) {
+        if (valor && ![...campoCarreta.options].some(o => o.value === valor)) campoCarreta.add(new Option(valor, valor));
+        campoCarreta.value = valor;
+        if (temSelect2()) jQuery(campoCarreta).trigger('change.select2');
     }
 
-    function renderRows(items) {
-        if (!items.length) {
-            tbody.innerHTML = `
-                <tr>
-                    <td colspan="10">
-                        <div class="operators-empty-state">Nenhum registro encontrado.</div>
-                    </td>
-                </tr>
-            `;
+    // ---------------- tabela ----------------
+    function linha(item) {
+        const nome = `${item.codigo_peca || 'registro'} da carreta ${item.carreta || '-'}`;
+        return `
+        <tr>
+            <td class="ui-destaque">${texto(item.carreta)}</td>
+            <td>${texto(item.codigo_peca)}</td>
+            <td>${texto(item.descricao_peca)}</td>
+            <td class="ui-num">${texto(item.total_peca)}</td>
+            <td>${texto(item.grupo1)}</td>
+            <td>${texto(item.grupo2)}</td>
+            <td>${texto(item.grupo)}</td>
+            <td>${texto(item.primeiro_processo)}</td>
+            <td>${texto(item.segundo_processo)}</td>
+            <td class="text-end">
+                <div class="dropdown">
+                    <button type="button" class="ui-acoes" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false" aria-label="Ações de ${escapeHtml(nome)}">
+                        <i class="bi bi-three-dots"></i>
+                    </button>
+                    <ul class="dropdown-menu dropdown-menu-end ui-menu">
+                        <li><button type="button" class="dropdown-item" data-explodida-editar="${item.id}"><i class="bi bi-pencil"></i> Editar</button></li>
+                        <li><hr class="dropdown-divider"></li>
+                        <li><button type="button" class="dropdown-item text-danger" data-explodida-excluir="${item.id}"><i class="bi bi-trash"></i> Excluir</button></li>
+                    </ul>
+                </div>
+            </td>
+        </tr>`;
+    }
+
+    function renderRodape(page, pageSize, total, totalPages) {
+        const inicio = total === 0 ? 0 : (page - 1) * pageSize + 1;
+        const fim = Math.min(page * pageSize, total);
+        const fmt = n => n.toLocaleString('pt-BR');
+        document.getElementById('pagination-summary').textContent = total ? `Resultados: ${fmt(inicio)} - ${fmt(fim)} de ${fmt(total)}` : 'Resultados: 0';
+
+        const item = (pagina, rotulo, extra = '') => `<a href="#" class="ui-paginacao-item ${extra}" data-page="${pagina}">${rotulo}</a>`;
+        const partes = [item(page - 1, '<i class="bi bi-chevron-left"></i>', page <= 1 ? 'desabilitada' : '')];
+        // com muitas páginas, monta só as próximas da atual (não percorre as ~22 mil)
+        const paginas = new Set([1, totalPages]);
+        for (let n = Math.max(1, page - 2); n <= Math.min(totalPages, page + 2); n++) paginas.add(n);
+        let anterior = 0;
+        [...paginas].sort((a, b) => a - b).forEach(n => {
+            if (n - anterior > 1) partes.push('<span class="ui-paginacao-item desabilitada">…</span>');
+            partes.push(n === page ? `<span class="ui-paginacao-item ativa" aria-current="page">${n}</span>` : item(n, n));
+            anterior = n;
+        });
+        partes.push(item(page + 1, '<i class="bi bi-chevron-right"></i>', page >= totalPages ? 'desabilitada' : ''));
+        document.getElementById('carretas-pagination').innerHTML = partes.join('');
+    }
+
+    async function carregarTabela() {
+        btnLimpar.classList.toggle('d-none', !temFiltro());
+        const p = parametrosUrl();
+        history.replaceState(null, '', location.pathname + (p.toString() ? `?${p}` : ''));
+
+        const consulta = new URLSearchParams();
+        const carreta = carretaAtual();
+        if (carreta) { consulta.set('carreta', carreta); consulta.set('carreta_exata', '1'); }
+        const busca = campoBusca.value.trim();
+        if (busca) consulta.set('search', busca);
+        consulta.set('page', state.page);
+        consulta.set('page_size', state.pageSize);
+        if (state.carretas) consulta.set('sem_meta', '1');
+
+        if (controlador) controlador.abort();
+        controlador = new AbortController();
+        lista.classList.add('ui-carregando');
+        try {
+            const resp = await fetch(`${API}?${consulta}`, { signal: controlador.signal, credentials: 'same-origin' });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.mensagem || data.error || 'Não foi possível carregar os registros.');
+            if (!state.carretas && data.meta) preencherCarretas(data.meta.carretas || []);
+            state.page = data.page;
+            const results = data.results || [];
+            state.itens = new Map(results.map(i => [String(i.id), i]));
+            tbody.innerHTML = results.length ? results.map(linha).join('') :
+                `<tr><td colspan="10" class="ui-vazio">Nenhum registro encontrado.${
+                    temFiltro() ? '<div class="mt-2"><button type="button" class="ui-btn ui-btn-claro" data-explodidas-limpar>Limpar filtros</button></div>' : ''
+                }</td></tr>`;
+            renderRodape(data.page, data.page_size, data.total_items, data.total_pages || 1);
+        } catch (e) {
+            if (e.name === 'AbortError') return;
+            UI.toast(e.message, 'erro');
+        } finally {
+            lista.classList.remove('ui-carregando');
+        }
+    }
+
+    function recarregar(voltarPrimeira = true) {
+        if (voltarPrimeira) state.page = 1;
+        return carregarTabela();
+    }
+
+    function limparFiltros() {
+        definirCarreta('');
+        campoBusca.value = '';
+        recarregar();
+    }
+
+    // ---------------- modal ----------------
+    function abrirModal(item) {
+        form.reset();
+        UI.limparErros(form);
+        const editando = !!item;
+        campoId.value = editando ? item.id : '';
+        CAMPOS.forEach(nome => { campo(nome).value = editando ? (item[nome] || '') : ''; });
+        if (!editando && carretaAtual()) campo('carreta').value = carretaAtual();
+        titulo.textContent = editando ? `Editar peça ${item.codigo_peca || ''} da carreta ${item.carreta || ''}` : 'Nova peça na carreta';
+        btnSalvar.textContent = editando ? 'Salvar alterações' : 'Adicionar peça';
+        modal.show();
+    }
+
+    async function salvar(ev) {
+        ev.preventDefault();
+        if (Object.keys(UI.validarObrigatorios(form)).length) {
+            UI.toast('Preencha os campos destacados.', 'erro');
             return;
         }
-
-        tbody.innerHTML = '';
-        items.forEach(item => tbody.appendChild(buildRow(item)));
-    }
-
-    function cell(text, className = '') {
-        const td = document.createElement('td');
-        if (className) td.className = className;
-        td.textContent = text ?? '-';
-        return td;
-    }
-
-    function buildRow(item) {
-        const tr = document.createElement('tr');
-        tr.dataset.id = item.id;
-
-        tr.appendChild(cell(item.id, 'mono-text'));
-        tr.appendChild(cell(item.codigo_peca));
-        tr.appendChild(cell(item.descricao_peca));
-        tr.appendChild(cell(item.carreta));
-        tr.appendChild(cell(item.grupo1));
-        tr.appendChild(cell(item.grupo2));
-        tr.appendChild(cell(item.grupo));
-        tr.appendChild(cell(item.primeiro_processo));
-        tr.appendChild(cell(item.segundo_processo));
-
-        const actionTd = document.createElement('td');
-        const actionsWrapper = document.createElement('div');
-        actionsWrapper.className = 'row-actions';
-
-        const editBtn = document.createElement('button');
-        editBtn.type = 'button';
-        editBtn.className = 'icon-action-button';
-        editBtn.innerHTML = '<i class="bi bi-pencil"></i>';
-        editBtn.title = 'Editar';
-        editBtn.setAttribute('aria-label', `Editar registro ${item.id}`);
-        editBtn.addEventListener('click', () => {
-            fillModalForm(item);
-            setEditMode(true);
-            if (modal) modal.show();
-        });
-
-        const delBtn = document.createElement('button');
-        delBtn.type = 'button';
-        delBtn.className = 'icon-action-button danger';
-        delBtn.innerHTML = '<i class="bi bi-trash"></i>';
-        delBtn.title = 'Excluir';
-        delBtn.setAttribute('aria-label', `Excluir registro ${item.id}`);
-        delBtn.addEventListener('click', () => {
-            state.deleteId = item.id;
-            deleteInfo.textContent = `ID ${item.id} - ${item.codigo_peca ?? ''} ${item.descricao_peca ?? ''}`.trim();
-            if (deleteModal) deleteModal.show();
-        });
-
-        actionsWrapper.appendChild(editBtn);
-        actionsWrapper.appendChild(delBtn);
-        actionTd.appendChild(actionsWrapper);
-        tr.appendChild(actionTd);
-
-        return tr;
-    }
-
-    function collectModalPayload() {
-        const payload = {};
-        const idValue = document.getElementById('m-id').value;
-        if (idValue) payload.id = Number(idValue);
-
-        CAMPOS.forEach(campo => {
-            const field = getField(campo);
-            payload[campo] = field ? field.value.trim() : '';
-        });
-
-        return payload;
-    }
-
-    async function handleSaveModal() {
-        const payload = collectModalPayload();
-        const isEdit = !!payload.id;
-        const method = isEdit ? 'PATCH' : 'POST';
-
-        saveModalBtn.disabled = true;
-        saveModalBtn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
-
+        const id = campoId.value;
+        const dados = {};
+        CAMPOS.forEach(nome => { dados[nome] = campo(nome).value.trim(); });
+        if (id) dados.id = Number(id);
         try {
-            const response = await fetch(API_URL, {
-                method,
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRFToken': csrftoken,
-                },
-                body: JSON.stringify(payload),
-            });
-
-            if (!response.ok) {
-                const err = await response.json().catch(() => ({}));
-                throw new Error(err.error || 'Nao foi possivel salvar.');
+            const r = await UI.enviar(API, dados, { metodo: id ? 'PATCH' : 'POST', botao: btnSalvar });
+            modal.hide();
+            UI.toast(r.mensagem || 'Registro salvo.');
+            if (!id) {
+                // mostra a peça recém-adicionada
+                if (state.carretas && !state.carretas.includes(dados.carreta)) {
+                    state.carretas.push(dados.carreta);
+                    datalist.insertAdjacentHTML('beforeend', `<option value="${escapeHtml(dados.carreta)}"></option>`);
+                }
+                definirCarreta(dados.carreta);
+                campoBusca.value = dados.codigo_peca;
+                recarregar();
+            } else {
+                recarregar(false);
             }
-
-            const data = await response.json();
-            showAlert('success', data.success || 'Salvo com sucesso.');
-            if (modal) modal.hide();
-            loadPage();
-        } catch (error) {
-            showAlert('error', error.message);
-        } finally {
-            saveModalBtn.disabled = false;
-            setEditMode(!!document.getElementById('m-id').value);
+        } catch (e) {
+            if (e.erros && Object.keys(e.erros).length) UI.marcarErros(form, e.erros);
+            UI.toast(e.message, 'erro');
         }
     }
 
-    async function handleDelete() {
-        if (!state.deleteId) return;
-
-        confirmDeleteBtn.disabled = true;
-        confirmDeleteBtn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
-
+    async function excluir(item) {
+        const ok = await UI.confirmar({
+            titulo: `Excluir a peça ${item.codigo_peca || ''} da carreta ${item.carreta || ''}?`,
+            texto: `${item.descricao_peca || ''}${item.descricao_peca ? ' — ' : ''}Esta ação não pode ser desfeita.`,
+            botao: 'Excluir',
+            perigo: true,
+        });
+        if (!ok) return;
         try {
-            const response = await fetch(API_URL, {
-                method: 'DELETE',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRFToken': csrftoken,
-                },
-                body: JSON.stringify({ id: state.deleteId }),
-            });
-
-            if (!response.ok) {
-                const err = await response.json().catch(() => ({}));
-                throw new Error(err.error || 'Nao foi possivel excluir.');
-            }
-
-            const data = await response.json();
-            showAlert('success', data.success || 'Excluido com sucesso.');
-            if (deleteModal) deleteModal.hide();
-            loadPage();
-        } catch (error) {
-            showAlert('error', error.message);
-        } finally {
-            confirmDeleteBtn.disabled = false;
-            confirmDeleteBtn.innerHTML = 'Excluir';
-            state.deleteId = null;
+            const r = await UI.enviar(API, { id: item.id }, { metodo: 'DELETE' });
+            UI.toast(r.mensagem || 'Registro excluído.');
+            recarregar(false);
+        } catch (e) {
+            UI.toast(e.message, 'erro');
         }
     }
 
-    function populateCarretaFilter(carretas) {
-        carretaDatalist.innerHTML = '';
-        carretas.forEach(carreta => {
-            const option = document.createElement('option');
-            option.value = carreta;
-            carretaDatalist.appendChild(option);
-        });
-    }
+    // ---------------- eventos ----------------
+    document.getElementById('btn-novo-registro').addEventListener('click', () => abrirModal(null));
+    modalEl.addEventListener('shown.bs.modal', () => (campo('carreta').value ? campo('codigo_peca') : campo('carreta')).focus());
+    form.addEventListener('submit', salvar);
 
-    async function loadPage() {
-        setLoading(true);
+    campoBusca.addEventListener('input', UI.debounce(() => {
+        if (campoBusca.value.trim().length === 1) return; // espera ao menos 2 caracteres (ou vazio para limpar)
+        recarregar();
+    }, 400));
+    campoPorPagina.addEventListener('change', () => { state.pageSize = Number(campoPorPagina.value); recarregar(); });
+    btnLimpar.addEventListener('click', limparFiltros);
 
-        try {
-            const params = new URLSearchParams({
-                page: state.page,
-                page_size: state.pageSize,
-            });
-            if (state.filters.search) params.append('search', state.filters.search);
-            if (state.filters.carreta) params.append('carreta', state.filters.carreta);
-
-            const response = await fetch(`${API_URL}?${params.toString()}`);
-            if (!response.ok) {
-                const err = await response.json().catch(() => ({}));
-                throw new Error(err.error || 'Nao foi possivel carregar os dados.');
-            }
-
-            const data = await response.json();
-            renderRows(data.results || []);
-            updateMeta(data);
-
-            if (data.meta && data.meta.carretas) {
-                populateCarretaFilter(data.meta.carretas);
-            }
-        } catch (error) {
-            tbody.innerHTML = `
-                <tr>
-                    <td colspan="10">
-                        <div class="operators-empty-state text-danger">${error.message}</div>
-                    </td>
-                </tr>
-            `;
+    lista.addEventListener('click', ev => {
+        const pag = ev.target.closest('.ui-paginacao-item[data-page]');
+        if (pag) {
+            ev.preventDefault();
+            if (pag.classList.contains('desabilitada')) return;
+            state.page = Number(pag.dataset.page);
+            carregarTabela().then(() => lista.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+            return;
         }
-    }
-
-    function updateMeta(data) {
-        const total = Number(data.total_items || 0);
-        const currentPage = Number(data.page || 1);
-        const pageSize = Number(data.page_size || state.pageSize || 10);
-        const totalPages = Math.max(1, Number(data.total_pages || 1));
-        const start = total === 0 ? 0 : ((currentPage - 1) * pageSize) + 1;
-        const end = total === 0 ? 0 : Math.min(currentPage * pageSize, total);
-
-        summaryEl.textContent = `${start}-${end} of ${total}`;
-        renderPagination(currentPage, totalPages);
-    }
-
-    function renderPagination(currentPage, totalPages) {
-        if (!paginationEl) return;
-
-        const pages = [1];
-        for (let page = currentPage - 1; page <= currentPage + 1; page += 1) {
-            if (page > 1 && page < totalPages) pages.push(page);
-        }
-        if (totalPages > 1) pages.push(totalPages);
-
-        const dedupedPages = [...new Set(pages)].sort((a, b) => a - b);
-        const items = [];
-
-        items.push(`
-            <button class="pagination-button" data-page="${Math.max(1, currentPage - 1)}" ${currentPage === 1 ? 'disabled' : ''} aria-label="Pagina anterior">
-                <i class="bi bi-chevron-left"></i>
-            </button>
-        `);
-
-        dedupedPages.forEach((page, index) => {
-            const previous = dedupedPages[index - 1];
-            if (previous && page - previous > 1) {
-                items.push('<span class="pagination-button" aria-hidden="true">...</span>');
-            }
-
-            items.push(`
-                <button class="pagination-button ${page === currentPage ? 'is-active' : ''}" data-page="${page}">
-                    ${page}
-                </button>
-            `);
-        });
-
-        items.push(`
-            <button class="pagination-button" data-page="${Math.min(totalPages, currentPage + 1)}" ${currentPage === totalPages ? 'disabled' : ''} aria-label="Proxima pagina">
-                <i class="bi bi-chevron-right"></i>
-            </button>
-        `);
-
-        paginationEl.innerHTML = items.join('');
-    }
-
-    pageSizeSelect.addEventListener('change', () => {
-        state.pageSize = Number(pageSizeSelect.value);
-        state.page = 1;
-        loadPage();
+        if (ev.target.closest('[data-explodidas-limpar]')) { limparFiltros(); return; }
+        const editar = ev.target.closest('[data-explodida-editar]');
+        if (editar) { const item = state.itens.get(editar.dataset.explodidaEditar); if (item) abrirModal(item); return; }
+        const exc = ev.target.closest('[data-explodida-excluir]');
+        if (exc) { const item = state.itens.get(exc.dataset.explodidaExcluir); if (item) excluir(item); }
     });
 
-    paginationEl?.addEventListener('click', event => {
-        const button = event.target.closest('[data-page]');
-        if (!button || button.disabled) return;
-        state.page = Number(button.dataset.page);
-        loadPage();
-    });
-
-    applyFiltersBtn.addEventListener('click', () => {
-        state.page = 1;
-        state.filters.search = searchInput.value.trim();
-        state.filters.carreta = carretaInput.value.trim();
-        loadPage();
-    });
-
-    clearFiltersBtn.addEventListener('click', () => {
-        searchInput.value = '';
-        carretaInput.value = '';
-        state.page = 1;
-        state.filters.search = '';
-        state.filters.carreta = '';
-        loadPage();
-    });
-
-    openCreateBtn.addEventListener('click', () => {
-        clearModalForm();
-        setEditMode(false);
-    });
-
-    clearModalBtn.addEventListener('click', () => {
-        clearModalForm();
-        setEditMode(false);
-    });
-
-    if (modalEl) {
-        modalEl.addEventListener('hidden.bs.modal', () => {
-            clearModalForm();
-            setEditMode(false);
-        });
-    }
-
-    saveModalBtn.addEventListener('click', handleSaveModal);
-    confirmDeleteBtn.addEventListener('click', handleDelete);
-
-    loadPage();
+    carregarTabela();
 });

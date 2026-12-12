@@ -1,268 +1,200 @@
-document.addEventListener('DOMContentLoaded', function () {
-    const tabela = document.getElementById('tabela-pecas-estanqueidade');
-    const tbody = tabela.querySelector('tbody');
-    const pagination = document.getElementById('pagination');
-    const rowsPerPage = 10;
+// Peças de estanqueidade (tanque, tubo, cilindro) — segue docs/padrao-telas.md (usa window.UI de static/js/ui-padrao.js).
+// A lista é pequena: vem inteira do servidor e filtro/paginação são feitos aqui.
+// Não há "Excluir": apagar a peça apagaria em cascata as inspeções dela.
+document.addEventListener('DOMContentLoaded', () => {
+    const app = document.getElementById('estanqueidade-app');
+    if (!app) return;
 
-    const filtroCodigo = document.getElementById('filtro-codigo');
-    const filtroDescricao = document.getElementById('filtro-descricao');
-    const filtroTipo = document.getElementById('filtro-tipo');
-    const btnFiltrar = document.getElementById('btn-filtrar');
-    const btnLimpar = document.getElementById('btn-limpar-filtros');
+    const API = app.dataset.apiUrl;
+    const urlPeca = codigo => `${API}${encodeURIComponent(codigo)}/`;
+    const PILL_TIPO = { tanque: 'ui-pill-azul', tubo: 'ui-pill-laranja', cilindro: 'ui-pill-verde' };
 
-    const modalFormElement = document.getElementById('modal-form-peca');
-    const modalForm = new bootstrap.Modal(modalFormElement);
+    const campoTipo = document.getElementById('filtro-tipo');
+    const campoBusca = document.getElementById('filtro-busca');
+    const campoPorPagina = document.getElementById('por-pagina');
+    const btnLimpar = document.querySelector('#estanqueidadeFiltros [data-estanqueidade-limpar]');
+    const lista = document.getElementById('estanqueidadeLista');
+    const tbody = document.getElementById('corpo-estanqueidade');
 
-    const inputCodigoOriginal = document.getElementById('codigo-original');
-    const inputCodigo = document.getElementById('codigo');
-    const inputDescricao = document.getElementById('descricao');
-    const inputTipo = document.getElementById('tipo');
-    const tituloModal = document.getElementById('modal-form-peca-label');
+    const modalEl = document.getElementById('modal-form-peca');
+    const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+    const form = document.getElementById('form-peca-estanqueidade');
+    const titulo = document.getElementById('modal-form-peca-label');
     const btnSalvar = document.getElementById('salvar-peca');
+    const c = {
+        original: document.getElementById('codigo-original'),
+        codigo: document.getElementById('codigo'),
+        tipo: document.getElementById('tipo'),
+        descricao: document.getElementById('descricao'),
+    };
 
-    let currentPage = 1;
-    let filteredRows = [];
-    let modoEdicao = false;
+    const inicial = new URLSearchParams(location.search);
+    let pecas = [];
+    let pagina = Number(inicial.get('page')) || 1;
+    let porPagina = Number(inicial.get('page_size')) || 25;
+    campoTipo.value = inicial.get('tipo') || '';
+    campoBusca.value = inicial.get('search') || '';
+    campoPorPagina.value = String(porPagina);
 
-    const Toast = Swal.mixin({
-        toast: true,
-        position: 'bottom-end',
-        showConfirmButton: false,
-        timer: 3000,
-        timerProgressBar: true,
-        didOpen: (toast) => {
-            toast.onmouseenter = Swal.stopTimer;
-            toast.onmouseleave = Swal.resumeTimer;
-        }
-    });
+    const esc = t => String(t ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+    const semAcento = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
-    function getCsrfToken() {
-        return document.querySelector('[name=csrfmiddlewaretoken]').value;
+    function temFiltro() {
+        return !!(campoTipo.value || campoBusca.value.trim());
     }
 
-    function getRows() {
-        return Array.from(tbody.querySelectorAll('tr')).filter((row) => !row.id);
+    function atualizarUrl() {
+        const p = new URLSearchParams();
+        if (campoTipo.value) p.set('tipo', campoTipo.value);
+        const busca = campoBusca.value.trim();
+        if (busca) p.set('search', busca);
+        if (pagina > 1) p.set('page', pagina);
+        if (porPagina !== 25) p.set('page_size', porPagina);
+        history.replaceState(null, '', location.pathname + (p.toString() ? `?${p}` : ''));
     }
 
-    function ensureEmptyState() {
-        const existing = document.getElementById('linha-vazia');
-        const rows = getRows();
-
-        if (!rows.length) {
-            if (!existing) {
-                const tr = document.createElement('tr');
-                tr.id = 'linha-vazia';
-                tr.innerHTML = '<td colspan="4" class="text-center text-muted">Nenhum item cadastrado.</td>';
-                tbody.appendChild(tr);
-            }
-        } else if (existing) {
-            existing.remove();
-        }
-
-        const initialEmpty = document.getElementById('linha-vazia-inicial');
-        if (initialEmpty && rows.length) {
-            initialEmpty.remove();
-        }
-    }
-
-    function applyFilters() {
-        const codigo = filtroCodigo.value.trim().toLowerCase();
-        const descricao = filtroDescricao.value.trim().toLowerCase();
-        const tipo = filtroTipo.value.trim().toLowerCase();
-
-        filteredRows = getRows().filter((row) => {
-            const rowCodigo = (row.dataset.codigo || '').toLowerCase();
-            const rowDescricao = (row.dataset.descricao || '').toLowerCase();
-            const rowTipo = (row.dataset.tipo || '').toLowerCase();
-
-            return rowCodigo.includes(codigo)
-                && rowDescricao.includes(descricao)
-                && (!tipo || rowTipo === tipo);
-        });
-
-        currentPage = 1;
-        showPage(currentPage);
-    }
-
-    function createPageItem(text, page, active, disabled) {
-        const li = document.createElement('li');
-        li.className = `page-item${active ? ' active' : ''}${disabled ? ' disabled' : ''}`;
-
-        const a = document.createElement('a');
-        a.className = 'page-link';
-        a.href = '#';
-        a.textContent = text;
-
-        if (!disabled && page) {
-            a.addEventListener('click', function (event) {
-                event.preventDefault();
-                showPage(page);
-            });
-        }
-
-        li.appendChild(a);
-        pagination.appendChild(li);
-    }
-
-    function updatePagination() {
-        pagination.innerHTML = '';
-        const totalPages = Math.ceil(filteredRows.length / rowsPerPage);
-
-        if (!totalPages) {
-            return;
-        }
-
-        createPageItem('Anterior', currentPage - 1, false, currentPage === 1);
-
-        for (let i = 1; i <= totalPages; i += 1) {
-            createPageItem(String(i), i, i === currentPage, false);
-        }
-
-        createPageItem('Proximo', currentPage + 1, false, currentPage === totalPages);
-    }
-
-    function showPage(page) {
-        ensureEmptyState();
-
-        const rows = getRows();
-        rows.forEach((row) => {
-            row.style.display = 'none';
-        });
-
-        const totalPages = Math.max(1, Math.ceil(filteredRows.length / rowsPerPage));
-        currentPage = Math.min(page, totalPages);
-
-        const start = (currentPage - 1) * rowsPerPage;
-        const end = start + rowsPerPage;
-
-        filteredRows.slice(start, end).forEach((row) => {
-            row.style.display = '';
-        });
-
-        updatePagination();
-    }
-
-    function refreshTable() {
-        ensureEmptyState();
-        applyFilters();
-    }
-
-    function buildRow(item) {
-        const tr = document.createElement('tr');
-        tr.dataset.codigo = item.codigo;
-        tr.dataset.descricao = item.descricao || '';
-        tr.dataset.tipo = item.tipo;
-        tr.innerHTML = `
-            <td>${item.codigo}</td>
-            <td>${item.descricao || ''}</td>
-            <td data-tipo-label="${item.tipo_label}">${item.tipo_label}</td>
-            <td>
-                <button class="btn btn-outline-primary btn-sm abrir-modal-editar" type="button">Editar</button>
+    function linha(p) {
+        return `
+        <tr>
+            <td class="ui-destaque">${esc(p.codigo)}</td>
+            <td>${p.descricao ? esc(p.descricao) : '<span class="ui-cinza">-</span>'}</td>
+            <td><span class="ui-pill ${PILL_TIPO[p.tipo] || 'ui-pill-cinza'}">${esc(p.tipo_label)}</span></td>
+            <td class="text-end">
+                <div class="dropdown">
+                    <button type="button" class="ui-acoes" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false" aria-label="Ações de ${esc(p.codigo)}">
+                        <i class="bi bi-three-dots"></i>
+                    </button>
+                    <ul class="dropdown-menu dropdown-menu-end ui-menu">
+                        <li><button type="button" class="dropdown-item" data-peca-editar="${esc(p.codigo)}"><i class="bi bi-pencil"></i> Editar</button></li>
+                    </ul>
+                </div>
             </td>
-        `;
-        return tr;
+        </tr>`;
     }
 
-    function resetModalForm() {
-        inputCodigoOriginal.value = '';
-        inputCodigo.value = '';
-        inputDescricao.value = '';
-        inputTipo.value = '';
-        modoEdicao = false;
-        tituloModal.textContent = 'Adicionar item';
-        btnSalvar.textContent = 'Salvar';
+    function renderizarPaginacao(total) {
+        const item = (n, rotulo, extra = '') => `<a href="#" class="ui-paginacao-item ${extra}" data-pagina="${n}">${rotulo}</a>`;
+        const partes = [item(pagina - 1, '<i class="bi bi-chevron-left"></i>', pagina <= 1 ? 'desabilitada' : '')];
+        let anterior = 0;
+        for (let n = 1; n <= total; n++) {
+            if (!(n === 1 || n === total || Math.abs(n - pagina) <= 2)) continue;
+            if (n - anterior > 1) partes.push('<span class="ui-paginacao-item desabilitada">…</span>');
+            partes.push(n === pagina ? `<span class="ui-paginacao-item ativa" aria-current="page">${n}</span>` : item(n, n));
+            anterior = n;
+        }
+        partes.push(item(pagina + 1, '<i class="bi bi-chevron-right"></i>', pagina >= total ? 'desabilitada' : ''));
+        document.getElementById('paginacao-estanqueidade').innerHTML = partes.join('');
     }
 
-    document.getElementById('btn-abrir-modal-adicionar').addEventListener('click', function () {
-        resetModalForm();
-        modalForm.show();
-    });
+    function renderizar() {
+        btnLimpar.classList.toggle('d-none', !temFiltro());
+        const busca = semAcento(campoBusca.value.trim());
+        const filtradas = pecas.filter(p =>
+            (!campoTipo.value || p.tipo === campoTipo.value) &&
+            (!busca || semAcento(p.codigo).includes(busca) || semAcento(p.descricao).includes(busca))
+        );
+        const total = filtradas.length;
+        const totalPaginas = Math.max(1, Math.ceil(total / porPagina));
+        pagina = Math.min(Math.max(1, pagina), totalPaginas);
+        const pag = filtradas.slice((pagina - 1) * porPagina, pagina * porPagina);
+        atualizarUrl();
 
-    btnFiltrar.addEventListener('click', applyFilters);
+        tbody.innerHTML = pag.length ? pag.map(linha).join('') :
+            `<tr><td colspan="4" class="ui-vazio">Nenhuma peça encontrada.${
+                temFiltro() ? '<div class="mt-2"><button type="button" class="ui-btn ui-btn-claro" data-estanqueidade-limpar>Limpar filtros</button></div>' : ''
+            }</td></tr>`;
+        const inicio = total ? (pagina - 1) * porPagina + 1 : 0;
+        document.getElementById('resumo-estanqueidade').textContent = total ? `Resultados: ${inicio} - ${inicio + pag.length - 1} de ${total}` : 'Resultados: 0';
+        renderizarPaginacao(totalPaginas);
+    }
 
-    btnLimpar.addEventListener('click', function () {
-        filtroCodigo.value = '';
-        filtroDescricao.value = '';
-        filtroTipo.value = '';
-        refreshTable();
-    });
-
-    tabela.addEventListener('click', function (event) {
-        const row = event.target.closest('tr');
-        if (!row || row.id) {
-            return;
-        }
-
-        if (event.target.classList.contains('abrir-modal-editar')) {
-            modoEdicao = true;
-            inputCodigoOriginal.value = row.dataset.codigo || '';
-            inputCodigo.value = row.dataset.codigo || '';
-            inputDescricao.value = row.dataset.descricao || '';
-            inputTipo.value = row.dataset.tipo || '';
-            tituloModal.textContent = 'Editar item';
-            btnSalvar.textContent = 'Salvar alteracoes';
-            modalForm.show();
-        }
-    });
-
-    btnSalvar.addEventListener('click', async function () {
-        const codigoOriginal = inputCodigoOriginal.value.trim();
-        const payload = {
-            codigo: inputCodigo.value.trim(),
-            descricao: inputDescricao.value.trim(),
-            tipo: inputTipo.value.trim()
-        };
-
-        if (!payload.codigo || !payload.tipo) {
-            Toast.fire({ icon: 'error', title: 'Codigo e tipo sao obrigatorios' });
-            return;
-        }
-
-        btnSalvar.disabled = true;
-        const originalText = btnSalvar.textContent;
-        btnSalvar.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> Salvando...';
-
+    async function carregar() {
+        lista.classList.add('ui-carregando');
         try {
-            const url = modoEdicao
-                ? `/inspecao/api/cadastro-pecas-estanqueidade/${encodeURIComponent(codigoOriginal)}/`
-                : '/inspecao/api/cadastro-pecas-estanqueidade/';
-            const method = modoEdicao ? 'PUT' : 'POST';
-
-            const response = await fetch(url, {
-                method,
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRFToken': getCsrfToken()
-                },
-                body: JSON.stringify(payload)
-            });
-
-            const data = await response.json();
-            if (!response.ok) {
-                throw new Error(data.error || 'Erro ao salvar item');
-            }
-
-            if (modoEdicao) {
-                const row = getRows().find((item) => item.dataset.codigo === codigoOriginal);
-                if (row) {
-                    const novaLinha = buildRow(data.item);
-                    row.replaceWith(novaLinha);
-                }
-            } else {
-                tbody.appendChild(buildRow(data.item));
-            }
-
-            modalForm.hide();
-            resetModalForm();
-            refreshTable();
-            Toast.fire({ icon: 'success', title: data.success || 'Cadastro salvo com sucesso' });
-        } catch (error) {
-            Toast.fire({ icon: 'error', title: error.message || 'Erro ao salvar item' });
+            const resp = await fetch(API, { credentials: 'same-origin' });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.mensagem || data.error || 'Não foi possível carregar as peças.');
+            pecas = data.pecas || [];
+            renderizar();
+        } catch (e) {
+            UI.toast(e.message, 'erro');
         } finally {
-            btnSalvar.disabled = false;
-            btnSalvar.textContent = originalText;
+            lista.classList.remove('ui-carregando');
+        }
+    }
+
+    function limparFiltros() {
+        campoTipo.value = '';
+        campoBusca.value = '';
+        pagina = 1;
+        renderizar();
+    }
+
+    // ---------------- modal ----------------
+    function abrirModal(p) {
+        form.reset();
+        UI.limparErros(form);
+        const editando = !!p;
+        c.original.value = editando ? p.codigo : '';
+        c.codigo.value = editando ? p.codigo : '';
+        c.tipo.value = editando ? p.tipo : (campoTipo.value || '');
+        c.descricao.value = editando ? p.descricao : '';
+        titulo.textContent = editando ? `Editar peça ${p.codigo}` : 'Nova peça';
+        btnSalvar.textContent = editando ? 'Salvar alterações' : 'Cadastrar peça';
+        modal.show();
+    }
+
+    async function salvar(ev) {
+        ev.preventDefault();
+        if (Object.keys(UI.validarObrigatorios(form)).length) {
+            UI.toast('Preencha os campos destacados.', 'erro');
+            return;
+        }
+        const original = c.original.value;
+        const dados = { codigo: c.codigo.value.trim(), tipo: c.tipo.value, descricao: c.descricao.value.trim() };
+        try {
+            const r = await UI.enviar(original ? urlPeca(original) : API, dados, { metodo: original ? 'PUT' : 'POST', botao: btnSalvar });
+            modal.hide();
+            UI.toast(r.mensagem || 'Peça salva.');
+            if (!original) {
+                // mostra a peça recém-cadastrada
+                campoBusca.value = dados.codigo;
+                campoTipo.value = '';
+                pagina = 1;
+            }
+            await carregar();
+        } catch (e) {
+            if (e.erros && Object.keys(e.erros).length) UI.marcarErros(form, e.erros);
+            UI.toast(e.message, 'erro');
+        }
+    }
+
+    // ---------------- eventos ----------------
+    document.getElementById('btn-abrir-modal-adicionar').addEventListener('click', () => abrirModal(null));
+    modalEl.addEventListener('shown.bs.modal', () => c.codigo.focus());
+    form.addEventListener('submit', salvar);
+
+    campoTipo.addEventListener('change', () => { pagina = 1; renderizar(); });
+    campoBusca.addEventListener('input', UI.debounce(() => { pagina = 1; renderizar(); }, 200));
+    campoPorPagina.addEventListener('change', () => { porPagina = Number(campoPorPagina.value); pagina = 1; renderizar(); });
+    btnLimpar.addEventListener('click', limparFiltros);
+
+    lista.addEventListener('click', ev => {
+        const pag = ev.target.closest('.ui-paginacao-item[data-pagina]');
+        if (pag) {
+            ev.preventDefault();
+            if (pag.classList.contains('desabilitada')) return;
+            pagina = Number(pag.dataset.pagina);
+            renderizar();
+            return;
+        }
+        if (ev.target.closest('[data-estanqueidade-limpar]')) { limparFiltros(); return; }
+        const editar = ev.target.closest('[data-peca-editar]');
+        if (editar) {
+            const p = pecas.find(x => x.codigo === editar.dataset.pecaEditar);
+            if (p) abrirModal(p);
         }
     });
 
-    refreshTable();
+    carregar();
 });

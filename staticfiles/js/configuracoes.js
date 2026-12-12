@@ -1,192 +1,264 @@
+// Notificação WhatsApp — segue docs/padrao-telas.md (usa window.UI de static/js/ui-padrao.js).
+// Tela principal: tabela com os tipos de notificação. Clicar num tipo abre a janela com os
+// destinatários dele; cadastrar/editar troca o painel dentro da mesma janela.
+// A lista de destinatários é pequena: vem inteira do servidor e os filtros são aplicados aqui.
 document.addEventListener('DOMContentLoaded', () => {
-    const modalListaEl = document.getElementById('modalDestinatariosNotificacao');
-    const modalFormEl = document.getElementById('modalFormDestinatarioNotificacao');
-    const modalLista = new bootstrap.Modal(modalListaEl);
-    const modalForm = new bootstrap.Modal(modalFormEl);
+    const app = document.getElementById('notificacoes-app');
+    if (!app) return;
 
-    const tituloModalLista = document.getElementById('modalDestinatariosNotificacaoLabel');
-    const tabela = document.getElementById('tabelaDestinatariosNotificacao');
+    const API = app.dataset.apiUrl;
+    const URL_ADD = app.dataset.addUrl;
+    const urlEditar = id => `/cadastro/edit/destinatario-notificacao/${id}/`;
+    const urlExcluir = id => `/cadastro/delete/destinatario-notificacao/${id}/`;
+
+    const tabelaTipos = document.getElementById('tabelaTiposNotificacao');
+    const listaPrincipal = document.getElementById('notificacoesLista');
+
+    const modalEl = document.getElementById('modalDestinatariosNotificacao');
+    const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+    const titulo = document.getElementById('modalDestinatariosNotificacaoLabel');
+    const painelLista = modalEl.querySelector('[data-painel="lista"]');
+    const painelForm = modalEl.querySelector('[data-painel="form"]');
+    const campoStatus = document.getElementById('f-status');
+    const campoBusca = document.getElementById('f-search');
+    const tbody = document.getElementById('tabelaDestinatariosNotificacao');
+    const resumo = document.getElementById('notificacoes-resumo');
+
     const form = document.getElementById('formDestinatarioNotificacao');
-    const inputId = document.getElementById('destinatarioNotificacaoId');
-    const inputTipo = document.getElementById('destinatarioNotificacaoTipo');
-    const inputNome = document.getElementById('destinatarioNotificacaoNome');
-    const inputTelefone = document.getElementById('destinatarioNotificacaoTelefone');
-    const inputAtivo = document.getElementById('destinatarioNotificacaoAtivo');
-    const tituloModalForm = document.getElementById('modalFormDestinatarioNotificacaoLabel');
-    const csrfToken = form.querySelector('[name=csrfmiddlewaretoken]').value;
+    const btnSalvar = document.getElementById('btnSalvarDestinatario');
+    const c = {
+        id: document.getElementById('destinatarioNotificacaoId'),
+        tipo: document.getElementById('destinatarioNotificacaoTipo'),
+        nome: document.getElementById('destinatarioNotificacaoNome'),
+        telefone: document.getElementById('destinatarioNotificacaoTelefone'),
+        ativo: document.getElementById('destinatarioNotificacaoAtivo'),
+    };
 
-    let tipoAtual = null;
-    let rotuloAtual = '';
+    let todos = [];
+    const porId = new Map();
+    const tipo = { valor: '', rotulo: '' };
 
-    function escapeHtml(texto) {
-        const div = document.createElement('div');
-        div.textContent = texto ?? '';
-        return div.innerHTML;
+    const escapeHtml = valor => String(valor ?? '')
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    const semAcento = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+    // 5585999012483 -> +55 (85) 99901-2483
+    function telefoneFormatado(tel) {
+        const m = String(tel || '').match(/^(\d{2})(\d{2})(\d{4,5})(\d{4})$/);
+        return m ? `+${m[1]} (${m[2]}) ${m[3]}-${m[4]}` : tel;
     }
 
-    async function carregarDestinatarios() {
-        tabela.innerHTML = '<tr><td colspan="4" class="text-center text-muted py-4">Carregando...</td></tr>';
+    // guarda na URL a notificação aberta (vazio = só a tabela principal)
+    function atualizarUrl(valor) {
+        history.replaceState(null, '', location.pathname + (valor ? `?tipo=${encodeURIComponent(valor)}` : ''));
+    }
 
+    // ---------------- dados ----------------
+    async function carregar() {
+        listaPrincipal.classList.add('ui-carregando');
+        tbody.closest('.ui-card').classList.add('ui-carregando');
         try {
-            const response = await fetch(`/cadastro/api/destinatarios-notificacao/?tipo=${encodeURIComponent(tipoAtual)}`);
-            const data = await response.json();
-
-            if (!data.destinatarios || data.destinatarios.length === 0) {
-                tabela.innerHTML = '<tr><td colspan="4" class="text-center text-muted py-4">Nenhum destinatário cadastrado.</td></tr>';
-                return;
-            }
-
-            tabela.innerHTML = data.destinatarios.map(destinatario => `
-                <tr>
-                    <td class="fw-semibold">${escapeHtml(destinatario.nome)}</td>
-                    <td>${escapeHtml(destinatario.telefone)}</td>
-                    <td>
-                        ${destinatario.ativo
-                            ? '<span class="badge text-bg-success">Ativo</span>'
-                            : '<span class="badge text-bg-secondary">Inativo</span>'}
-                    </td>
-                    <td class="text-end">
-                        <div class="d-inline-flex gap-2">
-                            <button type="button" class="btn btn-outline-primary btn-sm btn-editar-destinatario"
-                                data-id="${destinatario.id}"
-                                data-nome="${escapeHtml(destinatario.nome)}"
-                                data-telefone="${escapeHtml(destinatario.telefone)}"
-                                data-ativo="${destinatario.ativo}">
-                                Editar
-                            </button>
-                            <button type="button" class="btn btn-outline-danger btn-sm btn-excluir-destinatario" data-id="${destinatario.id}">
-                                Excluir
-                            </button>
-                        </div>
-                    </td>
-                </tr>
-            `).join('');
-        } catch (error) {
-            tabela.innerHTML = '<tr><td colspan="4" class="text-center text-danger py-4">Erro ao carregar destinatários.</td></tr>';
+            const resp = await fetch(API, { credentials: 'same-origin' });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.mensagem || data.error || 'Não foi possível carregar os destinatários.');
+            todos = data.destinatarios || [];
+            porId.clear();
+            todos.forEach(d => porId.set(String(d.id), d));
+            renderizarTipos();
+            renderizarDestinatarios();
+        } catch (e) {
+            UI.toast(e.message, 'erro');
+        } finally {
+            listaPrincipal.classList.remove('ui-carregando');
+            tbody.closest('.ui-card').classList.remove('ui-carregando');
         }
     }
 
-    function abrirModalLista(tipo, rotulo) {
-        tipoAtual = tipo;
-        rotuloAtual = rotulo;
-        tituloModalLista.textContent = `Destinatários - ${rotulo}`;
-        modalLista.show();
-    }
-
-    function abrirModalForm({ id = '', nome = '', telefone = '', ativo = true } = {}) {
-        inputId.value = id;
-        inputTipo.value = tipoAtual;
-        inputNome.value = nome;
-        inputTelefone.value = telefone;
-        inputAtivo.checked = ativo === true || ativo === 'true';
-        tituloModalForm.textContent = id ? 'Editar destinatário' : `Adicionar destinatário - ${rotuloAtual}`;
-
-        modalLista.hide();
-        modalForm.show();
-    }
-
-    document.querySelectorAll('.btn-abrir-destinatarios').forEach(botao => {
-        botao.addEventListener('click', () => {
-            abrirModalLista(botao.dataset.tipo, botao.dataset.rotulo);
+    // ---------------- tabela principal (tipos) ----------------
+    function renderizarTipos() {
+        tabelaTipos.querySelectorAll('tr[data-tipo]').forEach(tr => {
+            const doTipo = todos.filter(d => d.tipo_notificacao === tr.dataset.tipo);
+            const ativos = doTipo.filter(d => d.ativo).length;
+            const inativos = doTipo.length - ativos;
+            tr.querySelector('[data-contagem-ativos]').innerHTML = ativos ? ativos : '<span class="ui-cinza">0</span>';
+            tr.querySelector('[data-contagem-inativos]').innerHTML = inativos ? inativos : '<span class="ui-cinza">0</span>';
         });
-    });
+    }
 
-    modalListaEl.addEventListener('show.bs.modal', () => {
-        if (tipoAtual) {
-            carregarDestinatarios();
-        }
-    });
+    function abrirTipo(valor, rotulo) {
+        tipo.valor = valor;
+        tipo.rotulo = rotulo;
+        titulo.textContent = `Destinatários — ${rotulo}`;
+        campoStatus.value = '';
+        campoBusca.value = '';
+        mostrarPainel('lista');
+        renderizarDestinatarios();
+        atualizarUrl(valor);
+        modal.show();
+    }
 
-    document.getElementById('btnAbrirAddDestinatario').addEventListener('click', () => {
-        abrirModalForm();
-    });
+    // ---------------- destinatários do tipo aberto ----------------
+    function linha(d) {
+        return `
+        <tr>
+            <td class="ui-destaque">${escapeHtml(d.nome)}</td>
+            <td>${escapeHtml(telefoneFormatado(d.telefone))}</td>
+            <td>${d.ativo ? '<span class="ui-pill ui-pill-verde">Ativo</span>' : '<span class="ui-pill ui-pill-cinza">Inativo</span>'}</td>
+            <td class="text-end">
+                <div class="dropdown">
+                    <button type="button" class="ui-acoes" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false" aria-label="Ações de ${escapeHtml(d.nome)}">
+                        <i class="bi bi-three-dots"></i>
+                    </button>
+                    <ul class="dropdown-menu dropdown-menu-end ui-menu">
+                        <li><button type="button" class="dropdown-item" data-destinatario-editar="${d.id}"><i class="bi bi-pencil"></i> Editar</button></li>
+                        <li><button type="button" class="dropdown-item ${d.ativo ? '' : 'text-success'}" data-destinatario-alternar="${d.id}">
+                            <i class="bi ${d.ativo ? 'bi-slash-circle' : 'bi-check-circle'}"></i> ${d.ativo ? 'Desativar' : 'Ativar'}
+                        </button></li>
+                        <li><hr class="dropdown-divider"></li>
+                        <li><button type="button" class="dropdown-item text-danger" data-destinatario-excluir="${d.id}"><i class="bi bi-trash"></i> Excluir</button></li>
+                    </ul>
+                </div>
+            </td>
+        </tr>`;
+    }
 
-    tabela.addEventListener('click', (event) => {
-        const btnEditar = event.target.closest('.btn-editar-destinatario');
-        if (btnEditar) {
-            abrirModalForm({
-                id: btnEditar.dataset.id,
-                nome: btnEditar.dataset.nome,
-                telefone: btnEditar.dataset.telefone,
-                ativo: btnEditar.dataset.ativo,
-            });
+    function renderizarDestinatarios() {
+        if (!tipo.valor) return;
+        const doTipo = todos.filter(d => d.tipo_notificacao === tipo.valor);
+        const busca = semAcento(campoBusca.value.trim());
+        const buscaDigitos = campoBusca.value.replace(/\D/g, '');
+        const temFiltro = !!(campoStatus.value || busca);
+        const filtrados = doTipo.filter(d =>
+            (!campoStatus.value || (campoStatus.value === 'ativos') === d.ativo) &&
+            (!busca || semAcento(d.nome).includes(busca) || (buscaDigitos && d.telefone.includes(buscaDigitos)))
+        );
+        let vazio = 'Nenhum destinatário cadastrado para esta notificação.';
+        if (temFiltro) vazio = 'Nenhum destinatário encontrado.<div class="mt-2"><button type="button" class="ui-btn ui-btn-claro" data-notificacoes-limpar>Limpar filtros</button></div>';
+        tbody.innerHTML = filtrados.length ? filtrados.map(linha).join('') : `<tr><td colspan="4" class="ui-vazio">${vazio}</td></tr>`;
+        resumo.textContent = filtrados.length ? `Resultados: ${filtrados.length} de ${doTipo.length}` : 'Resultados: 0';
+    }
+
+    // ---------------- painéis da janela ----------------
+    function mostrarPainel(qual) {
+        painelLista.classList.toggle('d-none', qual !== 'lista');
+        painelForm.classList.toggle('d-none', qual !== 'form');
+        if (qual === 'lista') titulo.textContent = `Destinatários — ${tipo.rotulo}`;
+    }
+
+    function abrirForm(d) {
+        form.reset();
+        UI.limparErros(form);
+        const editando = !!d;
+        c.id.value = editando ? d.id : '';
+        c.tipo.value = editando ? d.tipo_notificacao : tipo.valor;
+        c.nome.value = editando ? d.nome : '';
+        c.telefone.value = editando ? d.telefone : '';
+        c.ativo.checked = editando ? d.ativo : true;
+        titulo.textContent = editando ? `Editar destinatário ${d.nome}` : `Novo destinatário — ${tipo.rotulo}`;
+        btnSalvar.textContent = editando ? 'Salvar alterações' : 'Cadastrar destinatário';
+        mostrarPainel('form');
+        c.nome.focus();
+    }
+
+    async function salvar(ev) {
+        ev.preventDefault();
+        if (Object.keys(UI.validarObrigatorios(form)).length) {
+            UI.toast('Preencha os campos destacados.', 'erro');
             return;
         }
-
-        const btnExcluir = event.target.closest('.btn-excluir-destinatario');
-        if (btnExcluir) {
-            excluirDestinatario(btnExcluir.dataset.id);
-        }
-    });
-
-    async function excluirDestinatario(id) {
-        const confirmacao = await Swal.fire({
-            title: 'Excluir destinatário?',
-            icon: 'warning',
-            showCancelButton: true,
-            confirmButtonText: 'Excluir',
-            cancelButtonText: 'Cancelar',
-        });
-
-        if (!confirmacao.isConfirmed) return;
-
+        const id = c.id.value;
+        const dados = {
+            tipo_notificacao: c.tipo.value,
+            nome: c.nome.value.trim(),
+            telefone: c.telefone.value.trim(),
+            ativo: c.ativo.checked,
+        };
         try {
-            const response = await fetch(`/cadastro/delete/destinatario-notificacao/${id}/`, {
-                method: 'DELETE',
-                headers: { 'X-CSRFToken': csrfToken },
-            });
-            const data = await response.json();
-
-            if (!response.ok) {
-                throw new Error(data.error || 'Erro ao excluir.');
-            }
-
-            carregarDestinatarios();
-        } catch (error) {
-            Swal.fire({ icon: 'error', title: 'Erro', text: error.message });
+            const r = await UI.enviar(id ? urlEditar(id) : URL_ADD, dados, { metodo: id ? 'PUT' : 'POST', botao: btnSalvar });
+            UI.toast(r.mensagem || 'Destinatário salvo.');
+            mostrarPainel('lista');
+            await carregar();
+        } catch (e) {
+            if (e.erros && Object.keys(e.erros).length) UI.marcarErros(form, e.erros);
+            UI.toast(e.message, 'erro');
         }
     }
 
-    modalFormEl.addEventListener('hidden.bs.modal', () => {
-        if (!modalListaEl.classList.contains('show')) {
-            modalLista.show();
+    async function alternar(d) {
+        const desativar = d.ativo;
+        const ok = await UI.confirmar({
+            titulo: `${desativar ? 'Desativar' : 'Ativar'} o destinatário ${d.nome}?`,
+            texto: desativar ? `Ele deixa de receber a notificação "${d.tipo_rotulo}".` : `Ele volta a receber a notificação "${d.tipo_rotulo}".`,
+            botao: desativar ? 'Desativar' : 'Ativar',
+            perigo: desativar,
+        });
+        if (!ok) return;
+        try {
+            const r = await UI.enviar(urlEditar(d.id), { ativo: !d.ativo }, { metodo: 'PUT' });
+            UI.toast(r.mensagem);
+            carregar();
+        } catch (e) {
+            UI.toast(e.message, 'erro');
         }
+    }
+
+    async function excluir(d) {
+        const ok = await UI.confirmar({
+            titulo: `Excluir o destinatário ${d.nome}?`,
+            texto: 'Esta ação não pode ser desfeita. Para só parar de enviar, use Desativar.',
+            botao: 'Excluir',
+            perigo: true,
+        });
+        if (!ok) return;
+        try {
+            const r = await UI.enviar(urlExcluir(d.id), null, { metodo: 'DELETE' });
+            UI.toast(r.mensagem);
+            carregar();
+        } catch (e) {
+            UI.toast(e.message, 'erro');
+        }
+    }
+
+    // ---------------- eventos ----------------
+    tabelaTipos.addEventListener('click', ev => {
+        const tr = ev.target.closest('tr[data-tipo]');
+        if (tr) abrirTipo(tr.dataset.tipo, tr.dataset.rotulo);
+    });
+    tabelaTipos.addEventListener('keydown', ev => {
+        const tr = ev.target.closest('tr[data-tipo]');
+        if (tr && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); abrirTipo(tr.dataset.tipo, tr.dataset.rotulo); }
     });
 
-    form.addEventListener('submit', async (event) => {
-        event.preventDefault();
+    modalEl.addEventListener('hidden.bs.modal', () => { mostrarPainel('lista'); atualizarUrl(''); });
 
-        const id = inputId.value;
-        const payload = {
-            nome: inputNome.value.trim(),
-            telefone: inputTelefone.value.trim(),
-            ativo: inputAtivo.checked,
-            tipo_notificacao: inputTipo.value,
-        };
+    document.getElementById('btn-novo-destinatario').addEventListener('click', () => abrirForm(null));
+    painelForm.querySelector('[data-voltar-lista]').addEventListener('click', () => mostrarPainel('lista'));
+    form.addEventListener('submit', salvar);
 
-        const url = id
-            ? `/cadastro/edit/destinatario-notificacao/${id}/`
-            : '/cadastro/add/destinatario-notificacao/';
-        const method = id ? 'PUT' : 'POST';
+    campoStatus.addEventListener('change', renderizarDestinatarios);
+    campoBusca.addEventListener('input', UI.debounce(renderizarDestinatarios, 200));
 
-        try {
-            const response = await fetch(url, {
-                method,
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRFToken': csrfToken,
-                },
-                body: JSON.stringify(payload),
-            });
-            const data = await response.json();
-
-            if (!response.ok) {
-                throw new Error(data.error || 'Erro ao salvar.');
-            }
-
-            modalForm.hide();
-        } catch (error) {
-            Swal.fire({ icon: 'error', title: 'Erro', text: error.message });
+    painelLista.addEventListener('click', ev => {
+        if (ev.target.closest('[data-notificacoes-limpar]')) {
+            campoStatus.value = '';
+            campoBusca.value = '';
+            renderizarDestinatarios();
+            return;
         }
+        const pegar = (sel, chave) => { const b = ev.target.closest(sel); return b ? porId.get(b.dataset[chave]) : null; };
+        const editar = pegar('[data-destinatario-editar]', 'destinatarioEditar');
+        if (editar) { abrirForm(editar); return; }
+        const alt = pegar('[data-destinatario-alternar]', 'destinatarioAlternar');
+        if (alt) { alternar(alt); return; }
+        const exc = pegar('[data-destinatario-excluir]', 'destinatarioExcluir');
+        if (exc) excluir(exc);
+    });
+
+    // ?tipo=... reabre a notificação que estava aberta
+    carregar().then(() => {
+        const tipoUrl = new URLSearchParams(location.search).get('tipo');
+        const tr = tipoUrl && tabelaTipos.querySelector(`tr[data-tipo="${CSS.escape(tipoUrl)}"]`);
+        if (tr) abrirTipo(tr.dataset.tipo, tr.dataset.rotulo);
     });
 });
