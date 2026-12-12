@@ -1,62 +1,88 @@
-// Tela "Peças inspecionadas · Montagem" (/inspecao/conjuntos-inspecionados/).
-// Cadastro: lista os conjuntos da montagem (cadastro de Carretas explodidas),
-// mostra se geram inspeção (lista de conjuntos ou célula que sempre inspeciona)
-// e permite incluir/retirar da lista. Filtro, ordenação e paginação são feitos
-// aqui no navegador.
+// Tela "Peças inspecionadas · Montagem" (/inspecao/conjuntos-inspecionados/) — segue docs/padrao-telas.md.
+// Lista os conjuntos da montagem (cadastro de Carretas explodidas), mostra se geram inspeção
+// (lista de conjuntos ou célula que sempre inspeciona) e permite incluir/retirar da lista.
+// Filtro, ordenação e paginação são feitos aqui no navegador (a lista vem inteira).
 
 document.addEventListener('DOMContentLoaded', () => {
     const API_LISTA = '/inspecao/api/montagem/pecas-inspecao/';
     const API_ALTERAR = '/inspecao/api/montagem/pecas-inspecao/alterar/';
-    const POR_PAGINA = 50;
+    const API_BUSCAR = '/inspecao/api/montagem/pecas-inspecao/buscar/';
     const COLUNAS = 6;
-
-    const Toast = Swal.mixin({
-        toast: true, position: 'bottom-end', showConfirmButton: false, timer: 3000, timerProgressBar: true,
-    });
 
     const el = (id) => document.getElementById(id);
     const corpo = el('corpo-tabela');
+    const lista = el('pecasInspecaoLista');
+    const campoBusca = el('filtro-pesquisa');
+    const campoCelula = el('filtro-celula');
+    const campoSituacao = el('filtro-situacao');
+    const campoPorPagina = el('por-pagina');
+    const btnLimpar = document.querySelector('#pecasInspecaoFiltros [data-pecas-limpar]');
 
+    const inicial = new URLSearchParams(location.search);
     let pecas = [];
-    let pagina = 1;
+    let pagina = Number(inicial.get('page')) || 1;
+    let porPagina = Number(inicial.get('page_size')) || 50;
     let ordem = { campo: 'codigo', desc: false };
+    const celulaInicial = inicial.get('celula') || '';
     const selecionados = new Map(); // chave -> {codigo, descricao}
+    campoBusca.value = inicial.get('search') || '';
+    campoSituacao.value = inicial.get('situacao') || '';
+    campoPorPagina.value = String(porPagina);
 
     const fmt = (n) => Number(n || 0).toLocaleString('pt-BR');
     const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-    const csrf = () => document.querySelector('[name=csrfmiddlewaretoken]').value;
     const gera = (p) => p.situacao === 'lista' || p.situacao === 'celula';
-    const linhaMsg = (html, cls = 'text-muted') => `<tr><td colspan="${COLUNAS}" class="text-center ${cls} py-4">${html}</td></tr>`;
+    const linhaVazia = (html) => `<tr><td colspan="${COLUNAS}" class="ui-vazio">${html}</td></tr>`;
+
+    // explicação da regra (antes era o subtítulo da página)
+    const btnRegra = el('btn-regra-inspecao');
+    if (btnRegra && window.bootstrap && bootstrap.Popover) bootstrap.Popover.getOrCreateInstance(btnRegra);
+
+    function temFiltro() {
+        return !!(campoBusca.value.trim() || campoCelula.value || campoSituacao.value);
+    }
+
+    function atualizarUrl() {
+        const p = new URLSearchParams();
+        if (campoSituacao.value) p.set('situacao', campoSituacao.value);
+        if (campoCelula.value) p.set('celula', campoCelula.value);
+        const busca = campoBusca.value.trim();
+        if (busca) p.set('search', busca);
+        if (pagina > 1) p.set('page', pagina);
+        if (porPagina !== 50) p.set('page_size', porPagina);
+        history.replaceState(null, '', location.pathname + (p.toString() ? `?${p}` : ''));
+    }
 
     async function carregar() {
-        corpo.innerHTML = linhaMsg('<span class="spinner-border spinner-border-sm me-2"></span>Carregando...');
+        lista.classList.add('ui-carregando');
         try {
-            const resp = await fetch(API_LISTA);
-            const json = await resp.json();
-            if (!resp.ok) throw new Error(json.error || 'Erro ao carregar');
-            pecas = json.pecas;
+            const resp = await fetch(API_LISTA, { credentials: 'same-origin' });
+            const json = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(json.mensagem || json.error || 'Não foi possível carregar as peças.');
+            pecas = json.pecas || [];
             preencherCelulas();
             renderizar();
         } catch (e) {
-            console.error(e);
-            corpo.innerHTML = linhaMsg(`Erro ao carregar as peças: ${esc(e.message)}`, 'text-danger');
+            corpo.innerHTML = linhaVazia('Não foi possível carregar as peças.');
+            UI.toast(e.message, 'erro');
+        } finally {
+            lista.classList.remove('ui-carregando');
         }
     }
 
     function preencherCelulas() {
-        const sel = el('filtro-celula');
-        const atual = sel.value;
+        const atual = campoCelula.value || celulaInicial;
         const nomes = [...new Set(pecas.flatMap((p) => p.celulas.map((c) => c.nome)))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
-        sel.innerHTML = '<option value="">Todas</option>' + nomes.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
-        if (nomes.includes(atual)) sel.value = atual;
+        campoCelula.innerHTML = '<option value="">Todas as células</option>' + nomes.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+        if (nomes.includes(atual)) campoCelula.value = atual;
     }
 
     function filtradas() {
-        const termo = el('filtro-pesquisa').value.trim().toLowerCase();
-        const celula = el('filtro-celula').value;
-        const situacao = el('filtro-situacao').value;
+        const termo = campoBusca.value.trim().toLowerCase();
+        const celula = campoCelula.value;
+        const situacao = campoSituacao.value;
 
-        const lista = pecas.filter((p) => {
+        const resultado = pecas.filter((p) => {
             if (termo && !p.codigo.toLowerCase().includes(termo) && !(p.descricao || '').toLowerCase().includes(termo)) return false;
             if (celula && !p.celulas.some((c) => c.nome === celula)) return false;
             if (situacao === 'gera' && !gera(p)) return false;
@@ -69,49 +95,51 @@ document.addEventListener('DOMContentLoaded', () => {
         });
 
         const { campo, desc } = ordem;
-        lista.sort((a, b) => {
+        resultado.sort((a, b) => {
             const r = String(a[campo] ?? '').localeCompare(String(b[campo] ?? ''), 'pt-BR', { numeric: true });
             return desc ? -r : r;
         });
-        return lista;
+        return resultado;
     }
 
-    function badgeSituacao(p) {
-        if (p.situacao === 'lista') return '<span class="badge bg-success">Sim · lista</span>';
-        if (p.situacao === 'celula') return '<span class="badge bg-success" title="A célula inspeciona qualquer peça">Sim · célula</span>';
+    function pillSituacao(p) {
+        if (p.situacao === 'lista') return '<span class="ui-pill ui-pill-verde">Sim · lista</span>';
+        if (p.situacao === 'celula') return '<span class="ui-pill ui-pill-verde" title="A célula inspeciona qualquer peça">Sim · célula</span>';
         if (p.situacao === 'parcial') {
             const nomes = p.celulas.filter((c) => c.sempre).map((c) => c.nome).join(', ');
-            return `<span class="badge bg-warning text-dark" title="Só gera inspeção quando montada em: ${esc(nomes)}">Parcial</span>`;
+            return `<span class="ui-pill ui-pill-laranja" title="Só gera inspeção quando montada em: ${esc(nomes)}">Parcial</span>`;
         }
-        return '<span class="badge bg-danger">Não</span>';
+        return '<span class="ui-pill ui-pill-vermelho">Não</span>';
     }
 
     function celulasHtml(p) {
-        if (!p.no_cadastro) return '<span class="text-muted small" title="Código da lista que não aparece com célula de montagem no cadastro de Carretas explodidas">sem célula no cadastro</span>';
-        if (!p.celulas.length) return '<span class="text-muted small">–</span>';
-        return p.celulas.map((c) => `<span class="badge badge-celula bg-light text-dark border me-1 mb-1"
-            ${c.sempre ? 'style="background-color:#d1e7dd !important; color:#0f5132 !important; border-color:#a3cfbb !important;"' : ''}
-            title="${c.sempre ? 'Célula que sempre inspeciona' : ''}">${c.sempre ? '<i class="bi bi-shield-check"></i> ' : ''}${esc(c.nome)}</span>`).join('');
+        if (!p.no_cadastro) return '<span class="ui-cinza" title="Código da lista que não aparece com célula de montagem no cadastro de Carretas explodidas">sem célula no cadastro</span>';
+        if (!p.celulas.length) return '<span class="ui-cinza">-</span>';
+        return '<div class="d-flex flex-wrap gap-1">' + p.celulas.map((c) => c.sempre
+            ? `<span class="ui-pill ui-pill-verde" title="Célula que sempre inspeciona"><i class="bi bi-shield-check me-1"></i>${esc(c.nome)}</span>`
+            : `<span class="ui-pill ui-pill-cinza">${esc(c.nome)}</span>`).join('') + '</div>';
+    }
+
+    function paginaAtual(resultado) {
+        return resultado.slice((pagina - 1) * porPagina, pagina * porPagina);
     }
 
     function renderizar() {
-        const lista = filtradas();
-        const totalPaginas = Math.max(1, Math.ceil(lista.length / POR_PAGINA));
-        pagina = Math.min(pagina, totalPaginas);
-        const pag = lista.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA);
-
-        const naLista = pecas.filter((p) => p.na_lista).length;
-        const geram = pecas.filter(gera).length;
-        el('contador-linhas').textContent =
-            `${fmt(lista.length)} de ${fmt(pecas.length)} códigos · ${fmt(geram)} geram inspeção (${fmt(naLista)} na lista)`;
+        btnLimpar.classList.toggle('d-none', !temFiltro());
+        const resultado = filtradas();
+        const total = resultado.length;
+        const totalPaginas = Math.max(1, Math.ceil(total / porPagina));
+        pagina = Math.min(Math.max(1, pagina), totalPaginas);
+        const pag = paginaAtual(resultado);
+        atualizarUrl();
 
         corpo.innerHTML = pag.length ? pag.map((p) => `
             <tr data-chave="${esc(p.chave)}">
-                <td><input class="form-check-input sel-linha" type="checkbox" ${selecionados.has(p.chave) ? 'checked' : ''}></td>
-                <td class="fw-bold">${esc(p.codigo)}</td>
-                <td>${esc(p.descricao)}</td>
+                <td><input class="form-check-input sel-linha" type="checkbox" ${selecionados.has(p.chave) ? 'checked' : ''} aria-label="Selecionar ${esc(p.codigo)}"></td>
+                <td class="ui-destaque">${esc(p.codigo)}</td>
+                <td>${p.descricao ? esc(p.descricao) : '<span class="ui-cinza">-</span>'}</td>
                 <td>${celulasHtml(p)}</td>
-                <td>${badgeSituacao(p)}</td>
+                <td>${pillSituacao(p)}</td>
                 <td class="text-center">
                     <div class="form-check form-switch d-inline-block m-0">
                         <input class="form-check-input toggle-lista" type="checkbox" role="switch" ${p.na_lista ? 'checked' : ''}
@@ -119,48 +147,49 @@ document.addEventListener('DOMContentLoaded', () => {
                     </div>
                 </td>
             </tr>`).join('')
-            : linhaMsg('Nenhuma peça encontrada.');
+            : linhaVazia('Nenhuma peça encontrada.' + (temFiltro() ? '<div class="mt-2"><button type="button" class="ui-btn ui-btn-claro" data-pecas-limpar>Limpar filtros</button></div>' : ''));
 
-        el('selecionar-todos').checked = pag.length > 0 && pag.every((p) => selecionados.has(p.chave));
+        const inicio = total ? (pagina - 1) * porPagina + 1 : 0;
+        el('resumo-resultados').textContent = total ? `Resultados: ${fmt(inicio)} - ${fmt(inicio + pag.length - 1)} de ${fmt(total)}` : 'Resultados: 0';
+
+        const marcados = pag.filter((p) => selecionados.has(p.chave)).length;
+        el('selecionar-todos').checked = pag.length > 0 && marcados === pag.length;
+        el('selecionar-todos').indeterminate = marcados > 0 && marcados < pag.length;
         renderizarPaginacao(totalPaginas);
         renderizarOrdem();
         renderizarBarraSelecao();
     }
 
     function renderizarPaginacao(total) {
-        const ul = el('paginacao');
-        if (total <= 1) { ul.innerHTML = ''; return; }
-        const paginas = [];
-        for (let i = 1; i <= total; i++) {
-            if (i === 1 || i === total || Math.abs(i - pagina) <= 2) paginas.push(i);
-            else if (paginas[paginas.length - 1] !== '…') paginas.push('…');
+        const item = (n, rotulo, extra = '') => `<a href="#" class="ui-paginacao-item ${extra}" data-pagina="${n}">${rotulo}</a>`;
+        const partes = [item(pagina - 1, '<i class="bi bi-chevron-left"></i>', pagina <= 1 ? 'desabilitada' : '')];
+        let anterior = 0;
+        for (let n = 1; n <= total; n++) {
+            if (!(n === 1 || n === total || Math.abs(n - pagina) <= 2)) continue;
+            if (n - anterior > 1) partes.push('<span class="ui-paginacao-item desabilitada">…</span>');
+            partes.push(n === pagina ? `<span class="ui-paginacao-item ativa" aria-current="page">${n}</span>` : item(n, n));
+            anterior = n;
         }
-        ul.innerHTML = paginas.map((i) => i === '…'
-            ? '<li class="page-item disabled"><span class="page-link">…</span></li>'
-            : `<li class="page-item ${i === pagina ? 'active' : ''}"><a class="page-link" href="#" data-pagina="${i}">${i}</a></li>`).join('');
+        partes.push(item(pagina + 1, '<i class="bi bi-chevron-right"></i>', pagina >= total ? 'desabilitada' : ''));
+        el('paginacao').innerHTML = partes.join('');
     }
 
     function renderizarOrdem() {
-        document.querySelectorAll('#tabela-pecas th.ordenavel').forEach((th) => {
-            th.querySelector('i').className = 'bi ' + (th.dataset.ordem === ordem.campo ? (ordem.desc ? 'bi-sort-down' : 'bi-sort-up') : '');
+        document.querySelectorAll('#tabela-pecas th.ui-ordenavel').forEach((th) => {
+            const ativo = th.dataset.ordem === ordem.campo;
+            th.querySelector('i').className = 'bi ' + (ativo ? (ordem.desc ? 'bi-chevron-down' : 'bi-chevron-up') : '');
+            th.setAttribute('aria-sort', ativo ? (ordem.desc ? 'descending' : 'ascending') : 'none');
         });
     }
 
     function renderizarBarraSelecao() {
         const n = selecionados.size;
         el('barra-selecao').classList.toggle('d-none', n === 0);
-        el('qtd-selecionados').textContent = `${n} selecionado${n === 1 ? '' : 's'}`;
+        el('qtd-selecionados').textContent = fmt(n);
     }
 
-    async function alterar(itens, inspecionar) {
-        const resp = await fetch(API_ALTERAR, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf() },
-            body: JSON.stringify({ inspecionar, itens }),
-        });
-        const json = await resp.json().catch(() => ({}));
-        if (!resp.ok) throw new Error(json.error || 'Erro ao salvar');
-        return json;
+    function alterar(itens, inspecionar, botao) {
+        return UI.enviar(API_ALTERAR, { inspecionar, itens }, { botao });
     }
 
     // Atualiza localmente (sem recarregar a tela) a situação das peças alteradas.
@@ -177,17 +206,24 @@ document.addEventListener('DOMContentLoaded', () => {
         renderizar();
     }
 
-    async function confirmarRetirada(qtd, codigo) {
-        const r = await Swal.fire({
-            icon: 'warning',
-            title: codigo ? `Retirar ${codigo} da inspeção?` : `Retirar ${qtd} códigos da inspeção?`,
-            text: 'As próximas finalizações dessas peças deixam de gerar inspeção (exceto nas células que sempre inspecionam). Inspeções já criadas continuam.',
-            showCancelButton: true, confirmButtonText: 'Retirar', cancelButtonText: 'Cancelar', confirmButtonColor: '#dc3545',
+    function confirmarRetirada(qtd, codigo) {
+        return UI.confirmar({
+            titulo: codigo ? `Retirar ${codigo} da inspeção?` : `Retirar ${fmt(qtd)} códigos da inspeção?`,
+            texto: 'As próximas finalizações dessas peças deixam de gerar inspeção (exceto nas células que sempre inspecionam). Inspeções já criadas continuam.',
+            botao: 'Retirar',
+            perigo: true,
         });
-        return r.isConfirmed;
     }
 
-    // --- Eventos ---
+    function limparFiltros() {
+        campoBusca.value = '';
+        campoCelula.value = '';
+        campoSituacao.value = '';
+        pagina = 1;
+        renderizar();
+    }
+
+    // --- Eventos da tabela ---
 
     corpo.addEventListener('change', async (ev) => {
         const tr = ev.target.closest('tr[data-chave]');
@@ -198,7 +234,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (ev.target.classList.contains('sel-linha')) {
             if (ev.target.checked) selecionados.set(p.chave, { codigo: p.codigo, descricao: p.descricao });
             else selecionados.delete(p.chave);
-            renderizarBarraSelecao();
+            renderizar();
             return;
         }
 
@@ -207,128 +243,119 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!inspecionar && !(await confirmarRetirada(1, p.codigo))) { ev.target.checked = true; return; }
             ev.target.disabled = true;
             try {
-                await alterar([{ codigo: p.codigo, descricao: p.descricao }], inspecionar);
+                const r = await alterar([{ codigo: p.codigo, descricao: p.descricao }], inspecionar);
                 aplicarLocal([p.chave], inspecionar);
-                Toast.fire({ icon: 'success', title: inspecionar ? `${p.codigo} incluído na inspeção` : `${p.codigo} retirado da inspeção` });
+                UI.toast(r.mensagem);
             } catch (e) {
                 ev.target.checked = !inspecionar;
                 ev.target.disabled = false;
-                Toast.fire({ icon: 'error', title: e.message });
+                UI.toast(e.message, 'erro');
             }
         }
     });
 
     el('selecionar-todos').addEventListener('change', (ev) => {
-        const pag = filtradas().slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA);
-        pag.forEach((p) => (ev.target.checked
+        paginaAtual(filtradas()).forEach((p) => (ev.target.checked
             ? selecionados.set(p.chave, { codigo: p.codigo, descricao: p.descricao })
             : selecionados.delete(p.chave)));
         renderizar();
     });
 
-    async function alterarSelecionados(inspecionar) {
+    async function alterarSelecionados(inspecionar, botao) {
         const chaves = [...selecionados.keys()];
         if (!chaves.length) return;
         if (!inspecionar && !(await confirmarRetirada(chaves.length))) return;
-        const botoes = [el('btn-incluir-selecionados'), el('btn-retirar-selecionados')];
-        botoes.forEach((b) => (b.disabled = true));
         try {
-            const r = await alterar([...selecionados.values()], inspecionar);
+            const r = await alterar([...selecionados.values()], inspecionar, botao);
             selecionados.clear();
             aplicarLocal(chaves, inspecionar);
-            Toast.fire({ icon: 'success', title: `${r.alterados} código(s) ${inspecionar ? 'incluído(s)' : 'retirado(s)'}` });
+            UI.toast(r.mensagem);
         } catch (e) {
-            Toast.fire({ icon: 'error', title: e.message });
-        } finally {
-            botoes.forEach((b) => (b.disabled = false));
+            UI.toast(e.message, 'erro');
         }
     }
-    el('btn-incluir-selecionados').addEventListener('click', () => alterarSelecionados(true));
-    el('btn-retirar-selecionados').addEventListener('click', () => alterarSelecionados(false));
+    el('btn-incluir-selecionados').addEventListener('click', (ev) => alterarSelecionados(true, ev.currentTarget));
+    el('btn-retirar-selecionados').addEventListener('click', (ev) => alterarSelecionados(false, ev.currentTarget));
     el('btn-limpar-selecao').addEventListener('click', () => { selecionados.clear(); renderizar(); });
 
-    el('paginacao').addEventListener('click', (ev) => {
-        const a = ev.target.closest('[data-pagina]');
-        if (!a) return;
-        ev.preventDefault();
-        pagina = Number(a.dataset.pagina);
-        renderizar();
-        el('tabela-pecas').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    lista.addEventListener('click', (ev) => {
+        const a = ev.target.closest('.ui-paginacao-item[data-pagina]');
+        if (a) {
+            ev.preventDefault();
+            if (a.classList.contains('desabilitada')) return;
+            pagina = Number(a.dataset.pagina);
+            renderizar();
+            lista.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            return;
+        }
+        if (ev.target.closest('[data-pecas-limpar]')) limparFiltros();
     });
 
-    document.querySelectorAll('#tabela-pecas th.ordenavel').forEach((th) => th.addEventListener('click', () => {
+    document.querySelectorAll('#tabela-pecas th.ui-ordenavel').forEach((th) => th.addEventListener('click', () => {
         const campo = th.dataset.ordem;
         ordem = ordem.campo === campo ? { campo, desc: !ordem.desc } : { campo, desc: false };
         renderizar();
     }));
 
-    let timerPesquisa;
-    el('filtro-pesquisa').addEventListener('input', () => {
-        clearTimeout(timerPesquisa);
-        timerPesquisa = setTimeout(() => { pagina = 1; renderizar(); }, 200);
-    });
-    ['filtro-celula', 'filtro-situacao'].forEach((id) =>
-        el(id).addEventListener('change', () => { pagina = 1; renderizar(); }));
+    campoBusca.addEventListener('input', UI.debounce(() => { pagina = 1; renderizar(); }, 200));
+    [campoCelula, campoSituacao].forEach((c) => c.addEventListener('change', () => { pagina = 1; renderizar(); }));
+    campoPorPagina.addEventListener('change', () => { porPagina = Number(campoPorPagina.value); pagina = 1; renderizar(); });
+    btnLimpar.addEventListener('click', limparFiltros);
 
     // --- Adicionar peça (busca nos cadastros) ---
-    const API_BUSCAR = '/inspecao/api/montagem/pecas-inspecao/buscar/';
-    const modalAdicionar = new bootstrap.Modal(el('modal-adicionar-codigo'));
+    const modalAdicionar = bootstrap.Modal.getOrCreateInstance(el('modal-adicionar-codigo'));
     const resultadosBusca = el('resultados-busca');
     let resultados = [];
-    let timerBusca;
     let buscaAtual = 0;
 
     function renderizarResultados(msg) {
-        if (msg) { resultadosBusca.innerHTML = `<div class="text-muted small py-2">${msg}</div>`; return; }
+        if (msg) { resultadosBusca.innerHTML = `<tr><td class="ui-vazio">${msg}</td></tr>`; return; }
         resultadosBusca.innerHTML = resultados.map((r, i) => `
-            <div class="list-group-item d-flex justify-content-between align-items-center gap-2">
-                <div>
-                    <div><span class="fw-bold">${esc(r.codigo)}</span> · ${esc(r.descricao) || '<span class="text-muted">sem descrição</span>'}</div>
-                    <div class="small text-muted">${r.origens.map(esc).join(' · ')}</div>
-                </div>
-                ${r.na_lista
-                    ? '<span class="badge bg-success">Já na lista</span>'
-                    : `<button class="btn btn-sm btn-success btn-incluir-busca" data-i="${i}"><i class="bi bi-plus-lg"></i> Incluir</button>`}
-            </div>`).join('');
+            <tr>
+                <td>
+                    <div><span class="ui-destaque">${esc(r.codigo)}</span> · ${esc(r.descricao) || '<span class="ui-cinza">sem descrição</span>'}</div>
+                    <div class="small ui-cinza">${r.origens.map(esc).join(' · ')}</div>
+                </td>
+                <td class="text-end" style="width: 1%;">
+                    ${r.na_lista
+                        ? '<span class="ui-pill ui-pill-verde">Já na lista</span>'
+                        : `<button type="button" class="ui-btn ui-btn-claro btn-incluir-busca" data-i="${i}"><i class="bi bi-plus-lg"></i> Incluir</button>`}
+                </td>
+            </tr>`).join('');
     }
 
     async function buscar() {
         const termo = el('busca-codigo').value.trim();
         if (termo.length < 2) { resultados = []; renderizarResultados('Digite ao menos 2 caracteres.'); return; }
         const id = ++buscaAtual;
-        renderizarResultados('<span class="spinner-border spinner-border-sm me-2"></span>Buscando...');
+        renderizarResultados('Buscando...');
         try {
-            const resp = await fetch(`${API_BUSCAR}?q=${encodeURIComponent(termo)}`);
-            const json = await resp.json();
+            const resp = await fetch(`${API_BUSCAR}?q=${encodeURIComponent(termo)}`, { credentials: 'same-origin' });
+            const json = await resp.json().catch(() => ({}));
             if (id !== buscaAtual) return; // chegou resposta de uma busca antiga
-            if (!resp.ok) throw new Error(json.error || 'Erro na busca');
-            resultados = json.resultados;
+            if (!resp.ok) throw new Error(json.mensagem || json.error || 'Não foi possível buscar.');
+            resultados = json.resultados || [];
             renderizarResultados(resultados.length ? '' : 'Nenhuma peça encontrada nos cadastros.');
         } catch (e) {
-            if (id === buscaAtual) renderizarResultados(`<span class="text-danger">${esc(e.message)}</span>`);
+            if (id === buscaAtual) { renderizarResultados('Não foi possível buscar.'); UI.toast(e.message, 'erro'); }
         }
     }
 
-    el('busca-codigo').addEventListener('input', () => {
-        clearTimeout(timerBusca);
-        timerBusca = setTimeout(buscar, 300);
-    });
+    el('busca-codigo').addEventListener('input', UI.debounce(buscar, 300));
 
     resultadosBusca.addEventListener('click', async (ev) => {
         const btn = ev.target.closest('.btn-incluir-busca');
         if (!btn) return;
         const r = resultados[Number(btn.dataset.i)];
-        btn.disabled = true;
         try {
-            await alterar([{ codigo: r.codigo, descricao: r.descricao }], true);
+            const resp = await alterar([{ codigo: r.codigo, descricao: r.descricao }], true, btn);
             r.na_lista = true;
             renderizarResultados();
-            Toast.fire({ icon: 'success', title: `${r.codigo} incluído na inspeção` });
+            UI.toast(resp.mensagem);
             const existente = pecas.find((p) => p.chave === r.codigo.replace(/\s/g, '').toUpperCase().replace(/^0+/, ''));
             if (existente) aplicarLocal([existente.chave], true); else carregar();
         } catch (e) {
-            btn.disabled = false;
-            Toast.fire({ icon: 'error', title: e.message });
+            UI.toast(e.message, 'erro');
         }
     });
 

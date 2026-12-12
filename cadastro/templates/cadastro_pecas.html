@@ -5,142 +5,120 @@
 <title>Cadastro de Peças</title>
 {% endblock %}
 
-{% block links %}
-<link rel="stylesheet" href="{% static 'css/operadores-admin.css' %}">
-<link rel="stylesheet" href="{% static 'css/propriedades_ordem.css' %}">
-{% endblock %}
-
 {% block content %}
-<div id="cadastro-pecas-estamparia-app" data-api-url="{% url 'cadastro:cadastro_pecas_api' %}" data-default-setor-id="{{ default_setor_id }}">
-    <div class="operators-admin-page">
-        <section class="operators-shell">
-            <header class="operators-topbar">
-                <h1 class="operators-title">Cadastro de Peças</h1>
-                <button class="primary-toolbar-button" data-bs-toggle="modal" data-bs-target="#cadastro-peca-modal">
-                    <i class="bi bi-plus-lg"></i>
-                    <span>Nova peça</span>
-                </button>
-            </header>
+<div class="container-fluid px-4 mt-4 ui-pagina" id="cadastro-pecas-estamparia-app" data-api-url="{% url 'cadastro:cadastro_pecas_api' %}" data-default-setor-id="{{ default_setor_id }}">
+    <h2 class="ui-titulo mb-3">Cadastro de Peças</h2>
 
-            <div class="card card-surface mb-3">
-                <div class="card-body">
-                    <div class="row g-3 align-items-end">
-                        <div class="col-sm-4 col-12">
-                            <label class="form-label small text-secondary">Busca</label>
-                            <input id="f-search" type="text" class="form-control form-control-sm" placeholder="Codigo, descricao ou apelido">
-                        </div>
-                        <div class="col-sm-4 col-12">
-                            <label class="form-label small text-secondary">Setor</label>
-                            <select id="f-setor" class="form-select form-select-sm"></select>
-                        </div>
-                        <div class="col-sm-4 col-12 d-flex gap-2">
-                            <button id="apply-filters-cadastro" class="btn btn-primary btn-sm flex-fill">
-                                <i class="bi bi-funnel me-1"></i>Aplicar filtros
-                            </button>
-                            <button id="clear-filters-cadastro" class="btn btn-outline-secondary btn-sm">
-                                Limpar
-                            </button>
-                        </div>
-                    </div>
-                </div>
+    <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3 ui-toolbar">
+        <form id="pecasFiltros" class="d-flex flex-wrap align-items-center gap-2" role="search" onsubmit="return false;">
+            <select id="f-setor" name="setor" class="form-select" aria-label="Filtro de setor">
+                <option value="">Todos os setores</option>
+            </select>
+            <select id="f-ativo" name="ativo" class="form-select" aria-label="Filtro de status">
+                <option value="true">Apenas ativas</option>
+                <option value="false">Apenas inativas</option>
+                <option value="all">Todas</option>
+            </select>
+            <div class="ui-busca">
+                <i class="bi bi-search"></i>
+                <input id="f-search" type="search" name="search" class="form-control" placeholder="Buscar código, descrição ou apelido" aria-label="Buscar por código, descrição ou apelido" autocomplete="off">
             </div>
+            <button type="button" class="ui-btn ui-btn-claro d-none" data-pecas-limpar>Limpar</button>
+        </form>
 
-            <section class="operators-table-card">
-                <div class="table-responsive" style="max-height: 65vh; overflow: auto;">
-                    <table class="operators-table">
+        <button class="ui-btn ui-btn-primario" id="btn-nova-peca" type="button">
+            <i class="bi bi-plus-lg"></i> Nova peça
+        </button>
+    </div>
+
+    <div id="pecasLista">
+        <div class="ui-card">
+            <div class="table-responsive">
+                <table class="table ui-tabela">
                     <thead>
                         <tr>
-                            <th>ID</th>
-                            <th>Codigo</th>
-                            <th>Descricao</th>
-                            <th>Materia prima</th>
-                            <th class="text-end">Comprimento</th>
+                            <th>Código</th>
+                            <th>Descrição</th>
+                            <th>Matéria-prima</th>
+                            <th class="ui-num">Comprimento</th>
                             <th>Apelido</th>
                             <th>Setores</th>
                             <th>Conjunto</th>
                             <th>Processo 1</th>
                             <th>Status</th>
-                            <th class="col-actions">Acoes</th>
+                            <th style="width: 48px;"><span class="visually-hidden">Ações</span></th>
                         </tr>
                     </thead>
                     <tbody id="pecas-cadastro-body">
-                        <tr id="loading-row-cadastro">
-                            <td colspan="11">
-                                <div id="overlayLoading" class="operators-loading">
-                                    <div class="spinner-border text-primary" role="status"></div>
-                                    <span>Carregando peças...</span>
-                                </div>
-                            </td>
-                        </tr>
+                        <tr><td colspan="10" class="ui-vazio">Carregando peças...</td></tr>
                     </tbody>
-                    </table>
-                </div>
+                </table>
+            </div>
+        </div>
 
-                <footer class="operators-table-footer">
-                    <div class="footer-left">
-                        <label for="page-size-cadastro" class="footer-label">Rows per page</label>
-                        <select id="page-size-cadastro" class="footer-select">
-                            <option value="10" selected>10</option>
-                            <option value="25">25</option>
-                            <option value="50">50</option>
-                        </select>
-                        <span id="pagination-summary-cadastro" class="footer-summary">0-0 of 0</span>
-                    </div>
-                    <nav class="operators-pagination" id="cadastro-pagination"></nav>
-                </footer>
-            </section>
-        </section>
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mt-3 mb-5 ui-rodape">
+            <div class="d-flex align-items-center gap-2">
+                <span id="pagination-summary-cadastro">Resultados: 0</span>
+                <select id="page-size-cadastro" class="form-select form-select-sm w-auto" aria-label="Linhas por página">
+                    <option value="10">10 por página</option>
+                    <option value="25" selected>25 por página</option>
+                    <option value="50">50 por página</option>
+                </select>
+            </div>
+            <nav class="ui-paginas" id="cadastro-pagination" aria-label="Paginação"></nav>
+        </div>
     </div>
 </div>
 
 <div class="modal fade" id="cadastro-peca-modal" tabindex="-1" aria-labelledby="cadastro-peca-modal-label" aria-hidden="true">
-    <div class="modal-dialog modal-lg modal-dialog-centered">
+    <div class="modal-dialog modal-lg">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title" id="cadastro-peca-modal-label">Nova peça</h5>
+                <h3 class="modal-title fs-6 fw-bold mb-0" id="cadastro-peca-modal-label">Nova peça</h3>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
             </div>
             <div class="modal-body">
-                <div class="row g-3">
-                    <div class="col-md-4 col-12">
-                        <label class="form-label small text-secondary">Codigo</label>
-                        <input id="c-codigo" type="text" class="form-control form-control-sm" placeholder="Obrigatorio">
+                <form id="peca-form" novalidate>
+                    <input type="hidden" id="c-id">
+                    <div class="row g-3">
+                        <div class="col-md-4 col-12">
+                            <label for="c-codigo" class="form-label small fw-semibold">Código <span class="ui-obrigatorio">*</span></label>
+                            <input id="c-codigo" name="codigo" type="text" class="form-control form-control-sm" maxlength="255" required data-ui-mensagem="Informe o código.">
+                        </div>
+                        <div class="col-md-8 col-12">
+                            <label for="c-descricao" class="form-label small fw-semibold">Descrição</label>
+                            <input id="c-descricao" name="descricao" type="text" class="form-control form-control-sm" maxlength="255">
+                        </div>
+                        <div class="col-md-4 col-12">
+                            <label for="c-mp" class="form-label small fw-semibold">Matéria-prima</label>
+                            <input id="c-mp" name="materia_prima" type="text" class="form-control form-control-sm" maxlength="100">
+                        </div>
+                        <div class="col-md-4 col-12">
+                            <label for="c-comprimento" class="form-label small fw-semibold">Comprimento</label>
+                            <input id="c-comprimento" name="comprimento" type="number" step="0.01" class="form-control form-control-sm">
+                        </div>
+                        <div class="col-md-4 col-12">
+                            <label for="c-apelido" class="form-label small fw-semibold">Apelido</label>
+                            <input id="c-apelido" name="apelido" type="text" class="form-control form-control-sm" maxlength="255">
+                        </div>
+                        <div class="col-md-6 col-12">
+                            <label for="c-conjunto" class="form-label small fw-semibold">Conjunto</label>
+                            <select id="c-conjunto" name="conjunto_id" class="form-select form-select-sm"></select>
+                        </div>
+                        <div class="col-md-6 col-12">
+                            <label for="c-processo-1" class="form-label small fw-semibold">Processo 1</label>
+                            <select id="c-processo-1" name="processo_1_id" class="form-select form-select-sm"></select>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label small fw-semibold">Setores <span class="ui-obrigatorio" id="c-setores-obrigatorio">*</span></label>
+                            <div id="c-setores" class="ui-grupo p-2 d-flex flex-wrap gap-3" data-ui-obrigatorio="setor_ids" data-ui-mensagem="Selecione ao menos um setor."></div>
+                        </div>
                     </div>
-                    <div class="col-md-8 col-12">
-                        <label class="form-label small text-secondary">Descricao</label>
-                        <input id="c-descricao" type="text" class="form-control form-control-sm">
-                    </div>
-                    <div class="col-md-4 col-12">
-                        <label class="form-label small text-secondary">Materia prima</label>
-                        <input id="c-mp" type="text" class="form-control form-control-sm">
-                    </div>
-                    <div class="col-md-4 col-12">
-                        <label class="form-label small text-secondary">Comprimento</label>
-                        <input id="c-comprimento" type="number" step="0.01" class="form-control form-control-sm">
-                    </div>
-                    <div class="col-md-4 col-12">
-                        <label class="form-label small text-secondary">Apelido</label>
-                        <input id="c-apelido" type="text" class="form-control form-control-sm">
-                    </div>
-                    <div class="col-md-6 col-12">
-                        <label class="form-label small text-secondary">Conjunto</label>
-                        <select id="c-conjunto" class="form-select form-select-sm"></select>
-                    </div>
-                    <div class="col-md-6 col-12">
-                        <label class="form-label small text-secondary">Processo 1</label>
-                        <select id="c-processo-1" class="form-select form-select-sm"></select>
-                    </div>
-                    <div class="col-md-12 col-12">
-                        <label class="form-label small text-secondary">Setores</label>
-                        <select id="c-setores" class="form-select form-select-sm" multiple></select>
-                    </div>
-                </div>
+                </form>
             </div>
             <div class="modal-footer">
-                <button id="clear-form-btn" class="btn btn-outline-secondary btn-sm" type="button">Limpar</button>
-                <button id="create-peca-btn" class="btn btn-primary btn-sm" type="button">
-                    <i class="bi bi-plus-lg me-1"></i>Criar peça
-                </button>
+                <button class="ui-btn ui-btn-claro" type="button" data-bs-dismiss="modal">Cancelar</button>
+                <button id="create-peca-btn" class="ui-btn ui-btn-primario" type="submit" form="peca-form">Cadastrar peça</button>
             </div>
         </div>
     </div>

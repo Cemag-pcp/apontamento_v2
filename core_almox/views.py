@@ -3,7 +3,7 @@ from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse, HttpResponse, HttpResponseForbidden
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Count, ProtectedError, Q
 from django.utils.timezone import localtime, now
 from django.core.paginator import Paginator
 
@@ -12,6 +12,7 @@ from solicitacao_almox.models import SolicitacaoRequisicao, SolicitacaoTransfere
 from solicitacao_almox.forms import SolicitacaoRequisicaoForm, SolicitacaoTransferenciaForm
 from cadastro_almox.forms import FuncionarioAlmoxForm, RegraSlaAlmoxForm
 from cadastro_almox.models import (
+    Cc,
     ClasseRequisicao,
     OperadorAlmox,
     Funcionario,
@@ -703,23 +704,38 @@ def processarCodigos(requisicoes,transferencias):
     return 'teste'
 
 
+def _erros_do_form(form):
+    """{campo: primeira mensagem} + mensagem geral, no formato do UI.marcarErros."""
+    erros = {campo: lista[0] for campo, lista in form.errors.items() if campo != '__all__'}
+    gerais = form.errors.get('__all__')
+    return erros, (gerais[0] if gerais else "Corrija os campos destacados.")
+
+
 @login_required
 def configuracoes_sla(request):
     if not _usuario_pode_gerir_cadastro_almox(request):
         return HttpResponseForbidden("Sem permissao para gerenciar configuracoes do almoxarifado.")
 
-    regra_edicao = None
-    regra_id = request.GET.get('editar')
-
-    if regra_id:
-        regra_edicao = get_object_or_404(RegraSlaAlmox, pk=regra_id)
+    fetch = requisicao_fetch(request)
 
     if request.method == 'POST':
         acao = request.POST.get('acao')
 
         if acao == 'excluir':
             regra = get_object_or_404(RegraSlaAlmox, pk=request.POST.get('regra_id'))
-            regra.delete()
+            nome = regra.prioridade
+            try:
+                regra.delete()
+            except ProtectedError:
+                mensagem = (
+                    f"A regra {nome} já foi usada em solicitações e não pode ser excluída. "
+                    "Desative a regra para tirá-la de uso."
+                )
+                if fetch:
+                    return resposta_erro(mensagem, status=409)
+                return HttpResponse(mensagem, status=409)
+            if fetch:
+                return resposta_ok(f"Regra {nome} excluída.")
             return redirect('configuracoes_sla')
 
         regra_pk = request.POST.get('regra_id')
@@ -729,17 +745,23 @@ def configuracoes_sla(request):
 
         form = RegraSlaAlmoxForm(request.POST, instance=regra_instancia)
         if form.is_valid():
-            form.save()
+            regra = form.save()
+            if fetch:
+                if regra_instancia:
+                    return resposta_ok(f"Regra {regra.prioridade} atualizada.", item={"id": regra.id})
+                return resposta_ok(f"Regra {regra.prioridade} cadastrada.", status=201, item={"id": regra.id})
             return redirect('configuracoes_sla')
-        regra_edicao = regra_instancia
-    else:
-        form = RegraSlaAlmoxForm(instance=regra_edicao)
+
+        if fetch:
+            erros, mensagem = _erros_do_form(form)
+            return resposta_erro(mensagem, erros=erros)
+        return redirect('configuracoes_sla')
 
     context = {
-        'form': form,
-        'regra_edicao': regra_edicao,
         'regras_sla': RegraSlaAlmox.objects.all(),
     }
+    if fetch:
+        return render(request, 'home/_configuracoes_sla_lista.html', context)
     return render(request, 'home/configuracoes_sla.html', context)
 
 
@@ -748,15 +770,7 @@ def gerenciar_funcionarios_almox(request):
     if not _usuario_pode_gerir_cadastro_almox(request):
         return HttpResponseForbidden("Sem permissao para gerenciar solicitantes do almoxarifado.")
 
-    funcionario_edicao = None
-    funcionario_id = request.GET.get('editar')
-    search_nome = (request.GET.get('search_nome') or '').strip()
-
-    if funcionario_id:
-        funcionario_edicao = get_object_or_404(
-            Funcionario.objects.prefetch_related('cc'),
-            pk=funcionario_id,
-        )
+    fetch = requisicao_fetch(request)
 
     if request.method == 'POST':
         acao = request.POST.get('acao')
@@ -765,6 +779,9 @@ def gerenciar_funcionarios_almox(request):
             funcionario = get_object_or_404(Funcionario, pk=request.POST.get('funcionario_id'))
             funcionario.ativo = not funcionario.ativo
             funcionario.save(update_fields=['ativo'])
+            if fetch:
+                situacao = 'ativado' if funcionario.ativo else 'desativado'
+                return resposta_ok(f"Solicitante {funcionario.nome} {situacao}.", ativo=funcionario.ativo)
             return redirect('gerenciar_funcionarios_almox')
 
         funcionario_pk = request.POST.get('funcionario_id')
@@ -774,28 +791,54 @@ def gerenciar_funcionarios_almox(request):
 
         form = FuncionarioAlmoxForm(request.POST, instance=funcionario_instancia)
         if form.is_valid():
-            form.save()
+            funcionario = form.save()
+            if fetch:
+                if funcionario_instancia:
+                    return resposta_ok(f"Solicitante {funcionario.nome} atualizado.", item={"id": funcionario.id})
+                return resposta_ok(
+                    f"Solicitante {funcionario.nome} cadastrado.",
+                    status=201,
+                    item={"id": funcionario.id, "matricula": funcionario.matricula},
+                )
             return redirect('gerenciar_funcionarios_almox')
-        funcionario_edicao = funcionario_instancia
-    else:
-        form = FuncionarioAlmoxForm(instance=funcionario_edicao)
+
+        if fetch:
+            erros, mensagem = _erros_do_form(form)
+            return resposta_erro(mensagem, erros=erros)
+        return redirect('gerenciar_funcionarios_almox')
+
+    search = (request.GET.get('search') or request.GET.get('search_nome') or '').strip()
+    status = request.GET.get('status') or ''
+    page = request.GET.get('page') or 1
 
     funcionarios_qs = Funcionario.objects.prefetch_related('cc')
-    if search_nome:
-        funcionarios_qs = funcionarios_qs.filter(nome__icontains=search_nome)
+    if search:
+        funcionarios_qs = funcionarios_qs.filter(Q(nome__icontains=search) | Q(matricula__icontains=search))
+    if status == 'ativos':
+        funcionarios_qs = funcionarios_qs.filter(ativo=True)
+    elif status == 'inativos':
+        funcionarios_qs = funcionarios_qs.filter(ativo=False)
 
-    funcionarios = list(funcionarios_qs.order_by('-ativo', 'nome', 'matricula'))
-    ativos = sum(1 for funcionario in funcionarios if funcionario.ativo)
+    funcionarios_qs = funcionarios_qs.order_by('-ativo', 'nome', 'matricula')
+    page_obj = Paginator(funcionarios_qs, 20).get_page(page)
+
+    query_base = {}
+    if search:
+        query_base['search'] = search
+    if status:
+        query_base['status'] = status
 
     context = {
-        'form': form,
-        'funcionario_edicao': funcionario_edicao,
-        'funcionarios': funcionarios,
-        'search_nome': search_nome,
-        'total_funcionarios': len(funcionarios),
-        'total_ativos': ativos,
-        'total_inativos': len(funcionarios) - ativos,
+        'funcionarios': page_obj,
+        'page_obj': page_obj,
+        'query_string': urlencode(query_base),
+        'search': search,
+        'status': status,
+        'total_itens': page_obj.paginator.count,
+        'centros_custo': Cc.objects.order_by('nome'),
     }
+    if fetch:
+        return render(request, 'home/_funcionarios_almox_lista.html', context)
     return render(request, 'home/funcionarios_almox.html', context)
 
 

@@ -5,190 +5,135 @@
 <title>Carretas Explodidas</title>
 {% endblock %}
 
-{% block links %}
-<link rel="stylesheet" href="{% static 'css/operadores-admin.css' %}">
-<link rel="stylesheet" href="{% static 'css/propriedades_ordem.css' %}">
-{% endblock %}
-
 {% block content %}
-<div id="carretas-explodidas-app" data-api-url="{% url 'cadastro:cadastro_carretas_explodidas_api' %}">
-    <div class="operators-admin-page">
-        <section class="operators-shell">
-            <header class="operators-topbar">
-                <h1 class="operators-title">Carretas Explodidas</h1>
-                <button class="primary-toolbar-button" id="open-create-modal-btn" data-bs-toggle="modal" data-bs-target="#carreta-explodida-modal">
-                    <i class="bi bi-plus-lg"></i>
-                    <span>Novo registro</span>
-                </button>
-            </header>
+<div class="container-fluid px-4 mt-4 ui-pagina" id="carretas-explodidas-app" data-api-url="{% url 'cadastro:cadastro_carretas_explodidas_api' %}">
+    <h2 class="ui-titulo mb-3">Carretas Explodidas</h2>
 
-            <div class="card card-surface mb-3">
-                <div class="card-body">
-                    <div class="row g-3 align-items-end">
-                        <div class="col-sm-4 col-12">
-                            <label class="form-label small text-secondary">Busca (codigo ou descricao)</label>
-                            <input id="f-search" type="text" class="form-control form-control-sm" placeholder="Ex: 1234 ou Tampa">
-                        </div>
-                        <div class="col-sm-4 col-12">
-                            <label class="form-label small text-secondary">Carreta</label>
-                            <input id="f-carreta" type="text" list="carretas-datalist" class="form-control form-control-sm" placeholder="Buscar carreta...">
-                            <datalist id="carretas-datalist"></datalist>
-                        </div>
-                        <div class="col-sm-4 col-12 d-flex gap-2">
-                            <button id="apply-filters-btn" class="btn btn-primary btn-sm flex-fill">
-                                <i class="bi bi-funnel me-1"></i>Aplicar
-                            </button>
-                            <button id="clear-filters-btn" class="btn btn-outline-secondary btn-sm">
-                                Limpar
-                            </button>
-                        </div>
-                    </div>
-                </div>
+    <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3 ui-toolbar">
+        <form id="explodidasFiltros" class="d-flex flex-wrap align-items-center gap-2" role="search" onsubmit="return false;">
+            <div style="min-width: 240px;">
+                <select id="f-carreta" name="carreta" class="form-select" aria-label="Filtro de carreta">
+                    <option value="">Todas as carretas</option>
+                </select>
             </div>
+            <div class="ui-busca">
+                <i class="bi bi-search"></i>
+                <input id="f-search" type="search" name="search" class="form-control" placeholder="Buscar código ou descrição" aria-label="Buscar por código ou descrição da peça" autocomplete="off">
+            </div>
+            <button type="button" class="ui-btn ui-btn-claro d-none" data-explodidas-limpar>Limpar</button>
+        </form>
 
-            <section class="operators-table-card">
-                <div class="table-responsive" style="max-height: 65vh; overflow: auto;">
-                    <table class="operators-table carretas-explodidas-table">
-                        <colgroup>
-                            <col class="col-id">
-                            <col class="col-codigo-peca">
-                            <col class="col-descricao">
-                            <col class="col-carreta">
-                            <col class="col-grupo-curto">
-                            <col class="col-grupo-curto">
-                            <col class="col-grupo-curto">
-                            <col class="col-processo">
-                            <col class="col-processo">
-                            <col class="col-acoes">
-                        </colgroup>
-                        <thead>
-                            <tr>
-                                <th>ID</th>
-                                <th>Codigo Peca</th>
-                                <th>Descricao</th>
-                                <th>Carreta</th>
-                                <th>Grupo1</th>
-                                <th>Grupo2</th>
-                                <th>Grupo</th>
-                                <th>1º Processo</th>
-                                <th>2º Processo</th>
-                                <th class="text-end">Acoes</th>
-                            </tr>
-                        </thead>
-                        <tbody id="table-body">
-                            <tr id="loading-row">
-                                <td colspan="10">
-                                    <div id="overlayLoading" class="operators-loading">
-                                        <div class="spinner-border text-primary" role="status"></div>
-                                        <span>Carregando registros...</span>
-                                    </div>
-                                </td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
-
-                <footer class="operators-table-footer">
-                    <div class="footer-left">
-                        <label for="page-size-select" class="footer-label">Rows per page</label>
-                        <select id="page-size-select" class="footer-select">
-                            <option value="25">25</option>
-                            <option value="50" selected>50</option>
-                            <option value="100">100</option>
-                        </select>
-                        <span id="pagination-summary" class="footer-summary">0-0 of 0</span>
-                    </div>
-                    <nav class="operators-pagination" id="carretas-pagination"></nav>
-                </footer>
-            </section>
-        </section>
+        <button class="ui-btn ui-btn-primario" id="btn-novo-registro" type="button">
+            <i class="bi bi-plus-lg"></i> Nova peça na carreta
+        </button>
     </div>
-</div>
 
-<div class="modal fade" id="carreta-explodida-modal" tabindex="-1" aria-labelledby="carreta-explodida-modal-label" aria-hidden="true">
-    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h5 class="modal-title" id="carreta-explodida-modal-label">Novo registro</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+    <div id="explodidasLista">
+        <div class="ui-card">
+            <div class="table-responsive">
+                <table class="table ui-tabela">
+                    <thead>
+                        <tr>
+                            <th>Carreta</th>
+                            <th>Código</th>
+                            <th>Descrição</th>
+                            <th class="ui-num">Qtd.</th>
+                            <th>Grupo 1</th>
+                            <th>Grupo 2</th>
+                            <th>Grupo</th>
+                            <th>1º processo</th>
+                            <th>2º processo</th>
+                            <th style="width: 48px;"><span class="visually-hidden">Ações</span></th>
+                        </tr>
+                    </thead>
+                    <tbody id="table-body">
+                        <tr><td colspan="10" class="ui-vazio">Carregando registros...</td></tr>
+                    </tbody>
+                </table>
             </div>
-            <div class="modal-body">
-                <input type="hidden" id="m-id">
-                <div class="row g-3">
-                    <div class="col-md-4 col-12">
-                        <label class="form-label small text-secondary">Codigo Peca</label>
-                        <input id="m-codigo_peca" type="text" class="form-control form-control-sm">
-                    </div>
-                    <div class="col-md-8 col-12">
-                        <label class="form-label small text-secondary">Descricao Peca</label>
-                        <input id="m-descricao_peca" type="text" class="form-control form-control-sm">
-                    </div>
-                    <div class="col-md-4 col-12">
-                        <label class="form-label small text-secondary">Carreta</label>
-                        <input id="m-carreta" type="text" list="carretas-datalist" class="form-control form-control-sm" placeholder="Buscar carreta...">
-                    </div>
-                    <div class="col-md-4 col-12">
-                        <label class="form-label small text-secondary">Grupo1</label>
-                        <input id="m-grupo1" type="text" class="form-control form-control-sm">
-                    </div>
-                    <div class="col-md-4 col-12">
-                        <label class="form-label small text-secondary">Grupo2</label>
-                        <input id="m-grupo2" type="text" class="form-control form-control-sm">
-                    </div>
-                    <div class="col-md-4 col-12">
-                        <label class="form-label small text-secondary">Grupo</label>
-                        <input id="m-grupo" type="text" class="form-control form-control-sm">
-                    </div>
-                    <div class="col-md-4 col-12">
-                        <label class="form-label small text-secondary">MP Peca</label>
-                        <input id="m-mp_peca" type="text" class="form-control form-control-sm">
-                    </div>
-                    <div class="col-md-4 col-12">
-                        <label class="form-label small text-secondary">Total Peca</label>
-                        <input id="m-total_peca" type="text" class="form-control form-control-sm">
-                    </div>
-                    <div class="col-md-4 col-12">
-                        <label class="form-label small text-secondary">Conjunto Peca</label>
-                        <input id="m-conjunto_peca" type="text" class="form-control form-control-sm">
-                    </div>
-                    <div class="col-md-4 col-12">
-                        <label class="form-label small text-secondary">1º Processo</label>
-                        <input id="m-primeiro_processo" type="text" class="form-control form-control-sm">
-                    </div>
-                    <div class="col-md-4 col-12">
-                        <label class="form-label small text-secondary">2º Processo</label>
-                        <input id="m-segundo_processo" type="text" class="form-control form-control-sm">
-                    </div>
-                    <div class="col-md-4 col-12">
-                        <label class="form-label small text-secondary">Peso</label>
-                        <input id="m-peso" type="text" class="form-control form-control-sm">
-                    </div>
-                </div>
+        </div>
+
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mt-3 mb-5 ui-rodape">
+            <div class="d-flex align-items-center gap-2">
+                <span id="pagination-summary">Resultados: 0</span>
+                <select id="page-size-select" class="form-select form-select-sm w-auto" aria-label="Linhas por página">
+                    <option value="25" selected>25 por página</option>
+                    <option value="50">50 por página</option>
+                    <option value="100">100 por página</option>
+                </select>
             </div>
-            <div class="modal-footer">
-                <button id="clear-modal-btn" class="btn btn-outline-secondary btn-sm" type="button">Limpar</button>
-                <button id="save-modal-btn" class="btn btn-primary btn-sm" type="button">
-                    <i class="bi bi-plus-lg me-1"></i>Criar registro
-                </button>
-            </div>
+            <nav class="ui-paginas" id="carretas-pagination" aria-label="Paginação"></nav>
         </div>
     </div>
 </div>
 
-<div class="modal fade" id="confirm-delete-modal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered">
+<datalist id="carretas-datalist"></datalist>
+
+<div class="modal fade" id="carreta-explodida-modal" tabindex="-1" aria-labelledby="carreta-explodida-modal-label" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title">Confirmar exclusao</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                <h3 class="modal-title fs-6 fw-bold mb-0" id="carreta-explodida-modal-label">Nova peça na carreta</h3>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
             </div>
             <div class="modal-body">
-                <p>Tem certeza que deseja excluir este registro? Esta acao nao pode ser desfeita.</p>
-                <p id="delete-info" class="fw-semibold text-danger small"></p>
+                <form id="explodida-form" novalidate>
+                    <input type="hidden" id="m-id">
+                    <div class="row g-3">
+                        <div class="col-md-4 col-12">
+                            <label for="m-carreta" class="form-label small fw-semibold">Carreta <span class="ui-obrigatorio">*</span></label>
+                            <input id="m-carreta" name="carreta" type="text" list="carretas-datalist" class="form-control form-control-sm" maxlength="255" required data-ui-mensagem="Informe a carreta." autocomplete="off">
+                        </div>
+                        <div class="col-md-4 col-12">
+                            <label for="m-codigo_peca" class="form-label small fw-semibold">Código da peça <span class="ui-obrigatorio">*</span></label>
+                            <input id="m-codigo_peca" name="codigo_peca" type="text" class="form-control form-control-sm" maxlength="250" required data-ui-mensagem="Informe o código da peça.">
+                        </div>
+                        <div class="col-md-4 col-12">
+                            <label for="m-total_peca" class="form-label small fw-semibold">Quantidade</label>
+                            <input id="m-total_peca" name="total_peca" type="text" class="form-control form-control-sm" maxlength="10" placeholder="Ex.: 1,000">
+                        </div>
+                        <div class="col-12">
+                            <label for="m-descricao_peca" class="form-label small fw-semibold">Descrição da peça</label>
+                            <input id="m-descricao_peca" name="descricao_peca" type="text" class="form-control form-control-sm" maxlength="255">
+                        </div>
+                        <div class="col-md-4 col-12">
+                            <label for="m-mp_peca" class="form-label small fw-semibold">Matéria-prima</label>
+                            <input id="m-mp_peca" name="mp_peca" type="text" class="form-control form-control-sm" maxlength="255">
+                        </div>
+                        <div class="col-md-4 col-12">
+                            <label for="m-conjunto_peca" class="form-label small fw-semibold">Conjunto</label>
+                            <input id="m-conjunto_peca" name="conjunto_peca" type="text" class="form-control form-control-sm" maxlength="255">
+                        </div>
+                        <div class="col-md-4 col-12">
+                            <label for="m-peso" class="form-label small fw-semibold">Peso</label>
+                            <input id="m-peso" name="peso" type="text" class="form-control form-control-sm" maxlength="10">
+                        </div>
+                        <div class="col-md-6 col-12">
+                            <label for="m-primeiro_processo" class="form-label small fw-semibold">1º processo</label>
+                            <input id="m-primeiro_processo" name="primeiro_processo" type="text" class="form-control form-control-sm" maxlength="255">
+                        </div>
+                        <div class="col-md-6 col-12">
+                            <label for="m-segundo_processo" class="form-label small fw-semibold">2º processo</label>
+                            <input id="m-segundo_processo" name="segundo_processo" type="text" class="form-control form-control-sm" maxlength="255">
+                        </div>
+                        <div class="col-md-4 col-12">
+                            <label for="m-grupo1" class="form-label small fw-semibold">Grupo 1</label>
+                            <input id="m-grupo1" name="grupo1" type="text" class="form-control form-control-sm" maxlength="255">
+                        </div>
+                        <div class="col-md-4 col-12">
+                            <label for="m-grupo2" class="form-label small fw-semibold">Grupo 2</label>
+                            <input id="m-grupo2" name="grupo2" type="text" class="form-control form-control-sm" maxlength="255">
+                        </div>
+                        <div class="col-md-4 col-12">
+                            <label for="m-grupo" class="form-label small fw-semibold">Grupo</label>
+                            <input id="m-grupo" name="grupo" type="text" class="form-control form-control-sm" maxlength="255">
+                        </div>
+                    </div>
+                </form>
             </div>
             <div class="modal-footer">
-                <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button>
-                <button id="confirm-delete-btn" type="button" class="btn btn-danger btn-sm">Excluir</button>
+                <button class="ui-btn ui-btn-claro" type="button" data-bs-dismiss="modal">Cancelar</button>
+                <button id="save-modal-btn" class="ui-btn ui-btn-primario" type="submit" form="explodida-form">Adicionar peça</button>
             </div>
         </div>
     </div>

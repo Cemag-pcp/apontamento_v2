@@ -1,0 +1,112 @@
+{# Tabela + rodapé da tela de solicitantes. Devolvido sozinho quando a tela filtra/pagina/salva (UI.carregarParcial). #}
+<div class="ui-card">
+    <div class="table-responsive">
+        <table class="table ui-tabela">
+            <thead>
+                <tr>
+                    <th>Matrícula</th>
+                    <th>Nome</th>
+                    <th>Centros de custo</th>
+                    <th>Status</th>
+                    <th style="width: 48px;"><span class="visually-hidden">Ações</span></th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for funcionario in funcionarios %}
+                    <tr>
+                        <td class="ui-destaque">{{ funcionario.matricula }}</td>
+                        <td>{{ funcionario.nome }}</td>
+                        <td>
+                            <div class="d-flex flex-wrap gap-1">
+                                {% for cc in funcionario.cc.all %}
+                                    <span class="ui-pill ui-pill-azul">{{ cc.nome }}</span>
+                                {% empty %}
+                                    <span class="ui-cinza">Sem centro de custo</span>
+                                {% endfor %}
+                            </div>
+                        </td>
+                        <td>
+                            {% if funcionario.ativo %}
+                                <span class="ui-pill ui-pill-verde">Ativo</span>
+                            {% else %}
+                                <span class="ui-pill ui-pill-cinza">Inativo</span>
+                            {% endif %}
+                        </td>
+                        <td class="text-end">
+                            <div class="dropdown">
+                                <button type="button" class="ui-acoes" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false" aria-label="Ações de {{ funcionario.nome }}">
+                                    <i class="bi bi-three-dots"></i>
+                                </button>
+                                <ul class="dropdown-menu dropdown-menu-end ui-menu">
+                                    <li>
+                                        <button
+                                            type="button"
+                                            class="dropdown-item"
+                                            data-solicitante-editar
+                                            data-id="{{ funcionario.id }}"
+                                            data-matricula="{{ funcionario.matricula }}"
+                                            data-nome="{{ funcionario.nome }}"
+                                            data-ativo="{{ funcionario.ativo|yesno:'1,0' }}"
+                                            data-cc="{% for cc in funcionario.cc.all %}{{ cc.id }}{% if not forloop.last %},{% endif %}{% endfor %}"
+                                        >
+                                            <i class="bi bi-pencil"></i> Editar
+                                        </button>
+                                    </li>
+                                    <li><hr class="dropdown-divider"></li>
+                                    <li>
+                                        <button type="button"
+                                                class="dropdown-item {% if funcionario.ativo %}text-danger{% else %}text-success{% endif %}"
+                                                data-solicitante-alternar="{{ funcionario.id }}"
+                                                data-nome="{{ funcionario.nome }}"
+                                                data-ativo="{{ funcionario.ativo|yesno:'1,0' }}">
+                                            <i class="bi {% if funcionario.ativo %}bi-slash-circle{% else %}bi-check-circle{% endif %}"></i>
+                                            {% if funcionario.ativo %}Desativar{% else %}Ativar{% endif %}
+                                        </button>
+                                    </li>
+                                </ul>
+                            </div>
+                        </td>
+                    </tr>
+                {% empty %}
+                    <tr>
+                        <td colspan="5" class="ui-vazio">
+                            Nenhum solicitante encontrado.
+                            {% if search or status %}
+                                <div class="mt-2"><button type="button" class="ui-btn ui-btn-claro" data-solicitantes-limpar>Limpar filtros</button></div>
+                            {% endif %}
+                        </td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mt-3 mb-5 ui-rodape">
+    <div>
+        {% if total_itens %}
+            Resultados: {{ page_obj.start_index }} - {{ page_obj.end_index }} de {{ page_obj.paginator.count }}
+        {% else %}
+            Resultados: 0
+        {% endif %}
+    </div>
+    <nav class="ui-paginas" aria-label="Paginação">
+        <a class="ui-paginacao-item {% if not page_obj.has_previous %}desabilitada{% endif %}" aria-label="Página anterior"
+           href="{% if page_obj.has_previous %}?{% if query_string %}{{ query_string }}&{% endif %}page={{ page_obj.previous_page_number }}{% else %}#{% endif %}">
+            <i class="bi bi-chevron-left"></i>
+        </a>
+        {% for num in page_obj.paginator.page_range %}
+            {% if num == page_obj.number %}
+                <span class="ui-paginacao-item ativa" aria-current="page">{{ num }}</span>
+            {% elif num == 1 or num == page_obj.paginator.num_pages or num >= page_obj.number|add:"-2" and num <= page_obj.number|add:"2" %}
+                <a class="ui-paginacao-item" href="?{% if query_string %}{{ query_string }}&{% endif %}page={{ num }}">{{ num }}</a>
+            {% elif num == page_obj.number|add:"-3" or num == page_obj.number|add:"3" %}
+                <span class="ui-paginacao-item desabilitada">…</span>
+            {% endif %}
+        {% endfor %}
+        <a class="ui-paginacao-item {% if not page_obj.has_next %}desabilitada{% endif %}" aria-label="Próxima página"
+           href="{% if page_obj.has_next %}?{% if query_string %}{{ query_string }}&{% endif %}page={{ page_obj.next_page_number }}{% else %}#{% endif %}">
+            <i class="bi bi-chevron-right"></i>
+        </a>
+    </nav>
+</div>

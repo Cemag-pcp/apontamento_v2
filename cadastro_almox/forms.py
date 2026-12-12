@@ -40,6 +40,18 @@ class RegraSlaAlmoxForm(forms.ModelForm):
             'cor': 'Cor da flag',
             'ativo': 'Regra ativa',
         }
+        error_messages = {
+            'prioridade': {
+                'required': 'Informe a prioridade da regra.',
+                'unique': 'Já existe uma regra com esta prioridade.',
+            },
+            'minutos_limite': {
+                'required': 'Informe o tempo limite em minutos.',
+                'invalid': 'Informe um número inteiro de minutos.',
+                'min_value': 'O tempo limite não pode ser negativo.',
+            },
+            'cor': {'required': 'Selecione a cor da flag.'},
+        }
 
     def clean_prioridade(self):
         prioridade = self.cleaned_data['prioridade'].strip()
@@ -65,6 +77,7 @@ class FuncionarioAlmoxForm(forms.ModelForm):
         queryset=Cc.objects.order_by('nome'),
         widget=forms.CheckboxSelectMultiple(),
         label='Centros de custo',
+        error_messages={'required': 'Selecione ao menos um centro de custo.'},
     )
 
     class Meta:
@@ -94,6 +107,13 @@ class FuncionarioAlmoxForm(forms.ModelForm):
             'matricula': 'Matricula',
             'nome': 'Nome',
             'ativo': 'Solicitante ativo',
+        }
+        error_messages = {
+            'matricula': {
+                'required': 'Informe a matrícula.',
+                'unique': 'Já existe um solicitante com esta matrícula.',
+            },
+            'nome': {'required': 'Informe o nome.'},
         }
 
     def clean_matricula(self):
