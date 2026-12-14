@@ -22,7 +22,6 @@ from cadastro_almox.models import (
 )
 from core.models import Profile
 from core_almox.models import RegistroAcaoSolicitacaoAlmox
-from core_almox.etiquetas import MAX_COPIAS, MAX_ITENS_POR_ENVIO, imprimir_etiquetas_prateleira
 from core.utils import notificar_acao_almox
 from core.respostas import requisicao_fetch, resposta_erro, resposta_ok
 
@@ -840,46 +839,6 @@ def gerenciar_funcionarios_almox(request):
     if fetch:
         return render(request, 'home/_funcionarios_almox_lista.html', context)
     return render(request, 'home/funcionarios_almox.html', context)
-
-
-@login_required
-def imprimir_etiqueta_item(request):
-    """Manda as etiquetas de prateleira (código de barras do item) pra Zebra do
-    almox. Aceita um item (item_id) ou vários (item_ids), todos num job só."""
-    if request.method != "POST":
-        return JsonResponse({"erro": "Método não permitido."}, status=405)
-    if not _usuario_pode_gerir_cadastro_almox(request):
-        return JsonResponse({"erro": "Sem permissão para imprimir etiquetas."}, status=403)
-
-    modelo = ItensSolicitacao if request.POST.get("tipo") == "requisicao" else ItensTransferencia
-    try:
-        ids = [int(i) for i in (request.POST.getlist("item_ids") or [request.POST.get("item_id")])]
-    except (TypeError, ValueError):
-        return JsonResponse({"erro": "Itens inválidos."}, status=400)
-    ids = list(dict.fromkeys(ids))  # sem repetir, mantendo a ordem
-    if not ids:
-        return JsonResponse({"erro": "Selecione ao menos um item."}, status=400)
-    if len(ids) > MAX_ITENS_POR_ENVIO:
-        return JsonResponse({"erro": f"Selecione no máximo {MAX_ITENS_POR_ENVIO} itens por vez."}, status=400)
-    por_id = modelo.objects.in_bulk(ids)
-    if len(por_id) != len(ids):
-        return JsonResponse({"erro": "Algum item selecionado não foi encontrado. Atualize a página."}, status=404)
-    itens = [por_id[i] for i in ids]
-    try:
-        copias = int(request.POST.get("copias") or 1)
-    except ValueError:
-        return JsonResponse({"erro": "Quantidade de cópias inválida."}, status=400)
-    if copias < 1 or copias > MAX_COPIAS:
-        return JsonResponse({"erro": f"Informe de 1 a {MAX_COPIAS} cópias."}, status=400)
-
-    try:
-        job_id = imprimir_etiquetas_prateleira(itens, copias)
-    except Exception as exc:
-        return JsonResponse({"erro": f"Não foi possível enviar para a impressora: {exc}"}, status=502)
-    return JsonResponse({
-        "status": "Sucesso", "job_id": job_id, "copias": copias,
-        "itens": len(itens), "total_etiquetas": len(itens) * copias,
-    })
 
 
 # Configuração das duas telas de cadastro de produtos do almox (mesmo template).
