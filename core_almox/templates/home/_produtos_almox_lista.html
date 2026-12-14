@@ -20,7 +20,7 @@
                 {% for item in itens %}
                     <tr>
                         <td>
-                            <input type="checkbox" class="form-check-input" data-etiqueta-check="{{ item.id }}" data-codigo="{{ item.codigo }}" data-nome="{{ item.nome }}" aria-label="Selecionar {{ item.codigo }} para etiqueta">
+                            <input type="checkbox" class="form-check-input" data-etiqueta-check="{{ item.id }}" data-codigo="{{ item.codigo }}" data-nome="{{ item.nome }}" data-unidade="{{ item.unidade|default:'' }}" aria-label="Selecionar {{ item.codigo }} para etiqueta">
                         </td>
                         <td class="ui-destaque">{{ item.codigo }}</td>
                         <td><svg data-barras="{{ item.codigo }}" class="produto-barras" aria-label="Código de barras {{ item.codigo }}"></svg></td>
@@ -51,7 +51,7 @@
                                 </button>
                                 <ul class="dropdown-menu dropdown-menu-end ui-menu">
                                     <li>
-                                        <button type="button" class="dropdown-item" data-etiqueta-item="{{ item.id }}" data-codigo="{{ item.codigo }}" data-nome="{{ item.nome }}">
+                                        <button type="button" class="dropdown-item" data-etiqueta-item="{{ item.id }}" data-codigo="{{ item.codigo }}" data-nome="{{ item.nome }}" data-unidade="{{ item.unidade|default:'' }}">
                                             <i class="bi bi-upc"></i> Imprimir etiqueta
                                         </button>
                                     </li>

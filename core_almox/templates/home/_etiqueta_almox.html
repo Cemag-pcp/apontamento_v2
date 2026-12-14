@@ -1,4 +1,5 @@
-{# Código de barras do item + impressão das etiquetas de prateleira na Zebra do almox. #}
+{# Código de barras do item + impressão das etiquetas de prateleira pela janela de impressão do navegador #}
+{# (Ctrl+P): o PC da Zebra imprime direto, sem fila/worker. Etiqueta de 100 x 52 mm (a mesma do ZPL antigo). #}
 {# Uso: {% include 'home/_etiqueta_almox.html' with tipo='requisicao' %} #}
 {# Seleção: checkboxes [data-etiqueta-check] (fica guardada ao trocar de página/buscar) #}
 {# ou o botão [data-etiqueta-item] da linha, que imprime só aquele item. #}
@@ -35,7 +36,7 @@
                     <label for="etiquetaCopias" class="form-label small fw-semibold">Etiquetas de cada item <span class="ui-obrigatorio">*</span></label>
                     <input type="number" class="form-control form-control-sm" id="etiquetaCopias" name="copias" min="1" max="50" value="1" required data-ui-mensagem="Informe de 1 a 50 etiquetas.">
                 </form>
-                <div class="form-text"><span id="etiquetaTotal"></span> Sai na impressora Zebra do almoxarifado.</div>
+                <div class="form-text"><span id="etiquetaTotal"></span> Abre a janela de impressão: escolha a Zebra. Na primeira vez, deixe o papel em 100 × 52 mm, margens "Nenhuma" e escala 100%.</div>
             </div>
             <div class="modal-footer">
                 <button type="button" class="ui-btn ui-btn-claro" data-bs-dismiss="modal">Cancelar</button>
@@ -49,7 +50,6 @@
 <script>
 document.addEventListener('DOMContentLoaded', function () {
     var TIPO = '{{ tipo }}';
-    var URL_IMPRIMIR = '{% url "imprimir_etiqueta_item_almox" %}';
     var MAX_ITENS = 200;
     var CHAVE_SELECAO = 'etiquetasAlmox:' + TIPO;
 
@@ -101,7 +101,7 @@ document.addEventListener('DOMContentLoaded', function () {
     function alternar(cb, marcar) {
         var id = cb.dataset.etiquetaCheck;
         selecao = selecao.filter(function (i) { return i.id !== id; });
-        if (marcar) selecao.push({ id: id, codigo: cb.dataset.codigo, nome: cb.dataset.nome });
+        if (marcar) selecao.push({ id: id, codigo: cb.dataset.codigo, nome: cb.dataset.nome, unidade: cb.dataset.unidade || '' });
     }
 
     document.addEventListener('change', function (ev) {
@@ -179,7 +179,7 @@ document.addEventListener('DOMContentLoaded', function () {
     document.addEventListener('click', function (ev) {
         var btn = ev.target.closest('[data-etiqueta-item]');
         if (!btn) return;
-        abrirModal([{ id: btn.dataset.etiquetaItem, codigo: btn.dataset.codigo, nome: btn.dataset.nome }], false);
+        abrirModal([{ id: btn.dataset.etiquetaItem, codigo: btn.dataset.codigo, nome: btn.dataset.nome, unidade: btn.dataset.unidade || '' }], false);
     });
     document.getElementById('etiquetaImprimirSelecionados').addEventListener('click', function () {
         if (selecao.length > MAX_ITENS) {
@@ -189,6 +189,85 @@ document.addEventListener('DOMContentLoaded', function () {
         abrirModal(selecao.slice(), true);
     });
 
+    // ---------- impressão pelo navegador ----------
+    // Etiqueta de 100 x 52 mm (799 x 420 pontos a 203 dpi, como no ZPL antigo).
+    // As barras usam módulos inteiros de pontos (0,125 mm) pra Zebra não borrar.
+    var PONTO_MM = 25.4 / 203;
+    var LARGURA_UTIL_MM = 90;
+
+    function escapar(t) {
+        return String(t == null ? '' : t).replace(/[&<>"']/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+        });
+    }
+    function barrasSvg(codigo) {
+        var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        try {
+            JsBarcode(svg, codigo, { format: 'CODE128', displayValue: false, margin: 0, width: 1, height: 100 });
+        } catch (e) {
+            return '<div class="erro">código inválido para código de barras</div>';
+        }
+        var modulos = parseFloat(svg.getAttribute('width'));
+        var pontos = 1;
+        [4, 3, 2].some(function (p) {
+            if (modulos * p * PONTO_MM <= LARGURA_UTIL_MM) { pontos = p; return true; }
+            return false;
+        });
+        svg.setAttribute('viewBox', '0 0 ' + modulos + ' 100');
+        svg.setAttribute('preserveAspectRatio', 'none');
+        svg.setAttribute('shape-rendering', 'crispEdges');
+        svg.removeAttribute('style');
+        svg.setAttribute('width', (modulos * pontos * PONTO_MM).toFixed(3) + 'mm');
+        svg.setAttribute('height', '13.75mm');
+        return svg.outerHTML;
+    }
+    function htmlEtiquetas(itens, copias) {
+        var paginas = [];
+        itens.forEach(function (i) {
+            var uma = '<section class="etq">' +
+                '<div class="cod">' + escapar(i.codigo) + '</div>' +
+                '<div class="nome">' + escapar(i.nome) + '</div>' +
+                '<div class="un">' + (i.unidade ? 'Unidade: ' + escapar(i.unidade) : '') + '</div>' +
+                '<div class="barras">' + barrasSvg(i.codigo) + '</div>' +
+                '</section>';
+            for (var c = 0; c < copias; c++) paginas.push(uma);
+        });
+        return '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Etiquetas almoxarifado</title><style>' +
+            '@page { size: 100mm 52mm; margin: 0; }' +
+            '* { box-sizing: border-box; margin: 0; padding: 0; }' +
+            'html, body { width: 100mm; font-family: Arial, Helvetica, sans-serif; color: #000; }' +
+            '.etq { width: 100mm; height: 52mm; padding: 2.5mm 5mm 0; overflow: hidden; text-align: center; page-break-after: always; break-after: page; }' +
+            '.etq:last-child { page-break-after: auto; break-after: auto; }' +
+            '.cod { font-size: 6.2mm; font-weight: bold; line-height: 1.1; white-space: nowrap; overflow: hidden; }' +
+            '.nome { font-size: 3.5mm; line-height: 1.15; height: 8.1mm; margin-top: 1.5mm; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }' +
+            '.un { font-size: 3mm; height: 4mm; margin-top: .6mm; }' +
+            '.barras { margin-top: 2.2mm; }' +
+            '.barras svg { display: inline-block; }' +
+            '.erro { font-size: 3mm; margin-top: 4mm; }' +
+            '</style></head><body>' + paginas.join('') + '</body></html>';
+    }
+    function imprimirNoNavegador(itens, copias) {
+        var antigo = document.getElementById('etiquetaFrameImpressao');
+        if (antigo) antigo.remove();
+        var frame = document.createElement('iframe');
+        frame.id = 'etiquetaFrameImpressao';
+        frame.setAttribute('aria-hidden', 'true');
+        frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;';
+        document.body.appendChild(frame);
+        var doc = frame.contentWindow.document;
+        doc.open();
+        doc.write(htmlEtiquetas(itens, copias));
+        doc.close();
+        return new Promise(function (resolve) {
+            // espera o layout antes de abrir a janela de impressão
+            setTimeout(function () {
+                frame.contentWindow.focus();
+                frame.contentWindow.print();
+                resolve();
+            }, 150);
+        });
+    }
+
     btnImprimir.addEventListener('click', async function () {
         if (!itensModal.length) return;
         var copias = parseInt(copiasEl.value, 10);
@@ -197,21 +276,18 @@ document.addEventListener('DOMContentLoaded', function () {
             UI.marcarErros(formEtiqueta, { copias: 'Informe de 1 a 50 etiquetas.' });
             return;
         }
-        var corpo = new FormData();
-        corpo.append('tipo', TIPO);
-        itensModal.forEach(function (i) { corpo.append('item_ids', i.id); });
-        corpo.append('copias', copias);
+        var itens = itensModal.slice();
+        modal.hide();
         try {
-            var r = await UI.enviar(URL_IMPRIMIR, corpo, { botao: btnImprimir });
-            modal.hide();
-            if (modalDaSelecao) {
-                selecao = [];
-                gravarSelecao();
-                atualizarTela();
-            }
-            UI.toast(r.total_etiquetas + ' etiqueta(s) enviada(s) para a Zebra do almoxarifado.');
+            await imprimirNoNavegador(itens, copias);
         } catch (e) {
-            UI.toast(e.message, 'erro');
+            UI.toast('Não foi possível abrir a impressão: ' + e.message, 'erro');
+            return;
+        }
+        if (modalDaSelecao) {
+            selecao = [];
+            gravarSelecao();
+            atualizarTela();
         }
     });
 

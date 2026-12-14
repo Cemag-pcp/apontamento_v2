@@ -12,5 +12,4 @@ urlpatterns = [
     path('api/atualizar-dados/', views.atualizar_dados, name='atualizar_dados'),
     path('api/processar_edicao/', views.processar_edicao, name='processar_edicao'),
     path('api/mobile/', include('core_almox.urls_mobile')),
-    path('api/imprimir-etiqueta/', views.imprimir_etiqueta_item, name='imprimir_etiqueta_item_almox'),
 ]
