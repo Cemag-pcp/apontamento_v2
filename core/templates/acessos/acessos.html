@@ -1,758 +1,194 @@
 {% extends "base.html" %}
 {% load static %}
 
+{% block title %} <title>Gerenciar Acessos</title> {% endblock %}
+
 {% block links %}
-<link rel="stylesheet" href="{% static 'css/modal-custom.css' %}">
 <style>
-    .badge-operador    { background-color: #6c757d; }
-    .badge-supervisor  { background-color: #0d6efd; }
-    .badge-pcp         { background-color: #198754; }
-    .badge-inspetor    { background-color: #fd7e14; }
-    .badge-almoxarifado{ background-color: #6f42c1; }
-    .badge-admin       { background-color: #dc3545; }
-
-    #searchInput { max-width: 320px; }
-
-    .table thead th { white-space: nowrap; }
-
-    #accessModal .modal-dialog { max-width: 600px; }
-
-    #accessModal .modal-body { max-height: calc(100vh - 220px); overflow-y: auto; }
-
-    .perm-section-header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        cursor: pointer;
-        user-select: none;
-        padding: 8px 12px;
-        border-radius: 6px;
-        background: #f8f9fa;
-        border: 1px solid #e9ecef;
+    /* Modal de permissões: grupos por app, com sub-acessos recuados */
+    #modal-permissoes .modal-body { max-height: calc(100vh - 260px); overflow-y: auto; }
+    .perm-grupo { border: 1px solid var(--ui-borda); border-radius: 8px; margin-bottom: 8px; }
+    .perm-grupo-cabecalho {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        padding: 8px 12px; background: var(--ui-cabecalho); border-radius: 8px; cursor: pointer; user-select: none;
     }
-    .perm-section-header:hover { background: #e9ecef; }
-
-    .perm-section-header .chevron { transition: transform .2s; }
-    .perm-section-header.collapsed .chevron { transform: rotate(-90deg); }
-
-    .perm-item {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        padding: 6px 12px;
-        border-radius: 4px;
-        transition: background .15s;
-    }
-    .perm-item:hover { background: #f0f4ff; }
-    .perm-item.hidden { display: none; }
-    /* sub-acesso: ação dentro da tela logo acima */
+    .perm-grupo-cabecalho .bi-chevron-down { transition: transform .2s; color: var(--ui-suave); }
+    .perm-grupo-cabecalho.collapsed .bi-chevron-down { transform: rotate(-90deg); }
+    .perm-grupo-cabecalho .ui-btn { padding: 2px 8px; font-size: 12px; }
+    .perm-item { display: flex; align-items: center; justify-content: space-between; padding: 6px 12px; border-top: 1px solid var(--ui-borda); }
+    .perm-item:hover { background: var(--ui-hover); }
     .perm-item.perm-subitem { padding-left: 32px; }
-
-    .perm-counter {
-        font-size: .75rem;
-        background: #0d6efd22;
-        color: #0d6efd;
-        border-radius: 20px;
-        padding: 1px 8px;
-        font-weight: 600;
-    }
-    .perm-counter.all-checked { background: #19875422; color: #198754; }
-
-    #novoUsuarioModal .modal-dialog { max-width: 440px; }
-
-    .toast-container { z-index: 1100; }
-
-    .form-check-label { cursor: pointer; }
+    .perm-item label { cursor: pointer; flex: 1; }
+    #lista-setores-usuario { max-height: 220px; overflow-y: auto; }
 </style>
 {% endblock %}
 
 {% block content %}
-<div class="container-fluid mt-4 px-4">
+<div class="container-fluid px-4 mt-4 ui-pagina" id="acessos-app">
+    <h2 class="ui-titulo mb-3">Gerenciar Acessos</h2>
 
-    <!-- Cabeçalho -->
-    <div class="d-flex align-items-center justify-content-between mb-3 flex-wrap gap-2">
-        <div>
-            <h4 class="mb-0 fw-bold">Gerenciar Acessos</h4>
-            <small class="text-muted">Usuários cadastrados no sistema</small>
-        </div>
-        <button class="btn btn-success" data-bs-toggle="modal" data-bs-target="#novoUsuarioModal">
-            <i class="bi bi-person-plus-fill me-1"></i> Novo Usuário
+    <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3 ui-toolbar">
+        <form id="acessosFiltros" class="d-flex flex-wrap align-items-center gap-2" role="search" onsubmit="return false;">
+            <select class="form-select" id="filtro-ativo" aria-label="Filtro de status">
+                <option value="true">Apenas ativos</option>
+                <option value="false">Apenas inativos</option>
+                <option value="all">Todos</option>
+            </select>
+            <select class="form-select" id="filtro-tipo" aria-label="Filtro de tipo de acesso">
+                <option value="">Todos os tipos</option>
+                {% for valor, label in tipos %}
+                <option value="{{ valor }}">{{ label }}</option>
+                {% endfor %}
+            </select>
+            <select class="form-select" id="filtro-setor" aria-label="Filtro de setor">
+                <option value="">Todos os setores</option>
+                <option value="sem">Sem setor</option>
+                {% for setor in setores %}
+                <option value="{{ setor.id }}">{{ setor.nome }}</option>
+                {% endfor %}
+            </select>
+            <div class="ui-busca">
+                <i class="bi bi-search"></i>
+                <input type="search" class="form-control" id="filtro-busca" placeholder="Buscar usuário" aria-label="Buscar usuário" autocomplete="off">
+            </div>
+            <button type="button" class="ui-btn ui-btn-claro d-none" data-acessos-limpar>Limpar</button>
+        </form>
+
+        <button type="button" class="ui-btn ui-btn-primario" id="btn-novo-usuario">
+            <i class="bi bi-plus-lg"></i> Novo usuário
         </button>
     </div>
 
-    <!-- Filtro -->
-    <div class="mb-3">
-        <input type="text" id="searchInput" class="form-control form-control-sm"
-               placeholder="Buscar por nome ou tipo de acesso...">
-    </div>
+    <div id="acessosLista">
+        <div class="ui-card">
+            <div class="table-responsive">
+                <table class="table ui-tabela">
+                    <thead>
+                        <tr>
+                            <th>Usuário</th>
+                            <th>Tipo de acesso</th>
+                            <th>Setores</th>
+                            <th class="text-end">Permissões</th>
+                            <th>Status</th>
+                            <th style="width: 48px;"><span class="visually-hidden">Ações</span></th>
+                        </tr>
+                    </thead>
+                    <tbody id="corpo-acessos">
+                        <tr><td colspan="6" class="ui-vazio">Carregando usuários...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
 
-    <!-- Tabela -->
-    <div class="card shadow-sm">
-        <div class="card-body p-0">
-            <table class="table table-hover mb-0 align-middle">
-                <thead class="table-light">
-                    <tr>
-                        <th style="width:50px">#</th>
-                        <th>Setores</th>
-                        <th>Usuário</th>
-                        <th>Tipo de Acesso</th>
-                        <th class="text-end">Ações</th>
-                    </tr>
-                </thead>
-                <tbody id="userTable">
-                    <tr>
-                        <td colspan="5" class="text-center py-4 text-muted">
-                            <div class="spinner-border spinner-border-sm me-2"></div>Carregando...
-                        </td>
-                    </tr>
-                </tbody>
-            </table>
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mt-3 mb-5 ui-rodape">
+            <div class="d-flex align-items-center gap-2">
+                <span id="resumo-acessos">Resultados: 0</span>
+                <select id="por-pagina" class="form-select form-select-sm w-auto" aria-label="Linhas por página">
+                    <option value="25" selected>25 por página</option>
+                    <option value="50">50 por página</option>
+                    <option value="100">100 por página</option>
+                </select>
+            </div>
+            <nav class="ui-paginas" id="paginacao-acessos" aria-label="Paginação"></nav>
         </div>
     </div>
 </div>
 
-<!-- ============================================================
-     Modal: Gerenciar Permissões
-============================================================ -->
-<div class="modal fade" id="accessModal" tabindex="-1" aria-labelledby="accessModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+<!-- Modal: novo / editar usuário -->
+<div class="modal fade" id="modal-usuario" tabindex="-1" aria-labelledby="modal-usuario-label" aria-hidden="true">
+    <div class="modal-dialog">
         <div class="modal-content">
-
-            <!-- Header -->
-            <div class="modal-header bg-primary text-white pb-2">
-                <div>
-                    <h5 class="modal-title mb-0" id="accessModalLabel">
-                        <i class="bi bi-shield-lock me-2"></i>Gerenciar Permissões
-                    </h5>
-                    <div class="d-flex align-items-center gap-2 mt-1">
-                        <span class="fw-semibold small" id="userName"></span>
-                        <span class="badge" id="userRoleBadge"></span>
-                        <span class="ms-1 small opacity-75" id="permCounter"></span>
-                    </div>
-                </div>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Fechar"></button>
-            </div>
-
-            <!-- Sub-header: busca + ações globais -->
-            <div class="px-3 pt-3 pb-2 border-bottom bg-light">
-                <div class="input-group input-group-sm mb-2">
-                    <span class="input-group-text"><i class="bi bi-search"></i></span>
-                    <input type="text" class="form-control" id="permSearch" placeholder="Buscar permissão...">
-                    <button class="btn btn-outline-secondary" type="button" id="clearPermSearch" title="Limpar busca">
-                        <i class="bi bi-x"></i>
-                    </button>
-                </div>
-                <div class="d-flex gap-2">
-                    <button class="btn btn-outline-success btn-sm" onclick="toggleAllPerms(true)">
-                        <i class="bi bi-check2-all me-1"></i>Marcar todos
-                    </button>
-                    <button class="btn btn-outline-danger btn-sm" onclick="toggleAllPerms(false)">
-                        <i class="bi bi-x-lg me-1"></i>Desmarcar todos
-                    </button>
-                </div>
-            </div>
-
-            <!-- Body -->
-            <div class="modal-body p-3">
-                <input type="hidden" id="userId">
-                <div id="accessList">
-                    <!-- Loading state -->
-                    <div id="permLoadingState" class="text-center py-4 text-muted">
-                        <div class="spinner-border spinner-border-sm me-2"></div>Carregando permissões...
-                    </div>
-                </div>
-            </div>
-
-            <!-- Footer -->
-            <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
-                <button type="button" class="btn btn-primary" id="btnSalvarPerms" onclick="saveAccess()">
-                    <i class="bi bi-floppy me-1"></i>Salvar alterações
-                </button>
-            </div>
-
-        </div>
-    </div>
-</div>
-
-<!-- ============================================================
-     Modal: Novo Usuário
-============================================================ -->
-<div class="modal fade" id="editarUsuarioModal" tabindex="-1" aria-labelledby="editarUsuarioModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered">
-        <div class="modal-content">
-            <div class="modal-header bg-warning">
-                <h5 class="modal-title" id="editarUsuarioModalLabel">
-                    <i class="bi bi-pencil-square me-2"></i>Editar Usuario
-                </h5>
+            <div class="modal-header">
+                <h3 class="modal-title fs-6 fw-bold mb-0" id="modal-usuario-label">Novo usuário</h3>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
             </div>
             <div class="modal-body">
-                <input type="hidden" id="editarUserId">
-                <div id="editarUsuarioErro" class="alert alert-danger d-none"></div>
-                <div class="mb-3">
-                    <label for="editarUsername" class="form-label fw-semibold">Nome de usuario <span class="text-danger">*</span></label>
-                    <input type="text" class="form-control" id="editarUsername" autocomplete="off">
-                </div>
-                <div class="mb-3">
-                    <label for="editarPassword" class="form-label fw-semibold">Nova senha</label>
-                    <input type="password" class="form-control" id="editarPassword"
-                           placeholder="Deixe vazio para manter a senha atual" autocomplete="new-password">
-                    <small class="text-muted">Preencha somente para redefinir a senha.</small>
-                </div>
-                <div class="mb-3">
-                    <label class="form-label fw-semibold">Setores</label>
-                    <div id="editarSetoresList" class="border rounded p-2"></div>
-                </div>
+                <form id="form-usuario" novalidate autocomplete="off">
+                    {% csrf_token %}
+                    <input type="hidden" id="usuario-id">
+                    <div class="row g-3">
+                        <div class="col-12">
+                            <label for="usuario-username" class="form-label small fw-semibold">Nome de usuário <span class="ui-obrigatorio">*</span></label>
+                            <input type="text" class="form-control form-control-sm" id="usuario-username" name="username" maxlength="150" required data-ui-mensagem="Informe o nome de usuário." placeholder="Ex.: joao.silva" autocomplete="off">
+                        </div>
+                        <div class="col-12">
+                            <label for="usuario-password" class="form-label small fw-semibold"><span id="rotulo-senha">Senha</span> <span class="ui-obrigatorio" id="senha-obrigatoria">*</span></label>
+                            <div class="input-group input-group-sm">
+                                <input type="password" class="form-control" id="usuario-password" name="password" data-ui-mensagem="Informe a senha." autocomplete="new-password">
+                                <button class="ui-btn ui-btn-claro" type="button" id="btn-ver-senha" title="Mostrar/ocultar senha" aria-label="Mostrar ou ocultar senha">
+                                    <i class="bi bi-eye"></i>
+                                </button>
+                            </div>
+                            <div class="form-text d-none" id="dica-senha">Deixe vazio para manter a senha atual.</div>
+                        </div>
+                        <div class="col-12">
+                            <label for="usuario-tipo" class="form-label small fw-semibold">Tipo de acesso <span class="ui-obrigatorio">*</span></label>
+                            <select class="form-select form-select-sm" id="usuario-tipo" name="tipo_acesso" required data-ui-mensagem="Selecione o tipo de acesso.">
+                                <option value="">Selecione...</option>
+                                {% for valor, label in tipos %}
+                                <option value="{{ valor }}">{{ label }}</option>
+                                {% endfor %}
+                            </select>
+                            <div class="form-text d-none" id="dica-tipo">O tipo de acesso não é alterado por aqui.</div>
+                        </div>
+                        <div class="col-12">
+                            <span class="form-label small fw-semibold d-block">Setores</span>
+                            <div class="ui-grupo border rounded p-2" id="lista-setores-usuario">
+                                {% for setor in setores %}
+                                <div class="form-check">
+                                    <input class="form-check-input" type="checkbox" name="setor_ids" id="setor-{{ setor.id }}" value="{{ setor.id }}">
+                                    <label class="form-check-label" for="setor-{{ setor.id }}">{{ setor.nome }}</label>
+                                </div>
+                                {% empty %}
+                                <span class="ui-cinza small">Nenhum setor cadastrado.</span>
+                                {% endfor %}
+                            </div>
+                        </div>
+                    </div>
+                </form>
             </div>
             <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
-                <button type="button" class="btn btn-warning" id="btnEditarUsuario" onclick="salvarEdicaoUsuario()">
-                    <i class="bi bi-floppy me-1"></i>Salvar alteracoes
-                </button>
+                <button type="button" class="ui-btn ui-btn-claro" data-bs-dismiss="modal">Cancelar</button>
+                <button type="submit" class="ui-btn ui-btn-primario" form="form-usuario" id="btn-salvar-usuario">Cadastrar usuário</button>
             </div>
         </div>
     </div>
 </div>
 
-<div class="modal fade" id="novoUsuarioModal" tabindex="-1" aria-labelledby="novoUsuarioModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered">
+<!-- Modal: permissões -->
+<div class="modal fade" id="modal-permissoes" tabindex="-1" aria-labelledby="modal-permissoes-label" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-scrollable modal-lg">
         <div class="modal-content">
-            <div class="modal-header bg-success text-white">
-                <h5 class="modal-title" id="novoUsuarioModalLabel">
-                    <i class="bi bi-person-plus me-2"></i>Cadastrar Novo Usuário
-                </h5>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Fechar"></button>
-            </div>
-            <div class="modal-body">
-                <div id="novoUsuarioErro" class="alert alert-danger d-none"></div>
-
-                <div class="mb-3">
-                    <label for="novoUsername" class="form-label fw-semibold">Nome de usuário <span class="text-danger">*</span></label>
-                    <input type="text" class="form-control" id="novoUsername" placeholder="Ex: joao.silva" autocomplete="off">
-                </div>
-
-                <div class="mb-3">
-                    <label for="novoPassword" class="form-label fw-semibold">Senha <span class="text-danger">*</span></label>
-                    <div class="input-group">
-                        <input type="password" class="form-control" id="novoPassword" placeholder="Senha" autocomplete="new-password">
-                        <button class="btn btn-outline-secondary" type="button" id="togglePassword" title="Mostrar/ocultar senha">
-                            <i class="bi bi-eye" id="togglePasswordIcon"></i>
-                        </button>
+            <div class="modal-header">
+                <div>
+                    <h3 class="modal-title fs-6 fw-bold mb-1" id="modal-permissoes-label">Permissões</h3>
+                    <div class="d-flex align-items-center gap-2 small">
+                        <span id="perm-tipo"></span>
+                        <span class="ui-cinza" id="perm-contador"></span>
                     </div>
                 </div>
-
-                <div class="mb-3">
-                    <label for="novoTipoAcesso" class="form-label fw-semibold">Tipo de Acesso <span class="text-danger">*</span></label>
-                    <select class="form-select" id="novoTipoAcesso">
-                        <option value="" disabled selected>Selecione...</option>
-                        <option value="operador">Operador</option>
-                        <option value="supervisor">Supervisor</option>
-                        <option value="pcp">PCP</option>
-                        <option value="inspetor">Inspetor</option>
-                        <option value="almoxarifado">Almoxarifado</option>
-                        <option value="admin">Admin</option>
-                    </select>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="px-3 pt-3 pb-2 border-bottom d-flex flex-wrap align-items-center gap-2">
+                <div class="ui-busca flex-grow-1">
+                    <i class="bi bi-search"></i>
+                    <input type="search" class="form-control" id="perm-busca" placeholder="Buscar permissão" aria-label="Buscar permissão" autocomplete="off">
                 </div>
-                <div class="mb-3">
-                    <label class="form-label fw-semibold">Setores</label>
-                    <div id="novoSetoresList" class="border rounded p-2"></div>
-                    <small class="text-muted">Campo opcional.</small>
-                </div>
+                <button type="button" class="ui-btn ui-btn-claro" data-perm-todos="1"><i class="bi bi-check2-all"></i> Marcar todas</button>
+                <button type="button" class="ui-btn ui-btn-claro" data-perm-todos="0"><i class="bi bi-x-lg"></i> Desmarcar todas</button>
+            </div>
+            <div class="modal-body p-3">
+                <div id="perm-lista"></div>
             </div>
             <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
-                <button type="button" class="btn btn-success" id="btnCriarUsuario" onclick="criarUsuario()">
-                    <i class="bi bi-check-lg me-1"></i>Cadastrar
-                </button>
+                <button type="button" class="ui-btn ui-btn-claro" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="ui-btn ui-btn-primario" id="btn-salvar-permissoes">Salvar permissões</button>
             </div>
         </div>
     </div>
 </div>
+{% endblock %}
 
-<!-- Toast de feedback -->
-<div class="toast-container position-fixed bottom-0 end-0 p-3">
-    <div id="feedbackToast" class="toast align-items-center text-white border-0" role="alert">
-        <div class="d-flex">
-            <div class="toast-body" id="toastMsg"></div>
-            <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button>
-        </div>
-    </div>
-</div>
-
-<script>
-    let users = [];
-    let setores = [];
-
-    const badgeClass = {
-        operador:     'badge-operador',
-        supervisor:   'badge-supervisor',
-        pcp:          'badge-pcp',
-        inspetor:     'badge-inspetor',
-        almoxarifado: 'badge-almoxarifado',
-        admin:        'badge-admin',
-    };
-
-    function showToast(msg, success = true) {
-        const toast = document.getElementById('feedbackToast');
-        toast.classList.remove('bg-success', 'bg-danger');
-        toast.classList.add(success ? 'bg-success' : 'bg-danger');
-        document.getElementById('toastMsg').innerText = msg;
-        new bootstrap.Toast(toast, { delay: 3500 }).show();
-    }
-
-    async function fetchUsers() {
-        try {
-            const response = await fetch("/core/api/usuarios/");
-            users = await response.json();
-            renderTable(users);
-        } catch (error) {
-            console.error("Erro ao buscar usuários:", error);
-        }
-    }
-
-    async function fetchSetores() {
-        const response = await fetch("/cadastro/api/setores/");
-        if (!response.ok) throw new Error("Erro ao carregar setores");
-
-        const data = await response.json();
-        setores = (data.setores || []).sort((a, b) => a.nome.localeCompare(b.nome));
-        renderSectorCheckboxes('novoSetoresList', [], 'novo-setor');
-    }
-
-    function renderSectorCheckboxes(containerId, selectedIds = [], prefix = 'setor') {
-        const selected = new Set(selectedIds.map(Number));
-        const container = document.getElementById(containerId);
-        container.innerHTML = setores.length
-            ? setores.map(setor => `
-                <div class="form-check">
-                    <input class="form-check-input sector-checkbox" type="checkbox"
-                           id="${prefix}-${setor.id}" value="${setor.id}"
-                           ${selected.has(Number(setor.id)) ? 'checked' : ''}>
-                    <label class="form-check-label" for="${prefix}-${setor.id}">
-                        ${setor.nome}
-                    </label>
-                </div>
-            `).join('')
-            : '<span class="text-muted small">Nenhum setor cadastrado.</span>';
-    }
-
-    function getCheckedSectorIds(containerId) {
-        return Array.from(
-            document.querySelectorAll(`#${containerId} .sector-checkbox:checked`)
-        ).map(input => Number(input.value));
-    }
-
-    function renderTable(lista) {
-        const tableBody = document.getElementById("userTable");
-        tableBody.innerHTML = "";
-
-        if (!lista.length) {
-            tableBody.innerHTML = '<tr><td colspan="5" class="text-center text-muted py-4">Nenhum usuário encontrado.</td></tr>';
-            return;
-        }
-
-        lista.forEach((user, idx) => {
-            const cls = badgeClass[user.tipo_acesso] || 'bg-secondary';
-            const row = document.createElement("tr");
-            row.innerHTML = `
-                <td class="text-muted small">${idx + 1}</td>
-                <td>
-                    ${(user.setores || []).length
-                        ? user.setores.map(setor =>
-                            `<span class="badge bg-light text-dark border me-1">${setor.nome}</span>`
-                          ).join('')
-                        : '<span class="text-muted small">Sem setor</span>'}
-                </td>
-                <td>
-                    <i class="bi bi-person-circle me-1 text-secondary"></i>
-                    <strong>${user.username}</strong>
-                </td>
-                <td>
-                    <span class="badge ${cls} text-capitalize">${user.tipo_acesso}</span>
-                </td>
-                <td class="text-end">
-                    <button class="btn btn-outline-warning btn-sm me-1" onclick="openEditModal(${user.id})">
-                        <i class="bi bi-pencil-square me-1"></i>Editar
-                    </button>
-                    <button class="btn btn-outline-primary btn-sm" onclick="openModal(${user.id})">
-                        <i class="bi bi-shield-lock me-1"></i>Permissões
-                    </button>
-                </td>
-            `;
-            tableBody.appendChild(row);
-        });
-    }
-
-    document.getElementById('searchInput').addEventListener('input', function () {
-        const q = this.value.toLowerCase();
-        const filtrado = users.filter(u =>
-            u.username.toLowerCase().includes(q) ||
-            u.tipo_acesso.toLowerCase().includes(q) ||
-            (u.setores || []).some(setor => setor.nome.toLowerCase().includes(q))
-        );
-        renderTable(filtrado);
-    });
-
-    function updatePermCounter() {
-        const all   = document.querySelectorAll('#accessList input[type="checkbox"]');
-        const checked = document.querySelectorAll('#accessList input[type="checkbox"]:checked');
-        document.getElementById('permCounter').textContent = `${checked.length} / ${all.length} permissões`;
-
-        // Atualiza contadores individuais por seção
-        document.querySelectorAll('.perm-section').forEach(section => {
-            const total   = section.querySelectorAll('input[type="checkbox"]').length;
-            const active  = section.querySelectorAll('input[type="checkbox"]:checked').length;
-            const counter = section.querySelector('.perm-counter');
-            if (counter) {
-                counter.textContent = `${active}/${total}`;
-                counter.classList.toggle('all-checked', active === total);
-            }
-        });
-    }
-
-    function toggleAllPerms(check) {
-        document.querySelectorAll('#accessList input[type="checkbox"]:not([disabled])').forEach(cb => {
-            cb.checked = check;
-        });
-        updatePermCounter();
-    }
-
-    function toggleSectionAll(sectionId, check) {
-        document.querySelectorAll(`#${sectionId} input[type="checkbox"]`).forEach(cb => {
-            cb.checked = check;
-        });
-        updatePermCounter();
-    }
-
-    // Busca em tempo real dentro do modal
-    document.getElementById('permSearch').addEventListener('input', function () {
-        const q = this.value.toLowerCase().trim();
-        document.querySelectorAll('.perm-item').forEach(item => {
-            const label = item.querySelector('label');
-            const match = !q || (label && label.textContent.toLowerCase().includes(q));
-            item.classList.toggle('hidden', !match);
-        });
-        // Mostra/oculta seções que ficaram sem itens visíveis
-        document.querySelectorAll('.perm-section').forEach(section => {
-            const visibles = section.querySelectorAll('.perm-item:not(.hidden)').length;
-            section.closest('.perm-section-wrap').style.display = visibles ? '' : 'none';
-        });
-    });
-
-    document.getElementById('clearPermSearch').addEventListener('click', function () {
-        const input = document.getElementById('permSearch');
-        input.value = '';
-        input.dispatchEvent(new Event('input'));
-    });
-
-    // Sub-acessos (nome "<tela>#<acao>", ver core/permissoes.py) vão logo
-    // abaixo da tela a que pertencem; sem a tela no grupo, ficam no fim.
-    function ordenarComSubacessos(rotas) {
-        const subPorTela = {};
-        rotas.filter(r => r.nome.includes('#')).forEach(r => {
-            const tela = r.nome.split('#')[0];
-            (subPorTela[tela] = subPorTela[tela] || []).push(r);
-        });
-        const ordenadas = [];
-        rotas.filter(r => !r.nome.includes('#')).forEach(r => {
-            ordenadas.push(r, ...(subPorTela[r.nome] || []));
-            delete subPorTela[r.nome];
-        });
-        Object.values(subPorTela).forEach(subs => ordenadas.push(...subs));
-        return ordenadas;
-    }
-
-    async function openModal(userId) {
-        const selectedUser = users.find(u => u.id === userId);
-        if (!selectedUser) return;
-
-        const cls = badgeClass[selectedUser.tipo_acesso] || 'bg-secondary';
-        document.getElementById("userName").innerText = selectedUser.username;
-        document.getElementById("permCounter").textContent = '';
-        document.getElementById("permSearch").value = '';
-
-        const badgeEl = document.getElementById("userRoleBadge");
-        badgeEl.className = `badge ${cls} text-capitalize`;
-        badgeEl.innerText = selectedUser.tipo_acesso;
-
-        document.getElementById("userId").value = selectedUser.id;
-
-        const accessList = document.getElementById("accessList");
-        accessList.innerHTML = `
-            <div class="text-center py-4 text-muted">
-                <div class="spinner-border spinner-border-sm me-2"></div>Carregando permissões...
-            </div>`;
-
-        new bootstrap.Modal(document.getElementById("accessModal")).show();
-
-        try {
-            const response = await fetch(`/core/api/listar-acessos/${userId}/`);
-            const permissoes = await response.json();
-
-            const permissoesPorApp = {};
-            permissoes.forEach(rota => {
-                if (!permissoesPorApp[rota.app]) permissoesPorApp[rota.app] = [];
-                permissoesPorApp[rota.app].push(rota);
-            });
-
-            accessList.innerHTML = "";
-
-            Object.entries(permissoesPorApp).forEach(([appName, rotas], appIdx) => {
-                const sectionId = `perm-section-${appIdx}`;
-                const collapseId = `perm-collapse-${appIdx}`;
-
-                const wrap = document.createElement('div');
-                wrap.className = 'perm-section-wrap mb-2';
-
-                const total   = rotas.length;
-                const active  = rotas.filter(r => r.ativo).length;
-
-                wrap.innerHTML = `
-                    <div class="perm-section-header" data-bs-toggle="collapse" data-bs-target="#${collapseId}">
-                        <div class="d-flex align-items-center gap-2">
-                            <i class="bi bi-grid-3x3-gap-fill text-primary small"></i>
-                            <span class="fw-semibold small">${appName}</span>
-                            <span class="perm-counter ${active === total ? 'all-checked' : ''}">${active}/${total}</span>
-                        </div>
-                        <div class="d-flex align-items-center gap-2">
-                            <button type="button" class="btn btn-link btn-sm p-0 text-success" title="Marcar todos"
-                                onclick="event.stopPropagation(); toggleSectionAll('${sectionId}', true)">
-                                <i class="bi bi-check2-all"></i>
-                            </button>
-                            <button type="button" class="btn btn-link btn-sm p-0 text-danger" title="Desmarcar todos"
-                                onclick="event.stopPropagation(); toggleSectionAll('${sectionId}', false)">
-                                <i class="bi bi-x-lg"></i>
-                            </button>
-                            <i class="bi bi-chevron-down chevron text-muted small"></i>
-                        </div>
-                    </div>
-                    <div class="collapse show" id="${collapseId}">
-                        <div id="${sectionId}" class="perm-section pt-1 pb-1"></div>
-                    </div>
-                `;
-
-                const sectionBody = wrap.querySelector(`#${sectionId}`);
-                ordenarComSubacessos(rotas).forEach(rota => {
-                    const ehSubacesso = rota.nome.includes('#');
-                    const item = document.createElement('div');
-                    item.className = ehSubacesso ? 'perm-item perm-subitem' : 'perm-item';
-                    item.innerHTML = `
-                        <label class="form-check-label small flex-grow-1" for="access-${rota.id}" style="cursor:pointer">
-                            ${ehSubacesso ? '<i class="bi bi-arrow-return-right text-muted me-1"></i>' : ''}${rota.descricao}
-                        </label>
-                        <div class="form-check form-switch mb-0 ms-2">
-                            <input class="form-check-input" type="checkbox" role="switch"
-                                   id="access-${rota.id}" ${rota.ativo ? "checked" : ""}
-                                   onchange="updatePermCounter()">
-                        </div>
-                    `;
-                    sectionBody.appendChild(item);
-                });
-
-                // Atualiza chevron ao colapsar/expandir
-                wrap.querySelector('.perm-section-header').addEventListener('click', function () {
-                    this.classList.toggle('collapsed');
-                });
-
-                accessList.appendChild(wrap);
-            });
-
-            updatePermCounter();
-
-        } catch (error) {
-            console.error("Erro ao buscar permissões:", error);
-            accessList.innerHTML = '<div class="alert alert-danger">Erro ao carregar permissões.</div>';
-            showToast("Erro ao carregar permissões.", false);
-        }
-    }
-
-    async function saveAccess() {
-        const userId = document.getElementById('userId').value;
-        const updatedAccesses = Array.from(
-            document.querySelectorAll("#accessList input[type='checkbox']:checked")
-        ).map(input => input.id.replace("access-", ""));
-
-        const btn = document.getElementById('btnSalvarPerms');
-        btn.disabled = true;
-        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Salvando...';
-
-        try {
-            const response = await fetch(`/core/api/atualizar-acessos/${userId}/update`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    permissoes: updatedAccesses,
-                }),
-            });
-
-            if (!response.ok) throw new Error("Erro ao salvar");
-
-            bootstrap.Modal.getInstance(document.getElementById("accessModal")).hide();
-            showToast("Permissões atualizadas com sucesso!");
-            fetchUsers();
-
-        } catch (error) {
-            console.error(error);
-            showToast("Erro ao salvar permissões.", false);
-        } finally {
-            btn.disabled = false;
-            btn.innerHTML = '<i class="bi bi-floppy me-1"></i>Salvar alterações';
-        }
-    }
-
-    function openEditModal(userId) {
-        const selectedUser = users.find(user => user.id === userId);
-        if (!selectedUser) return;
-
-        document.getElementById('editarUserId').value = selectedUser.id;
-        document.getElementById('editarUsername').value = selectedUser.username;
-        document.getElementById('editarPassword').value = '';
-        const erroEl = document.getElementById('editarUsuarioErro');
-        erroEl.classList.add('d-none');
-        erroEl.innerText = '';
-
-        renderSectorCheckboxes(
-            'editarSetoresList',
-            (selectedUser.setores || []).map(setor => setor.id),
-            'editar-setor'
-        );
-
-        bootstrap.Modal.getOrCreateInstance(
-            document.getElementById('editarUsuarioModal')
-        ).show();
-    }
-
-    async function salvarEdicaoUsuario() {
-        const userId = document.getElementById('editarUserId').value;
-        const username = document.getElementById('editarUsername').value.trim();
-        const password = document.getElementById('editarPassword').value.trim();
-        const setorIds = getCheckedSectorIds('editarSetoresList');
-        const erroEl = document.getElementById('editarUsuarioErro');
-        const btn = document.getElementById('btnEditarUsuario');
-
-        erroEl.classList.add('d-none');
-        if (!username) {
-            erroEl.innerText = 'Informe o nome de usuario.';
-            erroEl.classList.remove('d-none');
-            return;
-        }
-
-        btn.disabled = true;
-        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Salvando...';
-
-        try {
-            const response = await fetch(`/core/api/usuarios/${userId}/editar/`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    username,
-                    password,
-                    setor_ids: setorIds,
-                }),
-            });
-            const data = await response.json();
-
-            if (!response.ok) {
-                erroEl.innerText = data.error || 'Erro ao editar usuario.';
-                erroEl.classList.remove('d-none');
-                return;
-            }
-
-            bootstrap.Modal.getInstance(
-                document.getElementById('editarUsuarioModal')
-            ).hide();
-            showToast(`Usuario "${data.user.username}" atualizado com sucesso!`);
-            await fetchUsers();
-        } catch (error) {
-            erroEl.innerText = 'Erro de comunicacao com o servidor.';
-            erroEl.classList.remove('d-none');
-        } finally {
-            btn.disabled = false;
-            btn.innerHTML = '<i class="bi bi-floppy me-1"></i>Salvar alteracoes';
-        }
-    }
-
-    // Mostrar/ocultar senha
-    document.getElementById('togglePassword').addEventListener('click', function () {
-        const input = document.getElementById('novoPassword');
-        const icon = document.getElementById('togglePasswordIcon');
-        if (input.type === 'password') {
-            input.type = 'text';
-            icon.className = 'bi bi-eye-slash';
-        } else {
-            input.type = 'password';
-            icon.className = 'bi bi-eye';
-        }
-    });
-
-    // Limpa o modal ao fechar
-    document.getElementById('novoUsuarioModal').addEventListener('hidden.bs.modal', function () {
-        document.getElementById('novoUsername').value = '';
-        document.getElementById('novoPassword').value = '';
-        document.getElementById('novoTipoAcesso').value = '';
-        renderSectorCheckboxes('novoSetoresList', [], 'novo-setor');
-        document.getElementById('novoUsuarioErro').classList.add('d-none');
-        document.getElementById('novoUsuarioErro').innerText = '';
-    });
-
-    async function criarUsuario() {
-        const username   = document.getElementById('novoUsername').value.trim();
-        const password   = document.getElementById('novoPassword').value.trim();
-        const tipoAcesso = document.getElementById('novoTipoAcesso').value;
-        const setorIds = getCheckedSectorIds('novoSetoresList');
-        const erroEl     = document.getElementById('novoUsuarioErro');
-        const btn        = document.getElementById('btnCriarUsuario');
-
-        erroEl.classList.add('d-none');
-
-        if (!username || !password || !tipoAcesso) {
-            erroEl.innerText = 'Preencha todos os campos obrigatórios.';
-            erroEl.classList.remove('d-none');
-            return;
-        }
-
-        btn.disabled = true;
-        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Cadastrando...';
-
-        try {
-            const response = await fetch('/core/api/criar-usuario/', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    username,
-                    password,
-                    tipo_acesso: tipoAcesso,
-                    setor_ids: setorIds,
-                }),
-            });
-
-            const data = await response.json();
-
-            if (!response.ok) {
-                erroEl.innerText = data.error || 'Erro ao cadastrar usuário.';
-                erroEl.classList.remove('d-none');
-                return;
-            }
-
-            bootstrap.Modal.getInstance(document.getElementById('novoUsuarioModal')).hide();
-            showToast(`Usuário "${data.user.username}" cadastrado com sucesso!`);
-            fetchUsers();
-
-        } catch (error) {
-            erroEl.innerText = 'Erro de comunicação com o servidor.';
-            erroEl.classList.remove('d-none');
-        } finally {
-            btn.disabled = false;
-            btn.innerHTML = '<i class="bi bi-check-lg me-1"></i>Cadastrar';
-        }
-    }
-
-    fetchSetores()
-        .then(fetchUsers)
-        .catch(error => {
-            console.error(error);
-            showToast("Erro ao carregar setores.", false);
-        });
-</script>
+{% block scripts %}
+<script src="{% static 'js/acessos.js' %}"></script>
 {% endblock %}

@@ -39,20 +39,16 @@ from core.models import SolicitacaoPeca, Ordem, OrdemProcesso, MaquinaParada, Mo
 from cadastro.models import Operador, Maquina, Pecas, Conjuntos, CarretasExplodidas, PecasEstanqueidade
 from inspecao.models import Inspecao, Causas
 from inspecao.views.estanqueidade import registrar_inspecao_tubos_cilindros
+from .regras_inspecao import (
+    _chave_codigo_inspecao,
+    _extrair_codigo_peca,
+    _extrair_descricao_peca,
+    _normalizar_codigo_inspecao,
+    celula_sempre_inspecionada,
+)
 
 
 logger = logging.getLogger(__name__)
-
-
-def _normalizar_codigo_inspecao(valor):
-    codigo = str(valor or "").strip().replace(" ", "")
-    if codigo.endswith(".0"):
-        codigo = codigo[:-2]
-    return codigo.upper()
-
-
-def _chave_codigo_inspecao(valor):
-    return _normalizar_codigo_inspecao(valor).lstrip("0")
 
 
 def _peca_estanqueidade_cilindro(codigo, peca_nome=""):
@@ -97,24 +93,6 @@ def _peca_estanqueidade_cilindro(codigo, peca_nome=""):
             )
     except IntegrityError:
         return PecasEstanqueidade.objects.filter(codigo=codigo_base, tipo="cilindro").first()
-
-
-def _extrair_codigo_peca(peca_nome):
-    texto = str(peca_nome or "").strip()
-    if " - " in texto:
-        return texto.split(" - ", maxsplit=1)[0].strip()
-    if "-" in texto:
-        return texto.split("-", maxsplit=1)[0].strip()
-    return texto
-
-
-def _extrair_descricao_peca(peca_nome):
-    texto = str(peca_nome or "").strip()
-    if " - " in texto:
-        return texto.split(" - ", maxsplit=1)[1].strip()
-    if "-" in texto:
-        return texto.split("-", maxsplit=1)[1].strip()
-    return ""
 
 
 def _extrair_chave_retorno_erp_montagem(retorno):
@@ -878,13 +856,10 @@ def processar_status_ordem_montagem(body, user):
                     codigos_chave = {_chave_codigo_inspecao(c) for c in codigos_cadastro}
                     conjunto_inspecionado = codigo_chave in codigos_chave
 
-                # verifica se a peça é da célula "serralheria", se sim cria inspeção
-                maquina_nome = ordem.maquina.nome.strip().lower() if ordem.maquina and ordem.maquina.nome else ""
-                precisa_inspecao = conjunto_inspecionado or maquina_nome in {
-                    "serralheria",
-                    "transbordo",
-                    "roçadeira",
-                }
+                # células que inspecionam qualquer peça (ver regras_inspecao.py)
+                precisa_inspecao = conjunto_inspecionado or celula_sempre_inspecionada(
+                    ordem.maquina.nome if ordem.maquina else ""
+                )
 
                 if precisa_inspecao and not Inspecao.objects.filter(pecas_ordem_montagem=ultimo_peca_ordem).exists():
                     Inspecao.objects.create(

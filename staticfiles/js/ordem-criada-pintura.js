@@ -21,7 +21,7 @@ export const loadOrdens = (container, filtros = {}) => {
                 const ordens = data.ordens;
                 container.innerHTML = ""; // Limpa antes de inserir novas ordens
 
-                document.getElementById('data-entrega-info').textContent = data.data_programacao;
+                document.getElementById('data-entrega-info').textContent = formatarDataBR(data.data_programacao);
                 document.getElementById('filtro-data-carga').value = data.data_carga;
 
                 if (ordens.length > 0) {
@@ -69,7 +69,7 @@ export const loadOrdens = (container, filtros = {}) => {
                                 ${ordem.peca_codigo}
                                 </a>
                             </td>
-                            <td>${ordem.data_programacao}</td>
+                            <td>${formatarDataBR(ordem.data_programacao)}</td>
                             <td>${ordem.cor}</td>
                             <td>${ordem.qt_restante}</td>
                             <td style="text-align: center;">
@@ -2071,6 +2071,14 @@ if (typeTemplate === 'programacao'){
     });
 }
 
+// "2026-11-30" (ou "2026-11-30T..."), vindo da API -> "30/11/2026". Outros
+// formatos voltam como vieram; vazio vira "".
+function formatarDataBR(valor) {
+    if (!valor) return '';
+    const m = String(valor).match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? `${m[3]}/${m[2]}/${m[1]}` : String(valor);
+}
+
 function formatarQuantidade(valor) {
     const numero = Number(valor || 0);
     return Number.isInteger(numero) ? `${numero}` : numero.toLocaleString('pt-BR');
@@ -2092,7 +2100,7 @@ function renderizarTabelaEdicaoCambao() {
         <tr>
             <td>${item.ordem || ''}</td>
             <td title="${item.peca}">${item.peca}</td>
-            <td>${item.data_carga || ''}</td>
+            <td>${formatarDataBR(item.data_carga)}</td>
             <td>${formatarQuantidade(item.saldo_disponivel)}</td>
             <td>
                 <input
@@ -2168,7 +2176,7 @@ function inicializarSelectPesquisaCambao() {
                 return {
                     results: itensDisponiveisCambao.map((item) => ({
                         id: item.peca_ordem_id,
-                        text: `OP ${item.ordem} | ${item.peca} | saldo ${formatarQuantidade(item.saldo_disponivel)} | ${item.data_carga}`,
+                        text: `OP ${item.ordem} | ${item.peca} | saldo ${formatarQuantidade(item.saldo_disponivel)} | ${formatarDataBR(item.data_carga)}`,
                         ...item,
                     })),
                 };
@@ -2424,11 +2432,23 @@ export async function cambaoProcesso() {
 
         const maxLength = 22; // Número máximo de caracteres a exibir
 
-        // Gera as colunas para cada cor
+        // Layout em 3 colunas fixas (tipo "masonry"): cada grupo de cor vai para
+        // a coluna mais baixa no momento, preenchendo os espaços vazios em vez
+        // de esperar o fim da linha da grade. A altura é estimada pelo conteúdo
+        // (funciona mesmo com a área ainda oculta).
+        const colunas = [0, 1, 2].map(() => {
+            const coluna = document.createElement("div");
+            coluna.className = "col-md-4 d-flex flex-column gap-3";
+            cambaoContainer.appendChild(coluna);
+            return { el: coluna, altura: 0 };
+        });
+        const alturaEstimada = (camboes) =>
+            2 + camboes.reduce((total, cambao) => total + 4 + (cambao.pecas || []).length, 0);
+
+        // Gera os grupos de cada cor
         Object.entries(coresAgrupadas).forEach(([cor, camboes]) => {
             const corHex = colorMap[cor] || "#808080"; // Se não encontrar, usa cinza padrão
             const colDiv = document.createElement("div");
-            colDiv.classList.add("col-md-4");
 
             colDiv.innerHTML = `
                 <div class="card shadow-sm position-relative">
@@ -2487,7 +2507,7 @@ export async function cambaoProcesso() {
                                                 <i class="fas fa-pause"></i>
                                             </button>`
                                         }
-                                        <button class="btn btn-outline-danger btn-finalizar" data-cambao-id="${cambao.id}" title="Finalizar cambão">
+                                        <button class="btn btn-outline-danger btn-finalizar" data-cambao-id="${cambao.id}" data-cambao-nome="${cambao.nome}" title="Finalizar cambão">
                                             <i class="fas fa-check"></i>
                                         </button>
                                     </div>
@@ -2497,7 +2517,9 @@ export async function cambaoProcesso() {
                     </div>
                 </div>
             `;
-            cambaoContainer.appendChild(colDiv);
+            const destino = colunas.reduce((menor, coluna) => (coluna.altura < menor.altura ? coluna : menor));
+            destino.el.appendChild(colDiv);
+            destino.altura += alturaEstimada(camboes);
 
             // Iniciar contador para cada cambão
             camboes.forEach(cambao => {
@@ -2519,6 +2541,9 @@ export async function cambaoProcesso() {
             });
         });
 
+        // Cambões que ainda estão sendo finalizados continuam com o "carregando"
+        aplicarCarregandoCamboes();
+
         // Evento de clique para abrir o modal de finalização
         document.querySelectorAll(".btn-editar-cambao").forEach((botao) => {
             botao.addEventListener("click", function () {
@@ -2530,6 +2555,7 @@ export async function cambaoProcesso() {
             botao.addEventListener("click", function () {
                 const cambaoId = this.dataset.cambaoId;
                 document.getElementById("confirmarEncerramentoCambao").dataset.cambaoId = cambaoId;
+                prepararPerguntaJateamento(this.dataset.cambaoNome);
 
                 const operadorSelect = document.getElementById("operadorSelect");
                 operadorSelect.disabled = true; // Bloqueia o select antes de carregar
@@ -2609,6 +2635,102 @@ export async function cambaoProcesso() {
 document.getElementById("confirmarEncerramentoCambao").removeEventListener("click", finalizarCambao);
 document.getElementById("confirmarEncerramentoCambao").addEventListener("click", finalizarCambao);
 
+// "Carregando" dentro do card do cambão enquanto ele é finalizado. Guarda os
+// ids para reaplicar se a lista de cambões for redesenhada no meio do envio.
+const camboesProcessando = new Set();
+
+(function injetarEstiloCambaoProcessando() {
+    if (document.getElementById("estilo-cambao-processando")) return;
+    const estilo = document.createElement("style");
+    estilo.id = "estilo-cambao-processando";
+    estilo.textContent = `
+        .cambao-card.processando { position: relative; pointer-events: none; }
+        .cambao-card .cambao-carregando {
+            position: absolute; inset: 0; z-index: 5;
+            display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .4rem;
+            background: rgba(255, 255, 255, .82); border-radius: inherit;
+            font-weight: 600; color: #374151;
+        }
+    `;
+    document.head.appendChild(estilo);
+})();
+
+function cardDoCambao(cambaoId) {
+    const botao = document.querySelector(`.btn-finalizar[data-cambao-id="${cambaoId}"]`);
+    return botao ? botao.closest(".cambao-card") : null;
+}
+
+function mostrarCarregandoCambao(card, texto) {
+    if (!card || card.querySelector(".cambao-carregando")) return;
+    card.classList.add("processando");
+    card.insertAdjacentHTML("beforeend", `
+        <div class="cambao-carregando" role="status" aria-live="polite">
+            <div class="spinner-border text-danger" style="width: 2rem; height: 2rem;"></div>
+            <span>${texto}</span>
+        </div>`);
+}
+
+function marcarCambaoProcessando(cambaoId, ativo) {
+    const id = String(cambaoId);
+    if (ativo) camboesProcessando.add(id); else camboesProcessando.delete(id);
+    const card = cardDoCambao(id);
+    if (!card) return;
+    if (ativo) {
+        mostrarCarregandoCambao(card, "Finalizando cambão...");
+    } else {
+        card.classList.remove("processando");
+        card.querySelector(".cambao-carregando")?.remove();
+    }
+}
+
+function aplicarCarregandoCamboes() {
+    camboesProcessando.forEach((id) => mostrarCarregandoCambao(cardDoCambao(id), "Finalizando cambão..."));
+}
+
+// Cambão manual (nome com "manual"): ao finalizar, o operador informa se as
+// peças passaram pelo jateamento. A pergunta fica no modal de finalizar.
+function cambaoEhManual(nome) {
+    return String(nome || '').toLowerCase().includes('manual');
+}
+
+function prepararPerguntaJateamento(nomeCambao) {
+    const corpo = document.querySelector("#modalFinalizarCambao .modal-body");
+    if (!corpo) return;
+    let bloco = document.getElementById("blocoJateamentoCambao");
+    if (!bloco) {
+        bloco = document.createElement("div");
+        bloco.id = "blocoJateamentoCambao";
+        bloco.className = "mt-3 p-2 border rounded";
+        bloco.innerHTML = `
+            <p class="mb-2 fw-semibold">As peças deste cambão manual passaram pelo jateamento?</p>
+            <div class="d-flex gap-4">
+                <div class="form-check">
+                    <input class="form-check-input" type="radio" name="passouJateamento" id="passouJateamentoSim" value="sim">
+                    <label class="form-check-label" for="passouJateamentoSim">Sim</label>
+                </div>
+                <div class="form-check">
+                    <input class="form-check-input" type="radio" name="passouJateamento" id="passouJateamentoNao" value="nao">
+                    <label class="form-check-label" for="passouJateamentoNao">Não</label>
+                </div>
+            </div>`;
+        bloco.addEventListener("change", () => bloco.classList.remove("border-danger"));
+        corpo.appendChild(bloco);
+    }
+    bloco.querySelectorAll('input[name="passouJateamento"]').forEach((radio) => { radio.checked = false; });
+    bloco.classList.remove("border-danger");
+    const manual = cambaoEhManual(nomeCambao);
+    bloco.classList.toggle("d-none", !manual);
+    bloco.dataset.manual = manual ? "1" : "";
+}
+
+// null = não se aplica (cambão não manual); undefined = manual sem resposta
+function respostaJateamento() {
+    const bloco = document.getElementById("blocoJateamentoCambao");
+    if (!bloco || !bloco.dataset.manual) return null;
+    const marcado = bloco.querySelector('input[name="passouJateamento"]:checked');
+    return marcado ? marcado.value === "sim" : undefined;
+}
+
 function finalizarCambao() {
     const btnFinalizar = document.getElementById("confirmarEncerramentoCambao");
     if (btnFinalizar.disabled) return;
@@ -2619,6 +2741,19 @@ function finalizarCambao() {
 
     const cambaoId = this.dataset.cambaoId;
     const operadorId = document.getElementById("operadorSelect").value;
+    const passouJateamento = respostaJateamento();
+
+    if (passouJateamento === undefined) {
+        btnFinalizar.disabled = false;
+        document.getElementById("blocoJateamentoCambao").classList.add("border-danger");
+        Swal.fire({
+            icon: "warning",
+            title: "Jateamento não informado",
+            text: "Informe se as peças deste cambão manual passaram pelo jateamento.",
+            confirmButtonText: "OK"
+        });
+        return;
+    }
 
     if (!operadorId) {
         btnFinalizar.disabled = false;
@@ -2631,39 +2766,38 @@ function finalizarCambao() {
         return;
     }
 
-    Swal.fire({
-        title: 'Carregando...',
-        text: 'Finalizando cambão...',
-        allowOutsideClick: false,
-        didOpen: () => {
-            Swal.showLoading();
-        }
-    });
+    // Fecha o modal e mostra o "carregando" no próprio card do cambão
+    if (modalInstance) {
+        modalInstance.hide();
+    }
+    marcarCambaoProcessando(cambaoId, true);
 
     fetch("api/finalizar-cambao/", {
         method: "POST",
         headers: {
             "Content-Type": "application/json",
         },
-        body: JSON.stringify({ cambao_id: cambaoId, operador: operadorId })
+        body: JSON.stringify({
+            cambao_id: cambaoId,
+            operador: operadorId,
+            ...(passouJateamento === null ? {} : { passou_jateamento: passouJateamento }),
+        })
     })
     .then(response => response.json())
     .then(data => {
+        btnFinalizar.disabled = false;
         if (data.success) {
+            marcarCambaoProcessando(cambaoId, false);
+            cambaoProcesso();
             Swal.fire({
                 icon: "success",
                 title: "Cambão Finalizado",
                 text: "O cambão foi encerrado com sucesso.",
-                confirmButtonText: "OK"
-            }).then(() => {
-                btnFinalizar.disabled = false;
-                if (modalInstance) {
-                    modalInstance.hide();
-                }
-                cambaoProcesso();
+                timer: 2500,
+                showConfirmButton: false
             });
         } else {
-            btnFinalizar.disabled = false;
+            marcarCambaoProcessando(cambaoId, false);
             Swal.fire({
                 icon: "error",
                 title: "Erro ao Finalizar",
@@ -2674,6 +2808,7 @@ function finalizarCambao() {
     })
     .catch(error => {
         btnFinalizar.disabled = false;
+        marcarCambaoProcessando(cambaoId, false);
         console.error("Erro ao finalizar cambão:", error);
         Swal.fire({
             icon: "error",
@@ -2950,7 +3085,7 @@ function atualizarUltimasCargas() {
                 // Criação de uma barra de progresso
                 li.innerHTML = `
                 <div class="d-flex justify-content-between align-items-center w-100">
-                    <span>${carga.data_carga}</span>
+                    <span>${formatarDataBR(carga.data_carga)}</span>
                     <div class="progress w-50 position-relative">
                         <div class="progress-bar ${carga.percentual_concluido === 100 ? 'bg-success' : 'bg-warning'}" 
                             role="progressbar" 

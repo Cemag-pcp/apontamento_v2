@@ -128,19 +128,13 @@ function buscarItensEmProcesso(pagina) {
 
             let color = borderColors[item.cor];
 
+            const selecionado = loteCorSelecionado && loteCorSelecionado.cor === item.cor;
             const cards = `
             <div class="col-md-4 mb-4">
-                <div class="card p-3 border-${color}" style="min-height: 300px; display: flex; flex-direction: column; justify-content: space-between">
+                <div class="card p-3 border-${color} card-em-processo ${selecionado ? 'card-lote-selecionado' : ''}" data-cor="${item.cor}" style="min-height: 260px; display: flex; flex-direction: column; justify-content: space-between">
                     <div class="d-flex justify-content-between align-items-start">
                         <h5 class="mb-0">${item.peca}</h5>
-                        <input
-                            type="checkbox"
-                            class="form-check-input selecionar-finalizar-lote"
-                            data-id="${item.id}"
-                            data-peca="${item.peca}"
-                            data-cor="${item.cor}"
-                            aria-label="Selecionar retrabalho para finalizar"
-                        >
+                        <span class="badge text-bg-dark selo-lote-selecionado" style="${selecionado ? '' : 'display: none;'}">No lote</span>
                     </div>
                     <p>Inspecao #${item.id}</p>
                     <p>
@@ -151,23 +145,12 @@ function buscarItensEmProcesso(pagina) {
                         <strong>🎨 Cor:</strong> ${item.cor}<br>
                         <strong>🧑🏻‍🏭 Inspetor:</strong> ${item.inspetor}
                     </p>
-                    <hr>
-                    <button 
-                        data-id="${item.id}"
-                        data-data="${item.data}"
-                        data-tipo="${item.tipo}"
-                        data-nao-conformidade="${item.nao_conformidade}"
-                        data-conformidade="${item.conformidade}"
-                        data-cor="${item.cor}"
-                        data-peca="${item.peca}"
-                    class="btn btn-dark w-100 finalizar-em-processo">
-                    Finalizar Retrabalho</button>
                 </div>
             </div>`;
 
             cardsInspecao.innerHTML += cards;
         });
-        atualizarBotaoFinalizarLote();
+        renderizarLotesCor(items.cores_disponiveis || []);
 
         itensInspecionar.textContent = "Em processo de retrabalho";
         document.getElementById('badge-em-processo').innerText = quantidadeInspecoes;
@@ -220,36 +203,97 @@ function buscarItensEmProcesso(pagina) {
     });
 }
 
-function atualizarBotaoFinalizarLote() {
-    const botaoLote = document.getElementById("btn-finalizar-retrabalho-lote");
-    if (!botaoLote) {
-        return;
-    }
-    const selecionados = document.querySelectorAll(".selecionar-finalizar-lote:checked");
-    botaoLote.disabled = selecionados.length === 0;
-    botaoLote.textContent = selecionados.length > 0
-        ? `Finalizar selecionados (${selecionados.length})`
-        : "Finalizar selecionados";
+// ---------------------------------------------------------------------------
+// Finalização por lote de cor: o consumo de tinta é controlado por lote, então
+// o usuário seleciona todas as peças em processo de uma cor ("Selecionar todas
+// Verde") e finaliza o lote informando a tinta uma vez.
+// ---------------------------------------------------------------------------
+const CORES_BORDA_LOTE = {
+    "Laranja": "orange", "Verde": "green",
+    "Vermelho": "red", "Azul": "blue",
+    "Amarelo": "#d4a017", "Cinza": "gray"
+};
+
+// {cor, ids} da cor selecionada (todas as peças em processo dessa cor)
+let loteCorSelecionado = null;
+let coresDisponiveisLote = [];
+
+function escaparHtmlLote(texto) {
+    return String(texto ?? "").replace(/[&<>"']/g, (c) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;"
+    }[c]));
 }
 
-document.addEventListener("change", function(event) {
-    if (event.target.classList.contains("selecionar-finalizar-lote")) {
-        atualizarBotaoFinalizarLote();
+function renderizarLotesCor(cores) {
+    const container = document.getElementById("botoes-cor-em-processo");
+    if (!container) return;
+    coresDisponiveisLote = cores;
+
+    // Mantém a seleção com a lista atual de peças da cor (ou desfaz se acabou)
+    if (loteCorSelecionado) {
+        const atual = cores.find((c) => c.cor === loteCorSelecionado.cor);
+        loteCorSelecionado = atual ? { cor: atual.cor, ids: atual.ids } : null;
     }
+
+    container.innerHTML = cores.map((c, indice) => {
+        const cor = CORES_BORDA_LOTE[c.cor] || "#6c757d";
+        const ativo = loteCorSelecionado && loteCorSelecionado.cor === c.cor;
+        const estilo = ativo
+            ? `background-color: ${cor}; border-color: ${cor}; color: #fff;`
+            : `border-color: ${cor}; color: ${cor};`;
+        return `
+            <button type="button" class="btn btn-sm btn-selecionar-lote-cor" data-indice="${indice}" style="${estilo}"
+                    title="${ativo ? "Desmarcar" : "Selecionar"} todas as peças ${escaparHtmlLote(c.cor)} em processo">
+                <i class="bi ${ativo ? "bi-check2-square" : "bi-square"}"></i>
+                Selecionar todas ${escaparHtmlLote(c.cor || "sem cor")} (${c.quantidade})
+            </button>`;
+    }).join("");
+
+    atualizarBotaoFinalizarLote();
+    marcarCardsDoLote();
+}
+
+function marcarCardsDoLote() {
+    document.querySelectorAll("#cards-em-processo .card-em-processo").forEach((card) => {
+        const noLote = !!loteCorSelecionado && card.dataset.cor === loteCorSelecionado.cor;
+        card.classList.toggle("card-lote-selecionado", noLote);
+        const selo = card.querySelector(".selo-lote-selecionado");
+        if (selo) selo.style.display = noLote ? "" : "none";
+    });
+}
+
+function atualizarBotaoFinalizarLote() {
+    const botaoLote = document.getElementById("btn-finalizar-retrabalho-lote");
+    if (!botaoLote) return;
+    if (!loteCorSelecionado || !loteCorSelecionado.ids.length) {
+        botaoLote.style.display = "none";
+        return;
+    }
+    const n = loteCorSelecionado.ids.length;
+    botaoLote.style.display = "";
+    botaoLote.textContent = `Finalizar ${n} ${n === 1 ? "peça" : "peças"} ${loteCorSelecionado.cor}`;
+}
+
+document.addEventListener("click", function (event) {
+    const botaoCor = event.target.closest(".btn-selecionar-lote-cor");
+    if (!botaoCor) return;
+    const escolhida = coresDisponiveisLote[Number(botaoCor.dataset.indice)];
+    // Só uma cor por vez: clicar na selecionada desmarca; em outra, troca
+    loteCorSelecionado = (!escolhida || (loteCorSelecionado && loteCorSelecionado.cor === escolhida.cor))
+        ? null
+        : { cor: escolhida.cor, ids: escolhida.ids };
+    renderizarLotesCor(coresDisponiveisLote);
 });
 
 const botaoFinalizarLote = document.getElementById("btn-finalizar-retrabalho-lote");
 if (botaoFinalizarLote) {
-    // Finalizar em lote: o consumo é registrado peça a peça (um modal por item)
     botaoFinalizarLote.addEventListener("click", () => {
-        const selecionados = Array.from(document.querySelectorAll(".selecionar-finalizar-lote:checked"));
-        if (!selecionados.length) {
-            return;
-        }
-        abrirConsumoRetrabalho(selecionados.map((checkbox) => ({
-            id: checkbox.dataset.id,
-            peca: checkbox.dataset.peca,
-            cor: checkbox.dataset.cor,
-        })));
+        if (!loteCorSelecionado || !loteCorSelecionado.ids.length) return;
+        abrirConsumoRetrabalho({ cor: loteCorSelecionado.cor, ids: loteCorSelecionado.ids.slice() });
     });
+}
+
+// Depois de finalizar o lote (finalizar-retrabalho.js) a seleção é desfeita
+function limparLoteCorSelecionado() {
+    loteCorSelecionado = null;
 }

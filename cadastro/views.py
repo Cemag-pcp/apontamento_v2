@@ -2,7 +2,7 @@ from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib import messages
 from django.http import JsonResponse, Http404
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.views.decorators.http import require_GET
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
@@ -12,9 +12,12 @@ from django.views.decorators.csrf import csrf_exempt
 from .forms import UploadCSVForm
 from .models import Pecas, Setor, Maquina, Operador, Mp, MotivoExclusao, MotivoInterrupcao, MotivoMaquinaParada, Conjuntos, Carretas, ItensExplodidos, CarretasExplodidas, EspessuraChapa, DestinatarioNotificacao
 from core.models import PropriedadesOrdem
+from core.respostas import requisicao_fetch, resposta_erro, resposta_ok
 from . import views
 
 import csv
+import re
+from urllib.parse import urlencode
 import json
 from decimal import Decimal, InvalidOperation
 
@@ -33,69 +36,110 @@ def configuracoes(request):
 @login_required
 @require_GET
 def api_destinatarios_notificacao(request):
+    """Lista destinatários. ?tipo= filtra por tipo de notificação (vazio = todos)."""
     tipo = request.GET.get('tipo', '')
+    if tipo and tipo not in TIPOS_NOTIFICACAO_VALIDOS:
+        return resposta_erro('Tipo de notificação inválido.')
+
+    rotulos = dict(DestinatarioNotificacao.TIPO_CHOICES)
+    destinatarios = DestinatarioNotificacao.objects.order_by('nome')
+    if tipo:
+        destinatarios = destinatarios.filter(tipo_notificacao=tipo)
+
+    return JsonResponse({
+        'destinatarios': [
+            {
+                'id': d.id,
+                'nome': d.nome,
+                'telefone': d.telefone,
+                'ativo': d.ativo,
+                'tipo_notificacao': d.tipo_notificacao,
+                'tipo_rotulo': rotulos.get(d.tipo_notificacao, d.tipo_notificacao),
+            }
+            for d in destinatarios
+        ],
+        'tipos': [{'valor': valor, 'rotulo': rotulo} for valor, rotulo in DestinatarioNotificacao.TIPO_CHOICES],
+    })
+
+
+def _ler_json(request):
+    try:
+        return json.loads(request.body or '{}'), None
+    except json.JSONDecodeError:
+        return None, resposta_erro('Dados inválidos.')
+
+
+def _validar_destinatario(dados, destinatario=None):
+    """Devolve (valores, erros) para criar/editar um destinatário de notificação."""
+    atual = destinatario or DestinatarioNotificacao()
+    nome = str(dados.get('nome', atual.nome) or '').strip()
+    telefone = re.sub(r'\D', '', str(dados.get('telefone', atual.telefone) or ''))
+    tipo = str(dados.get('tipo_notificacao', atual.tipo_notificacao if destinatario else '') or '')
+    erros = {}
+    if not nome:
+        erros['nome'] = 'Informe o nome.'
+    elif len(nome) > 100:
+        erros['nome'] = 'Use no máximo 100 caracteres.'
+    if not telefone:
+        erros['telefone'] = 'Informe o telefone.'
+    elif not 10 <= len(telefone) <= 15:
+        erros['telefone'] = 'Use DDI + DDD + número, com 10 a 15 dígitos (ex.: 5585999012483).'
     if tipo not in TIPOS_NOTIFICACAO_VALIDOS:
-        return JsonResponse({'error': 'tipo de notificação inválido.'}, status=400)
+        erros['tipo_notificacao'] = 'Selecione o tipo de notificação.'
+    if not erros:
+        repetido = DestinatarioNotificacao.objects.filter(telefone=telefone, tipo_notificacao=tipo)
+        if destinatario is not None:
+            repetido = repetido.exclude(pk=destinatario.pk)
+        if repetido.exists():
+            erros['telefone'] = 'Este telefone já recebe esta notificação.'
+    ativo = dados.get('ativo', atual.ativo if destinatario else True)
+    return {'nome': nome, 'telefone': telefone, 'tipo_notificacao': tipo, 'ativo': bool(ativo)}, erros
 
-    destinatarios = DestinatarioNotificacao.objects.filter(
-        tipo_notificacao=tipo
-    ).order_by('nome').values('id', 'nome', 'telefone', 'ativo')
-
-    return JsonResponse({'destinatarios': list(destinatarios)})
 
 @login_required
 def add_destinatario_notificacao(request):
     if request.method != 'POST':
-        return JsonResponse({'error': 'Método não permitido'}, status=405)
+        return resposta_erro('Método não permitido.', status=405)
+    dados, erro = _ler_json(request)
+    if erro:
+        return erro
+    valores, erros = _validar_destinatario(dados)
+    if erros:
+        return resposta_erro('Corrija os campos destacados.', erros=erros)
+    destinatario = DestinatarioNotificacao.objects.create(**valores)
+    return resposta_ok(f'Destinatário {destinatario.nome} cadastrado.', status=201, id=destinatario.id)
 
-    try:
-        dados = json.loads(request.body)
-        tipo = dados.get('tipo_notificacao', '')
-        if tipo not in TIPOS_NOTIFICACAO_VALIDOS:
-            return JsonResponse({'error': 'tipo de notificação inválido.'}, status=400)
-
-        destinatario = DestinatarioNotificacao.objects.create(
-            nome=dados['nome'],
-            telefone=dados['telefone'],
-            tipo_notificacao=tipo,
-            ativo=dados.get('ativo', True),
-        )
-        return JsonResponse({'id': destinatario.id, 'message': 'Destinatário criado com sucesso'}, status=201)
-    except json.JSONDecodeError:
-        return JsonResponse({'error': 'JSON inválido'}, status=400)
-    except KeyError as e:
-        return JsonResponse({'error': f'Campo ausente: {str(e)}'}, status=400)
-    except ValidationError as e:
-        return JsonResponse({'error': str(e)}, status=400)
 
 @login_required
 def edit_destinatario_notificacao(request, pk):
-    destinatario = get_object_or_404(DestinatarioNotificacao, pk=pk)
-
     if request.method != 'PUT':
-        return JsonResponse({'error': 'Método não permitido'}, status=405)
+        return resposta_erro('Método não permitido.', status=405)
+    destinatario = get_object_or_404(DestinatarioNotificacao, pk=pk)
+    dados, erro = _ler_json(request)
+    if erro:
+        return erro
+    so_status = set(dados) == {'ativo'}
+    valores, erros = _validar_destinatario(dados, destinatario)
+    if erros:
+        return resposta_erro('Corrija os campos destacados.', erros=erros)
+    for campo, valor in valores.items():
+        setattr(destinatario, campo, valor)
+    destinatario.save()
+    if so_status:
+        situacao = 'ativado' if destinatario.ativo else 'desativado'
+        return resposta_ok(f'Destinatário {destinatario.nome} {situacao}.', ativo=destinatario.ativo)
+    return resposta_ok(f'Destinatário {destinatario.nome} atualizado.')
 
-    try:
-        dados = json.loads(request.body)
-        destinatario.nome = dados.get('nome', destinatario.nome)
-        destinatario.telefone = dados.get('telefone', destinatario.telefone)
-        if 'ativo' in dados:
-            destinatario.ativo = dados['ativo']
-        destinatario.save()
-        return JsonResponse({'message': 'Destinatário atualizado com sucesso'})
-    except json.JSONDecodeError:
-        return JsonResponse({'error': 'JSON inválido'}, status=400)
-    except ValidationError as e:
-        return JsonResponse({'error': str(e)}, status=400)
 
 @login_required
 def delete_destinatario_notificacao(request, pk):
     if request.method != 'DELETE':
-        return JsonResponse({'error': 'Método não permitido'}, status=405)
-
+        return resposta_erro('Método não permitido.', status=405)
     destinatario = get_object_or_404(DestinatarioNotificacao, pk=pk)
+    nome = destinatario.nome
     destinatario.delete()
-    return JsonResponse({'message': 'Destinatário removido com sucesso'})
+    return resposta_ok(f'Destinatário {nome} excluído.')
+
 
 @require_GET
 def buscar_maquinas(request):
@@ -124,23 +168,16 @@ def buscar_processos(request):
 
     return JsonResponse({'processos': processos})
 
+@login_required
 def operadores(request):
-    setor_ids = (
-        Operador.objects
-        .exclude(setor__isnull=True)
-        .values_list('setor_id', flat=True)
-        .distinct()
-    )
-    setores = Setor.objects.filter(id__in=setor_ids).order_by('nome')
+    return render(request, 'operadores/operadores.html')
 
-    return render(request, 'operadores/operadores.html', {'setores': setores})
-
+@login_required
 def api_operadores(request):
     operadores = (
         Operador.objects
-        .select_related('setor')  # Carrega setor junto
-        # .prefetch_related('maquinas')  # Caso vá usar as máquinas
-        .values('id', 'matricula', 'nome', 'setor__nome','status','setor')  # Retorna só os campos necessários
+        .select_related('setor')
+        .values('id', 'matricula', 'nome', 'setor__nome', 'status', 'setor')
     )
 
     operadores_data = [
@@ -150,91 +187,81 @@ def api_operadores(request):
             'nome': operador['nome'],
             'setor': operador['setor__nome'],
             'setor_id': operador['setor'],
-            # 'maquinas': [maquina.nome for maquina in operador.maquinas.all()],
             'status': operador['status']
         } for operador in operadores
     ]
 
-    return JsonResponse({'operadores':operadores_data})
+    return JsonResponse({'operadores': operadores_data})
 
-def add_operador(request):
-    
-    if request.method == 'POST':
-        try:
-            dados = json.loads(request.body)
 
-            nome = dados['nome']
-            matricula = dados['matricula']
-            setor_id = dados['setor']
-
-            operador = Operador.objects.create(
-                nome=nome,
-                matricula=matricula,
-                setor_id=setor_id,
-            )
-
-            return JsonResponse({'message': 'Operador criado com sucesso'}, status=201)
-
-        except json.JSONDecodeError:
-            return JsonResponse({'error': 'JSON inválido'}, status=400)
-        except KeyError as e:
-            return JsonResponse({'error': f'Campo ausente: {str(e)}'}, status=400)
-        except ValidationError as e:
-                return JsonResponse({'error': str(e)}, status=400)
-        except IntegrityError:
-            return JsonResponse({'error': 'Matrícula já cadastrada para este setor'}, status=400)
-        except Exception as e:
-            return JsonResponse({'error': str(e)}, status=500)
-    else:
-        return JsonResponse({'error': 'Método não permitido'}, status=405)
-
-def edit_operador(request,pk):
-
+def _salvar_operador(request, operador=None):
+    """Cria (operador=None) ou atualiza um operador a partir do JSON da tela."""
     try:
-        operador = get_object_or_404(Operador, pk=pk)
+        dados = json.loads(request.body or '{}')
+    except json.JSONDecodeError:
+        return resposta_erro('Dados inválidos.')
 
-        if request.method == 'PUT':
-            try:
-                dados = json.loads(request.body)
+    matricula = str(dados.get('matricula') or '').strip()
+    nome = str(dados.get('nome') or '').strip()
+    setor_id = str(dados.get('setor') or '').strip()
 
-                if operador.matricula != dados['matricula']:
-                    operador.matricula = dados['matricula']
-                if operador.nome != dados['nome']:
-                    operador.nome = dados['nome']
-                if operador.setor != dados['setor']:
-                    operador.setor_id = dados['setor']
-                operador.save()
+    erros = {}
+    if not matricula:
+        erros['matricula'] = 'Informe a matrícula.'
+    elif len(matricula) > 10:
+        erros['matricula'] = 'Use no máximo 10 caracteres.'
+    if not nome:
+        erros['nome'] = 'Informe o nome.'
+    elif len(nome) > 20:
+        erros['nome'] = 'Use no máximo 20 caracteres.'
+    setor = Setor.objects.filter(id=setor_id).first() if setor_id.isdigit() else None
+    if not setor:
+        erros['setor'] = 'Selecione o setor.'
+    if erros:
+        return resposta_erro('Corrija os campos destacados.', erros=erros)
 
-                return JsonResponse({'message': 'Ok'}, status=200)
+    criando = operador is None
+    if criando:
+        operador = Operador(matricula=matricula, nome=nome, setor=setor)
+    else:
+        operador.matricula, operador.nome, operador.setor = matricula, nome, setor
+    try:
+        with transaction.atomic():
+            operador.save()
+    except IntegrityError:
+        return resposta_erro(
+            'Corrija os campos destacados.',
+            erros={'matricula': 'Esta matrícula já está cadastrada neste setor.'},
+        )
 
-            except json.JSONDecodeError:
-                return JsonResponse({'error': 'JSON inválido'}, status=400)
-            except KeyError as e:
-                return JsonResponse({'error': f'Campo ausente: {str(e)}'}, status=400)
-            except ValidationError as e:
-                return JsonResponse({'error': str(e)}, status=400)
-            except IntegrityError:
-                return JsonResponse({'error': 'Matrícula já cadastrada para este setor'}, status=400)
-            except Exception as e:
-                return JsonResponse({'error': str(e)}, status=500)
-        elif request.method == 'PATCH':
-            try:          
-                if operador.status != 'inativo':
-                    operador.status = 'inativo'
-                    operador.save()
+    if criando:
+        return resposta_ok(f'Operador {operador.nome} cadastrado.', status=201, id=operador.id)
+    return resposta_ok(f'Operador {operador.nome} atualizado.', id=operador.id)
 
-                return JsonResponse({'message': 'Ok'}, status=200)
-            except json.JSONDecodeError:
-                return JsonResponse({'error': 'JSON inválido'}, status=400)
-            except KeyError as e:
-                return JsonResponse({'error': f'Campo ausente: {str(e)}'}, status=400)
-            except (ValidationError, IntegrityError) as e:
-                return JsonResponse({'error': str(e)}, status=400)
-            except Exception as e:
-                return JsonResponse({'error': str(e)}, status=500)
 
-    except Http404:
-        return JsonResponse({'error': 'Operador não encontrado'}, status=404)
+@login_required
+def add_operador(request):
+    if request.method != 'POST':
+        return resposta_erro('Método não permitido.', status=405)
+    return _salvar_operador(request)
+
+
+@login_required
+def edit_operador(request, pk):
+    operador = Operador.objects.filter(pk=pk).first()
+    if not operador:
+        return resposta_erro('Operador não encontrado.', status=404)
+
+    if request.method == 'PUT':
+        return _salvar_operador(request, operador)
+
+    if request.method == 'PATCH':
+        if operador.status != 'inativo':
+            operador.status = 'inativo'
+            operador.save(update_fields=['status'])
+        return resposta_ok(f'Operador {operador.nome} desativado.')
+
+    return resposta_erro('Método não permitido.', status=405)
 
 def api_setores(request):
     setores = Setor.objects.all().values()
@@ -300,86 +327,63 @@ def api_maquinas(request):
             'meta': {'setores': setores},
         })
 
-    if request.method == 'POST':
-        try:
-            data = json.loads(request.body)
-        except json.JSONDecodeError:
-            return JsonResponse({'error': 'JSON invalido.'}, status=400)
+    try:
+        data = json.loads(request.body or '{}')
+    except json.JSONDecodeError:
+        return resposta_erro('Dados inválidos.')
+
+    if request.method in ('POST', 'PATCH'):
+        maquina = None
+        if request.method == 'PATCH':
+            if not data.get('id'):
+                return resposta_erro('Máquina não informada.')
+            maquina = get_object_or_404(Maquina, id=data.get('id'))
 
         nome = (data.get('nome') or '').strip()
         setor_id = data.get('setor_id')
         tipo = (data.get('tipo') or '').strip()
 
+        erros = {}
         if not nome:
-            return JsonResponse({'error': 'Nome e obrigatorio.'}, status=400)
-        if not setor_id:
-            return JsonResponse({'error': 'Setor e obrigatorio.'}, status=400)
+            erros['nome'] = 'Informe o nome.'
+        elif len(nome) > 100:
+            erros['nome'] = 'Use no máximo 100 caracteres.'
+        setor = Setor.objects.filter(id=setor_id).first() if str(setor_id or '').isdigit() else None
+        if not setor:
+            erros['setor_id'] = 'Selecione o setor.'
         if tipo not in ('maquina', 'processo'):
-            return JsonResponse({'error': 'Tipo invalido.'}, status=400)
+            erros['tipo'] = 'Selecione o tipo.'
+        if erros:
+            return resposta_erro('Corrija os campos destacados.', erros=erros)
 
-        setor = get_object_or_404(Setor, id=setor_id)
-
+        criando = maquina is None
+        if criando:
+            maquina = Maquina(nome=nome, setor=setor, tipo=tipo)
+        else:
+            maquina.nome, maquina.setor, maquina.tipo = nome, setor, tipo
         try:
-            maquina = Maquina.objects.create(nome=nome, setor=setor, tipo=tipo)
+            with transaction.atomic():
+                maquina.save()
         except IntegrityError:
-            return JsonResponse({'error': 'Ja existe uma maquina com este nome, setor e tipo.'}, status=400)
+            return resposta_erro(
+                'Corrija os campos destacados.',
+                erros={'nome': 'Já existe uma máquina com este nome, setor e tipo.'},
+            )
 
-        return JsonResponse({'success': 'Maquina criada com sucesso.', 'id': maquina.id}, status=201)
-
-    if request.method == 'PATCH':
-        try:
-            data = json.loads(request.body)
-        except json.JSONDecodeError:
-            return JsonResponse({'error': 'JSON invalido.'}, status=400)
-
-        maquina_id = data.get('id')
-        if not maquina_id:
-            return JsonResponse({'error': 'ID nao informado.'}, status=400)
-
-        maquina = get_object_or_404(Maquina, id=maquina_id)
-
-        nome = (data.get('nome') or '').strip()
-        setor_id = data.get('setor_id')
-        tipo = (data.get('tipo') or '').strip()
-
-        if not nome:
-            return JsonResponse({'error': 'Nome e obrigatorio.'}, status=400)
-        if not setor_id:
-            return JsonResponse({'error': 'Setor e obrigatorio.'}, status=400)
-        if tipo not in ('maquina', 'processo'):
-            return JsonResponse({'error': 'Tipo invalido.'}, status=400)
-
-        maquina.nome = nome
-        maquina.setor = get_object_or_404(Setor, id=setor_id)
-        maquina.tipo = tipo
-
-        try:
-            maquina.save()
-        except IntegrityError:
-            return JsonResponse({'error': 'Ja existe uma maquina com este nome, setor e tipo.'}, status=400)
-
-        return JsonResponse({'success': 'Maquina atualizada com sucesso.'})
+        if criando:
+            return resposta_ok(f'Máquina {maquina.nome} criada.', status=201, id=maquina.id)
+        return resposta_ok(f'Máquina {maquina.nome} atualizada.', id=maquina.id)
 
     if request.method == 'PUT':
-        try:
-            data = json.loads(request.body)
-        except json.JSONDecodeError:
-            return JsonResponse({'error': 'JSON invalido.'}, status=400)
-
-        maquina_id = data.get('id')
-        if not maquina_id:
-            return JsonResponse({'error': 'ID nao informado.'}, status=400)
-
-        maquina = get_object_or_404(Maquina, id=maquina_id)
+        if not data.get('id'):
+            return resposta_erro('Máquina não informada.')
+        maquina = get_object_or_404(Maquina, id=data.get('id'))
         maquina.ativo = not maquina.ativo
         maquina.save(update_fields=['ativo'])
+        situacao = 'ativada' if maquina.ativo else 'desativada'
+        return resposta_ok(f'Máquina {maquina.nome} {situacao}.', ativo=maquina.ativo)
 
-        return JsonResponse({
-            'success': f'Maquina {"ativada" if maquina.ativo else "desativada"} com sucesso.',
-            'ativo': maquina.ativo,
-        })
-
-    return JsonResponse({'error': 'Metodo nao permitido.'}, status=405)
+    return resposta_erro('Método não permitido.', status=405)
 
 @login_required
 def cadastro_pecas(request):
@@ -500,9 +504,22 @@ def cadastro_pecas_api(request):
                 'conjunto_display': conjunto_display,
                 'processo_1_id': peca.processo_1_id,
                 'processo_1_nome': peca.processo_1.nome if peca.processo_1 else None,
-                'setor_ids': list(peca.setor.values_list('id', flat=True)),
-                'setor_nomes': list(peca.setor.values_list('nome', flat=True)),
+                # usa o prefetch_related('setor') em vez de 2 consultas por peça
+                'setor_ids': [setor.id for setor in peca.setor.all()],
+                'setor_nomes': [setor.nome for setor in peca.setor.all()],
                 'ativo': peca.ativo,
+            })
+
+        # ?sem_meta=1: a tela já tem as opções dos selects (evita reenviar 300+ conjuntos a cada página)
+        if request.GET.get('sem_meta') == '1':
+            return JsonResponse({
+                'results': pecas,
+                'page': page_obj.number,
+                'page_size': page_obj.paginator.per_page,
+                'total_pages': paginator.num_pages,
+                'total_items': paginator.count,
+                'has_next': page_obj.has_next(),
+                'has_previous': page_obj.has_previous(),
             })
 
         conjuntos = [
@@ -536,125 +553,102 @@ def cadastro_pecas_api(request):
             }
         })
 
-    if request.method == 'POST':
-        try:
-            data = json.loads(request.body)
-        except json.JSONDecodeError:
-            return JsonResponse({'error': 'JSON invalido.'}, status=400)
+    # Respostas de escrita: formato padrão (ok/mensagem/erros) + 'error', que as
+    # telas de planejamento (estamparia/usinagem) ainda leem ao criar peça.
+    def erro(mensagem, status=400, erros=None):
+        return resposta_erro(mensagem, status=status, erros=erros, error=mensagem)
 
-        codigo = (data.get('codigo') or '').strip()
+    if request.method in ('POST', 'PATCH', 'PUT', 'DELETE'):
+        try:
+            data = json.loads(request.body or '{}')
+        except json.JSONDecodeError:
+            return erro('Dados inválidos.')
+
+    if request.method in ('POST', 'PATCH'):
+        peca = None
+        if request.method == 'PATCH':
+            if not data.get('id'):
+                return erro('Peça não informada.')
+            peca = get_object_or_404(Pecas, id=data.get('id'))
+
+        codigo = str(data.get('codigo') or '').strip()
+        erros = {}
         if not codigo:
-            return JsonResponse({'error': 'Codigo e obrigatorio.'}, status=400)
+            erros['codigo'] = 'Informe o código.'
+        elif len(codigo) > 255:
+            erros['codigo'] = 'Use no máximo 255 caracteres.'
+        for campo, limite in (('descricao', 255), ('materia_prima', 100), ('apelido', 255)):
+            if len(str(data.get(campo) or '').strip()) > limite:
+                erros[campo] = f'Use no máximo {limite} caracteres.'
 
+        conjunto = processo_1 = comprimento = None
+        setores = []
         try:
             conjunto = parse_fk(Conjuntos, data.get('conjunto_id'), 'conjunto')
+        except ValueError:
+            erros['conjunto_id'] = 'Conjunto inválido.'
+        try:
             processo_1 = parse_fk(Maquina, data.get('processo_1_id'), 'processo_1')
+        except ValueError:
+            erros['processo_1_id'] = 'Processo inválido.'
+        try:
             comprimento = parse_float(data.get('comprimento'), 'comprimento')
+        except ValueError:
+            erros['comprimento'] = 'Comprimento inválido.'
+        try:
             setores = parse_setores(data.get('setor_ids'))
-        except ValueError as exc:
-            return JsonResponse({'error': str(exc)}, status=400)
+        except ValueError:
+            erros['setor_ids'] = 'Setores inválidos.'
+        if peca is None and not setores and 'setor_ids' not in erros:
+            erros['setor_ids'] = 'Selecione ao menos um setor.'
 
-        if not setores:
-            return JsonResponse({'error': 'Selecione ao menos um setor.'}, status=400)
+        if erros:
+            mensagem = 'Corrija os campos destacados.'
+            if list(erros) == ['setor_ids'] or list(erros) == ['codigo']:
+                mensagem = next(iter(erros.values()))
+            return erro(mensagem, erros=erros)
 
-        try:
-            peca = Pecas.objects.create(
-                codigo=codigo,
-                descricao=(data.get('descricao') or '').strip() or None,
-                materia_prima=(data.get('materia_prima') or '').strip() or None,
-                comprimento=comprimento,
-                apelido=(data.get('apelido') or '').strip() or None,
-                conjunto=conjunto,
-                processo_1=processo_1,
-            )
-            peca.setor.set(setores)
-        except IntegrityError as e:
-            print(e)
-            return JsonResponse({'error': 'Codigo ja cadastrado.'}, status=400)
-
-        return JsonResponse({'success': 'Peca criada com sucesso.', 'id': peca.id}, status=201)
-
-    if request.method == 'PATCH':
-        try:
-            data = json.loads(request.body)
-        except json.JSONDecodeError:
-            return JsonResponse({'error': 'JSON invalido.'}, status=400)
-
-        peca_id = data.get('id')
-        if not peca_id:
-            return JsonResponse({'error': 'ID da peca nao informado.'}, status=400)
-
-        peca = get_object_or_404(Pecas, id=peca_id)
+        criando = peca is None
+        if criando:
+            peca = Pecas(codigo=codigo)
+        peca.codigo = codigo
+        peca.descricao = str(data.get('descricao') or '').strip() or None
+        peca.materia_prima = str(data.get('materia_prima') or '').strip() or None
+        peca.comprimento = comprimento
+        peca.apelido = str(data.get('apelido') or '').strip() or None
+        peca.conjunto = conjunto
+        peca.processo_1 = processo_1
 
         try:
-            conjunto = parse_fk(Conjuntos, data.get('conjunto_id'), 'conjunto')
-            processo_1 = parse_fk(Maquina, data.get('processo_1_id'), 'processo_1')
-            comprimento = parse_float(data.get('comprimento'), 'comprimento')
-            setores = parse_setores(data.get('setor_ids'))
-        except ValueError as exc:
-            return JsonResponse({'error': str(exc)}, status=400)
-
-        fields = {
-            'codigo': (data.get('codigo') or '').strip(),
-            'descricao': (data.get('descricao') or '').strip() or None,
-            'materia_prima': (data.get('materia_prima') or '').strip() or None,
-            'comprimento': comprimento,
-            'apelido': (data.get('apelido') or '').strip() or None,
-            'conjunto': conjunto,
-            'processo_1': processo_1,
-        }
-
-        if not fields['codigo']:
-            return JsonResponse({'error': 'Codigo e obrigatorio.'}, status=400)
-
-        for campo, valor in fields.items():
-            setattr(peca, campo, valor)
-
-        try:
-            peca.save()
-            if setores:
-                peca.setor.set(setores)
+            with transaction.atomic():
+                peca.save()
+                if setores:
+                    peca.setor.set(setores)
         except IntegrityError:
-            return JsonResponse({'error': 'Codigo ja cadastrado.'}, status=400)
+            return erro('Código já cadastrado.', erros={'codigo': 'Já existe uma peça com este código.'})
 
-        return JsonResponse({'success': 'Peca atualizada com sucesso.'})
+        if criando:
+            return resposta_ok(f'Peça {peca.codigo} criada.', status=201, id=peca.id, success='Peça criada.')
+        return resposta_ok(f'Peça {peca.codigo} atualizada.', id=peca.id, success='Peça atualizada.')
 
     if request.method == 'DELETE':
-        try:
-            data = json.loads(request.body)
-        except json.JSONDecodeError:
-            return JsonResponse({'error': 'JSON invalido.'}, status=400)
-
-        peca_id = data.get('id')
-        if not peca_id:
-            return JsonResponse({'error': 'ID da peca nao informado.'}, status=400)
-
-        peca = get_object_or_404(Pecas, id=peca_id)
+        if not data.get('id'):
+            return erro('Peça não informada.')
+        peca = get_object_or_404(Pecas, id=data.get('id'))
+        codigo = peca.codigo
         peca.delete()
-
-        return JsonResponse({'success': 'Peca removida com sucesso.'})
+        return resposta_ok(f'Peça {codigo} removida.', success='Peça removida.')
 
     if request.method == 'PUT':
-        # Toggle ativo/inativo
-        try:
-            data = json.loads(request.body)
-        except json.JSONDecodeError:
-            return JsonResponse({'error': 'JSON invalido.'}, status=400)
-
-        peca_id = data.get('id')
-        if not peca_id:
-            return JsonResponse({'error': 'ID da peca nao informado.'}, status=400)
-
-        peca = get_object_or_404(Pecas, id=peca_id)
+        if not data.get('id'):
+            return erro('Peça não informada.')
+        peca = get_object_or_404(Pecas, id=data.get('id'))
         peca.ativo = not peca.ativo
         peca.save(update_fields=['ativo'])
+        situacao = 'ativada' if peca.ativo else 'desativada'
+        return resposta_ok(f'Peça {peca.codigo} {situacao}.', ativo=peca.ativo, success=f'Peça {situacao}.')
 
-        return JsonResponse({
-            'success': f'Peca {"ativada" if peca.ativo else "desabilitada"} com sucesso.',
-            'ativo': peca.ativo,
-        })
-
-    return JsonResponse({'error': 'Metodo nao permitido.'}, status=405)
+    return erro('Método não permitido.', status=405)
 
 @login_required
 def cadastro_tubos(request):
@@ -682,7 +676,7 @@ def cadastro_tubos_api(request):
             page_number = int(page_number)
             page_size = int(page_size)
         except ValueError:
-            return JsonResponse({'error': 'Parametros de paginacao invalidos.'}, status=400)
+            return resposta_erro('Parâmetros de paginação inválidos.')
 
         queryset = Mp.objects.filter(setor=setor_serra).order_by('codigo')
 
@@ -723,95 +717,68 @@ def cadastro_tubos_api(request):
             'has_previous': page_obj.has_previous(),
         })
 
-    if request.method == 'POST':
-        try:
-            data = json.loads(request.body)
-        except json.JSONDecodeError:
-            return JsonResponse({'error': 'JSON invalido.'}, status=400)
+    try:
+        data = json.loads(request.body or '{}')
+    except json.JSONDecodeError:
+        return resposta_erro('Dados inválidos.')
 
-        codigo = (data.get('codigo') or '').strip()
+    if request.method in ('POST', 'PATCH'):
+        tubo = None
+        if request.method == 'PATCH':
+            if not data.get('id'):
+                return resposta_erro('Tubo não informado.')
+            tubo = get_object_or_404(Mp, id=data.get('id'), setor=setor_serra)
+
+        codigo = str(data.get('codigo') or '').strip()
+        descricao = str(data.get('descricao') or '').strip()
+        erros = {}
         if not codigo:
-            return JsonResponse({'error': 'Codigo e obrigatorio.'}, status=400)
+            erros['codigo'] = 'Informe o código.'
+        elif len(codigo) > 100:
+            erros['codigo'] = 'Use no máximo 100 caracteres.'
+        else:
+            repetido = Mp.objects.filter(setor=setor_serra, codigo__iexact=codigo)
+            if tubo is not None:
+                repetido = repetido.exclude(id=tubo.id)
+            if repetido.exists():
+                erros['codigo'] = 'Já existe um tubo com este código.'
+        if len(descricao) > 255:
+            erros['descricao'] = 'Use no máximo 255 caracteres.'
+        if erros:
+            return resposta_erro('Corrija os campos destacados.', erros=erros)
 
-        if Mp.objects.filter(setor=setor_serra, codigo=codigo).exists():
-            return JsonResponse({'error': 'Ja existe um tubo cadastrado com esse codigo.'}, status=400)
-
-        tubo = Mp.objects.create(
-            codigo=codigo,
-            descricao=(data.get('descricao') or '').strip() or codigo,
-            setor=setor_serra,
-        )
-
-        return JsonResponse({'success': 'Tubo criado com sucesso.', 'id': tubo.id}, status=201)
-
-    if request.method == 'PATCH':
-        try:
-            data = json.loads(request.body)
-        except json.JSONDecodeError:
-            return JsonResponse({'error': 'JSON invalido.'}, status=400)
-
-        tubo_id = data.get('id')
-        if not tubo_id:
-            return JsonResponse({'error': 'ID do tubo nao informado.'}, status=400)
-
-        tubo = get_object_or_404(Mp, id=tubo_id, setor=setor_serra)
-
-        codigo = (data.get('codigo') or '').strip()
-        if not codigo:
-            return JsonResponse({'error': 'Codigo e obrigatorio.'}, status=400)
-
-        if Mp.objects.filter(setor=setor_serra, codigo=codigo).exclude(id=tubo.id).exists():
-            return JsonResponse({'error': 'Ja existe um tubo cadastrado com esse codigo.'}, status=400)
+        if tubo is None:
+            tubo = Mp.objects.create(codigo=codigo, descricao=descricao or codigo, setor=setor_serra)
+            return resposta_ok(f'Tubo {tubo.codigo} criado.', status=201, id=tubo.id)
 
         tubo.codigo = codigo
-        tubo.descricao = (data.get('descricao') or '').strip() or codigo
+        tubo.descricao = descricao or codigo
         tubo.save(update_fields=['codigo', 'descricao'])
+        return resposta_ok(f'Tubo {tubo.codigo} atualizado.', id=tubo.id)
 
-        return JsonResponse({'success': 'Tubo atualizado com sucesso.'})
+    if request.method in ('PUT', 'DELETE'):
+        if not data.get('id'):
+            return resposta_erro('Tubo não informado.')
+        tubo = get_object_or_404(Mp, id=data.get('id'), setor=setor_serra)
 
-    if request.method == 'PUT':
-        # Toggle ativo/inativo
-        try:
-            data = json.loads(request.body)
-        except json.JSONDecodeError:
-            return JsonResponse({'error': 'JSON invalido.'}, status=400)
-
-        tubo_id = data.get('id')
-        if not tubo_id:
-            return JsonResponse({'error': 'ID do tubo nao informado.'}, status=400)
-
-        tubo = get_object_or_404(Mp, id=tubo_id, setor=setor_serra)
-        tubo.ativo = not tubo.ativo
-        tubo.save(update_fields=['ativo'])
-
-        return JsonResponse({
-            'success': f'Tubo {"ativado" if tubo.ativo else "desabilitado"} com sucesso.',
-            'ativo': tubo.ativo,
-        })
-
-    if request.method == 'DELETE':
-        try:
-            data = json.loads(request.body)
-        except json.JSONDecodeError:
-            return JsonResponse({'error': 'JSON invalido.'}, status=400)
-
-        tubo_id = data.get('id')
-        if not tubo_id:
-            return JsonResponse({'error': 'ID do tubo nao informado.'}, status=400)
-
-        tubo = get_object_or_404(Mp, id=tubo_id, setor=setor_serra)
+        if request.method == 'PUT':
+            tubo.ativo = not tubo.ativo
+            tubo.save(update_fields=['ativo'])
+            situacao = 'ativado' if tubo.ativo else 'desativado'
+            return resposta_ok(f'Tubo {tubo.codigo} {situacao}.', ativo=tubo.ativo)
 
         qtd_ordens = PropriedadesOrdem.objects.filter(mp_codigo=tubo).count()
-        if qtd_ordens > 0:
-            return JsonResponse({
-                'error': f'Nao e possivel excluir: existe(m) {qtd_ordens} ordem(ns) vinculada(s) a este tubo.'
-            }, status=400)
-
+        if qtd_ordens:
+            return resposta_erro(
+                f'O tubo {tubo.codigo} já foi usado em {qtd_ordens} ordem(ns) e não pode ser excluído. '
+                'Desative o tubo para tirá-lo de uso.',
+                status=409,
+            )
+        codigo = tubo.codigo
         tubo.delete()
+        return resposta_ok(f'Tubo {codigo} excluído.')
 
-        return JsonResponse({'success': 'Tubo removido com sucesso.'})
-
-    return JsonResponse({'error': 'Metodo nao permitido.'}, status=405)
+    return resposta_erro('Método não permitido.', status=405)
 
 @login_required
 def cadastro_conjuntos(request):
@@ -871,6 +838,12 @@ def cadastro_conjuntos_api(request):
         search_param = request.GET.get('search')
         carreta_param = request.GET.get('carreta')
 
+        ativo_param = (request.GET.get('ativo') or 'all').lower()
+        if ativo_param == 'true':
+            queryset = queryset.filter(ativo=True)
+        elif ativo_param == 'false':
+            queryset = queryset.filter(ativo=False)
+
         if search_param:
             queryset = queryset.filter(
                 Q(codigo__icontains=search_param) |
@@ -890,7 +863,8 @@ def cadastro_conjuntos_api(request):
 
         conjuntos = []
         for conjunto in page_obj.object_list:
-            carretas = list(conjunto.carreta.all().order_by('codigo'))
+            # usa o prefetch_related('carreta'); ordenar no banco faria 1 consulta por conjunto
+            carretas = sorted(conjunto.carreta.all(), key=lambda carreta: carreta.codigo)
             conjuntos.append({
                 'id': conjunto.id,
                 'codigo': conjunto.codigo,
@@ -902,6 +876,17 @@ def cadastro_conjuntos_api(request):
                     f"{carreta.codigo} - {carreta.descricao}" if carreta.descricao else carreta.codigo
                     for carreta in carretas
                 ],
+            })
+
+        if request.GET.get('sem_meta') == '1':
+            return JsonResponse({
+                'results': conjuntos,
+                'page': page_obj.number,
+                'page_size': page_obj.paginator.per_page,
+                'total_pages': paginator.num_pages,
+                'total_items': paginator.count,
+                'has_next': page_obj.has_next(),
+                'has_previous': page_obj.has_previous(),
             })
 
         carretas_meta = [
@@ -925,110 +910,85 @@ def cadastro_conjuntos_api(request):
             }
         })
 
-    if request.method == 'POST':
+    if request.method in ('POST', 'PATCH', 'PUT', 'DELETE'):
         try:
-            data = json.loads(request.body)
+            data = json.loads(request.body or '{}')
         except json.JSONDecodeError:
-            return JsonResponse({'error': 'JSON invalido.'}, status=400)
+            return resposta_erro('Dados inválidos.')
 
-        codigo = (data.get('codigo') or '').strip()
+    if request.method in ('POST', 'PATCH'):
+        conjunto = None
+        if request.method == 'PATCH':
+            if not data.get('id'):
+                return resposta_erro('Conjunto não informado.')
+            conjunto = get_object_or_404(Conjuntos, id=data.get('id'))
+
+        codigo = str(data.get('codigo') or '').strip()
+        descricao = str(data.get('descricao') or '').strip()
+        erros = {}
         if not codigo:
-            return JsonResponse({'error': 'Codigo e obrigatorio.'}, status=400)
-
+            erros['codigo'] = 'Informe o código.'
+        elif len(codigo) > 255:
+            erros['codigo'] = 'Use no máximo 255 caracteres.'
+        if len(descricao) > 200:
+            erros['descricao'] = 'Use no máximo 200 caracteres.'
+        quantidade = None
         try:
             quantidade = parse_int(data.get('quantidade'), 'quantidade')
-            carretas = parse_carretas(data.get('carreta_ids'))
-        except ValueError as exc:
-            return JsonResponse({'error': str(exc)}, status=400)
+            if quantidade is None:
+                erros['quantidade'] = 'Informe a quantidade.'
+            elif quantidade < 0:
+                erros['quantidade'] = 'A quantidade não pode ser negativa.'
+        except ValueError:
+            erros['quantidade'] = 'Quantidade inválida.'
+        # carretas só mudam quando vierem no pedido (a tela não edita carretas:
+        # antes, salvar a linha apagava todos os vínculos do conjunto)
+        mudar_carretas = 'carreta_ids' in data
+        carretas = []
+        if mudar_carretas:
+            try:
+                carretas = parse_carretas(data.get('carreta_ids'))
+            except ValueError:
+                erros['carreta_ids'] = 'Carretas inválidas.'
+        if erros:
+            return resposta_erro('Corrija os campos destacados.', erros=erros)
 
-        if quantidade is None:
-            return JsonResponse({'error': 'Quantidade e obrigatoria.'}, status=400)
-
-        try:
-            conjunto = Conjuntos.objects.create(
-                codigo=codigo,
-                descricao=(data.get('descricao') or '').strip() or None,
-                quantidade=quantidade,
-            )
-            if carretas:
-                conjunto.carreta.set(carretas)
-        except IntegrityError:
-            return JsonResponse({'error': 'Nao foi possivel criar o conjunto.'}, status=400)
-
-        return JsonResponse({'success': 'Conjunto criado com sucesso.', 'id': conjunto.id}, status=201)
-
-    if request.method == 'PATCH':
-        try:
-            data = json.loads(request.body)
-        except json.JSONDecodeError:
-            return JsonResponse({'error': 'JSON invalido.'}, status=400)
-
-        conjunto_id = data.get('id')
-        if not conjunto_id:
-            return JsonResponse({'error': 'ID do conjunto nao informado.'}, status=400)
-
-        conjunto = get_object_or_404(Conjuntos, id=conjunto_id)
-
-        try:
-            quantidade = parse_int(data.get('quantidade'), 'quantidade')
-            carretas = parse_carretas(data.get('carreta_ids'))
-        except ValueError as exc:
-            return JsonResponse({'error': str(exc)}, status=400)
-
-        codigo = (data.get('codigo') or '').strip()
-        if not codigo:
-            return JsonResponse({'error': 'Codigo e obrigatorio.'}, status=400)
-
-        if quantidade is None:
-            return JsonResponse({'error': 'Quantidade e obrigatoria.'}, status=400)
-
+        criando = conjunto is None
+        if criando:
+            conjunto = Conjuntos(codigo=codigo, quantidade=quantidade)
         conjunto.codigo = codigo
-        conjunto.descricao = (data.get('descricao') or '').strip() or None
+        conjunto.descricao = descricao or None
         conjunto.quantidade = quantidade
-
         try:
-            conjunto.save()
-            conjunto.carreta.set(carretas)
+            with transaction.atomic():
+                conjunto.save()
+                if mudar_carretas:
+                    conjunto.carreta.set(carretas)
         except IntegrityError:
-            return JsonResponse({'error': 'Nao foi possivel salvar o conjunto.'}, status=400)
+            return resposta_erro('Não foi possível salvar o conjunto.')
 
-        return JsonResponse({'success': 'Conjunto atualizado com sucesso.'})
+        if criando:
+            return resposta_ok(f'Conjunto {conjunto.codigo} criado.', status=201, id=conjunto.id)
+        return resposta_ok(f'Conjunto {conjunto.codigo} atualizado.', id=conjunto.id)
 
     if request.method == 'PUT':
-        try:
-            data = json.loads(request.body)
-        except json.JSONDecodeError:
-            return JsonResponse({'error': 'JSON invalido.'}, status=400)
-
-        conjunto_id = data.get('id')
-        if not conjunto_id:
-            return JsonResponse({'error': 'ID do conjunto nao informado.'}, status=400)
-
-        conjunto = get_object_or_404(Conjuntos, id=conjunto_id)
+        if not data.get('id'):
+            return resposta_erro('Conjunto não informado.')
+        conjunto = get_object_or_404(Conjuntos, id=data.get('id'))
         conjunto.ativo = not conjunto.ativo
         conjunto.save(update_fields=['ativo'])
-
-        return JsonResponse({
-            'success': f'Conjunto {"ativado" if conjunto.ativo else "inativado"} com sucesso.',
-            'ativo': conjunto.ativo,
-        })
+        situacao = 'ativado' if conjunto.ativo else 'inativado'
+        return resposta_ok(f'Conjunto {conjunto.codigo} {situacao}.', ativo=conjunto.ativo)
 
     if request.method == 'DELETE':
-        try:
-            data = json.loads(request.body)
-        except json.JSONDecodeError:
-            return JsonResponse({'error': 'JSON invalido.'}, status=400)
-
-        conjunto_id = data.get('id')
-        if not conjunto_id:
-            return JsonResponse({'error': 'ID do conjunto nao informado.'}, status=400)
-
-        conjunto = get_object_or_404(Conjuntos, id=conjunto_id)
+        if not data.get('id'):
+            return resposta_erro('Conjunto não informado.')
+        conjunto = get_object_or_404(Conjuntos, id=data.get('id'))
+        codigo = conjunto.codigo
         conjunto.delete()
+        return resposta_ok(f'Conjunto {codigo} removido.')
 
-        return JsonResponse({'success': 'Conjunto removido com sucesso.'})
-
-    return JsonResponse({'error': 'Metodo nao permitido.'}, status=405)
+    return resposta_erro('Método não permitido.', status=405)
 
 
 def _clean_produto(value):
@@ -1042,86 +1002,83 @@ def _clean_produto(value):
 
 @login_required
 def cadastro_itens_explodidos(request):
+    """
+    Lista de produtos explodidos. Filtro/paginação devolvem só a lista (parcial) quando a
+    requisição vem por fetch; cadastrar, importar CSV e excluir respondem JSON.
+    """
+    fetch = requisicao_fetch(request)
+
+    def falha(mensagem, status=400, erros=None):
+        if fetch:
+            return resposta_erro(mensagem, status=status, erros=erros)
+        messages.error(request, mensagem)
+        return redirect('cadastro:cadastro_itens_explodidos')
+
+    def sucesso(mensagem, status=200, tipo='success', **dados):
+        if fetch:
+            return resposta_ok(mensagem, status=status, **dados)
+        getattr(messages, tipo)(request, mensagem)
+        return redirect('cadastro:cadastro_itens_explodidos')
+
     if request.method == 'POST':
         action = request.POST.get('action')
 
         if action == 'add_single':
             produto = _clean_produto(request.POST.get('produto'))
             if not produto:
-                messages.error(request, 'Informe o produto para cadastrar.')
-                return redirect('cadastro:cadastro_itens_explodidos')
-
+                return falha('Corrija os campos destacados.', erros={'produto': 'Informe o produto.'})
+            if len(produto) > 255:
+                return falha('Corrija os campos destacados.', erros={'produto': 'Use no máximo 255 caracteres.'})
             obj, created = ItensExplodidos.objects.get_or_create(produto=produto)
-            if created:
-                messages.success(request, f'Produto "{obj.produto}" cadastrado com sucesso.')
-            else:
-                messages.warning(request, f'Produto "{obj.produto}" ja esta cadastrado.')
-            return redirect('cadastro:cadastro_itens_explodidos')
+            if not created:
+                return falha('Corrija os campos destacados.', erros={'produto': f'O produto {obj.produto} já está cadastrado.'})
+            return sucesso(f'Produto {obj.produto} cadastrado.', status=201, id=obj.id)
 
         if action == 'upload_csv':
             file = request.FILES.get('file')
             if not file:
-                messages.error(request, 'Selecione um arquivo CSV para importar.')
-                return redirect('cadastro:cadastro_itens_explodidos')
-
+                return falha('Selecione o arquivo CSV.', erros={'file': 'Selecione o arquivo CSV.'})
             if not file.name.lower().endswith('.csv'):
-                messages.error(request, 'Arquivo invalido. Envie um arquivo .csv.')
-                return redirect('cadastro:cadastro_itens_explodidos')
+                return falha('Envie um arquivo .csv.', erros={'file': 'Envie um arquivo .csv.'})
 
             raw_bytes = file.read()
-
             try:
                 decoded = raw_bytes.decode('utf-8-sig')
             except UnicodeDecodeError:
-                try:
-                    decoded = raw_bytes.decode('latin-1')
-                except UnicodeDecodeError:
-                    messages.error(request, 'Nao foi possivel ler o arquivo CSV (encoding invalido).')
-                    return redirect('cadastro:cadastro_itens_explodidos')
+                decoded = raw_bytes.decode('latin-1')
 
-            rows = csv.reader(decoded.splitlines())
             produtos = set()
-
-            for row in rows:
+            for row in csv.reader(decoded.splitlines()):
                 if not row:
                     continue
                 produto = _clean_produto(row[0])
-                if not produto:
-                    continue
-                if produto.lower() == 'produto':
+                if not produto or produto.lower() == 'produto' or len(produto) > 255:
                     continue
                 produtos.add(produto)
 
             if not produtos:
-                messages.warning(request, 'Nenhum produto valido encontrado no CSV.')
-                return redirect('cadastro:cadastro_itens_explodidos')
+                return falha('Nenhum produto válido encontrado no arquivo.', erros={'file': 'Nenhum produto válido encontrado no arquivo.'})
 
             existentes = set(
                 ItensExplodidos.objects.filter(produto__in=produtos).values_list('produto', flat=True)
             )
             novos = [ItensExplodidos(produto=produto) for produto in produtos if produto not in existentes]
             ItensExplodidos.objects.bulk_create(novos, ignore_conflicts=True)
-
-            messages.success(
-                request,
-                f'Importacao concluida. Novos: {len(novos)} | Ja existentes: {len(existentes)}.'
+            return sucesso(
+                f'Importação concluída: {len(novos)} novo(s), {len(existentes)} já cadastrado(s).',
+                novos=len(novos), existentes=len(existentes),
             )
-            return redirect('cadastro:cadastro_itens_explodidos')
 
         if action == 'delete':
             item_id = request.POST.get('id')
             if not item_id:
-                messages.error(request, 'ID do item nao informado para exclusao.')
-                return redirect('cadastro:cadastro_itens_explodidos')
-
+                return falha('Item não informado.')
             item = get_object_or_404(ItensExplodidos, id=item_id)
             produto = item.produto
             item.delete()
-            messages.success(request, f'Produto "{produto}" removido com sucesso.')
-            return redirect('cadastro:cadastro_itens_explodidos')
+            return sucesso(f'Produto {produto} excluído.')
 
-        messages.error(request, 'Acao invalida.')
-        return redirect('cadastro:cadastro_itens_explodidos')
+        return falha('Ação inválida.')
 
     search = (request.GET.get('search') or '').strip()
     queryset = ItensExplodidos.objects.all().order_by('produto')
@@ -1129,18 +1086,17 @@ def cadastro_itens_explodidos(request):
         queryset = queryset.filter(produto__icontains=search)
 
     paginator = Paginator(queryset, 50)
-    page_number = request.GET.get('page', 1)
-    page_obj = paginator.get_page(page_number)
+    page_obj = paginator.get_page(request.GET.get('page', 1))
 
-    return render(
-        request,
-        'cadastro_itens_explodidos.html',
-        {
-            'page_obj': page_obj,
-            'search': search,
-            'total_items': paginator.count,
-        }
-    )
+    context = {
+        'page_obj': page_obj,
+        'search': search,
+        'total_items': paginator.count,
+        'query_string': urlencode({'search': search}) if search else '',
+    }
+    if fetch:
+        return render(request, 'cadastro/_itens_explodidos_lista.html', context)
+    return render(request, 'cadastro_itens_explodidos.html', context)
 
 
 @login_required
@@ -1184,11 +1140,11 @@ def chapas_corte_api(request):
         if minima and maxima and minima == maxima:
             return minima
         if minima and maxima:
-            return f'{minima} ate {maxima}'
+            return f'{minima} até {maxima}'
         if minima:
             return f'{minima}+'
         if maxima:
-            return f'ate {maxima}'
+            return f'até {maxima}'
         return ''
 
     def get_tipos_chapa(obj):
@@ -1282,42 +1238,66 @@ def chapas_corte_api(request):
             'has_previous': page_obj.has_previous(),
         })
 
-    if request.method in ('POST', 'PATCH'):
+    if request.method in ('POST', 'PATCH', 'PUT'):
         try:
-            data = json.loads(request.body)
+            data = json.loads(request.body or '{}')
         except json.JSONDecodeError:
-            return JsonResponse({'error': 'JSON invalido.'}, status=400)
+            return resposta_erro('Dados inválidos.')
 
-        como_aparece = (data.get('como_aparece_planilha') or '').strip()
-        codigo = (data.get('codigo') or '').strip() or None
+    if request.method in ('POST', 'PATCH'):
+        item = None
+        if request.method == 'PATCH':
+            if not data.get('id'):
+                return resposta_erro('Chapa não informada.')
+            item = get_object_or_404(EspessuraChapa, id=data.get('id'))
+
+        como_aparece = str(data.get('como_aparece_planilha') or '').strip()
+        codigo = str(data.get('codigo') or '').strip() or None
         tipos_chapa = data.get('tipos_chapa')
 
+        erros = {}
         if not como_aparece:
-            return JsonResponse({'error': 'Como aparece na planilha e obrigatorio.'}, status=400)
+            erros['como_aparece_planilha'] = 'Informe como a chapa aparece na planilha.'
+        elif len(como_aparece) > 80:
+            erros['como_aparece_planilha'] = 'Use no máximo 80 caracteres.'
+        if codigo and len(codigo) > 20:
+            erros['codigo'] = 'Use no máximo 20 caracteres.'
 
+        espessura = largura = largura_maxima = None
+        if data.get('espessura') in (None, ''):
+            erros['espessura'] = 'Informe a espessura.'
+        else:
+            try:
+                espessura = parse_decimal(data.get('espessura'))
+            except ValueError:
+                erros['espessura'] = 'Espessura inválida.'
         try:
-            espessura = parse_decimal(data.get('espessura'))
             largura = parse_decimal_optional(data.get('largura'), 'Largura minima')
+        except ValueError:
+            erros['largura'] = 'Largura mínima inválida.'
+        try:
             largura_maxima = parse_decimal_optional(data.get('largura_maxima'), 'Largura maxima')
-        except ValueError as exc:
-            return JsonResponse({'error': str(exc)}, status=400)
-
+        except ValueError:
+            erros['largura_maxima'] = 'Largura máxima inválida.'
         if largura is not None and largura_maxima is not None and largura_maxima < largura:
-            return JsonResponse({'error': 'Largura maxima deve ser maior ou igual a largura minima.'}, status=400)
+            erros['largura_maxima'] = 'A largura máxima deve ser maior ou igual à mínima.'
 
         tipos_validos = {choice[0] for choice in EspessuraChapa.TIPO_CHAPA_CHOICES}
         if tipos_chapa in (None, ''):
             tipos_chapa = []
         elif isinstance(tipos_chapa, str):
-            tipos_chapa = [tipos_chapa] if tipos_chapa else []
-        elif not isinstance(tipos_chapa, list):
-            return JsonResponse({'error': 'Tipos de chapa invalidos.'}, status=400)
-
+            tipos_chapa = [tipos_chapa]
+        if not isinstance(tipos_chapa, list):
+            erros['tipos_chapa'] = 'Tipos de chapa inválidos.'
+            tipos_chapa = []
         tipos_chapa = [str(tipo).strip() for tipo in tipos_chapa if str(tipo).strip()]
         if any(tipo not in tipos_validos for tipo in tipos_chapa):
-            return JsonResponse({'error': 'Tipo de chapa invalido.'}, status=400)
+            erros['tipos_chapa'] = 'Tipo de chapa inválido.'
+
+        if erros:
+            return resposta_erro('Corrija os campos destacados.', erros=erros)
+
         tipo_chapa = tipos_chapa[0] if tipos_chapa else None
-        item_id = data.get('id') if request.method == 'PATCH' else None
 
         conflito = buscar_conflito_intervalo_largura(
             como_aparece,
@@ -1325,37 +1305,20 @@ def chapas_corte_api(request):
             largura,
             largura_maxima,
             tipos_chapa,
-            item_id=item_id,
+            item_id=item.id if item else None,
         )
         if conflito:
             intervalo = format_intervalo_largura(conflito.largura, conflito.largura_maxima) or 'sem limite'
-            return JsonResponse({
-                'error': (
-                    'Ja existe uma chapa ativa com esta espessura, tipo e intervalo de largura '
-                    f'sobreposto: {conflito.como_aparece_planilha} | codigo {conflito.codigo or "-"} | largura {intervalo}.'
-                )
-            }, status=400)
+            aviso = 'Faixa de largura sobreposta a outra chapa ativa.'
+            return resposta_erro(
+                'Já existe uma chapa ativa com esta espessura, tipo e faixa de largura sobreposta: '
+                f'{conflito.como_aparece_planilha} | código {conflito.codigo or "-"} | largura {intervalo}.',
+                erros={'largura': aviso, 'largura_maxima': aviso},
+            )
 
-        if request.method == 'POST':
-            try:
-                item = EspessuraChapa.objects.create(
-                    como_aparece_planilha=como_aparece,
-                    espessura=espessura,
-                    codigo=codigo,
-                    largura=largura,
-                    largura_maxima=largura_maxima,
-                    tipo_chapa=tipo_chapa,
-                    tipos_chapa=tipos_chapa,
-                )
-            except IntegrityError:
-                return JsonResponse({'error': 'Nao foi possivel criar a chapa de corte.'}, status=400)
-
-            return JsonResponse({'success': 'Chapa de corte criada com sucesso.', 'id': item.id}, status=201)
-
-        if not item_id:
-            return JsonResponse({'error': 'ID nao informado.'}, status=400)
-
-        item = get_object_or_404(EspessuraChapa, id=item_id)
+        criando = item is None
+        if criando:
+            item = EspessuraChapa(como_aparece_planilha=como_aparece)
         item.como_aparece_planilha = como_aparece
         item.espessura = espessura
         item.codigo = codigo
@@ -1365,37 +1328,35 @@ def chapas_corte_api(request):
         item.tipos_chapa = tipos_chapa
 
         try:
-            item.save()
+            with transaction.atomic():
+                item.save()
         except IntegrityError:
-            return JsonResponse({'error': 'Nao foi possivel atualizar a chapa de corte.'}, status=400)
+            return resposta_erro('Não foi possível salvar a chapa de corte.')
 
-        return JsonResponse({'success': 'Chapa de corte atualizada com sucesso.'})
+        if criando:
+            return resposta_ok(f'Chapa {item.como_aparece_planilha} criada.', status=201, id=item.id)
+        return resposta_ok(f'Chapa {item.como_aparece_planilha} atualizada.', id=item.id)
 
     if request.method == 'PUT':
-        try:
-            data = json.loads(request.body)
-        except json.JSONDecodeError:
-            return JsonResponse({'error': 'JSON invalido.'}, status=400)
-
-        item_id = data.get('id')
-        if not item_id:
-            return JsonResponse({'error': 'ID nao informado.'}, status=400)
-
-        item = get_object_or_404(EspessuraChapa, id=item_id)
+        if not data.get('id'):
+            return resposta_erro('Chapa não informada.')
+        item = get_object_or_404(EspessuraChapa, id=data.get('id'))
         item.ativo = not item.ativo
         item.save(update_fields=['ativo'])
+        situacao = 'ativada' if item.ativo else 'inativada'
+        return resposta_ok(f'Chapa {item.como_aparece_planilha} {situacao}.', ativo=item.ativo)
 
-        return JsonResponse({
-            'success': f'Chapa de corte {"ativada" if item.ativo else "inativada"} com sucesso.',
-            'ativo': item.ativo,
-        })
-
-    return JsonResponse({'error': 'Metodo nao permitido.'}, status=405)
+    return resposta_erro('Método não permitido.', status=405)
 
 
 @csrf_exempt
 @login_required
 def cadastro_carretas_explodidas_api(request):
+    """
+    GET: lista paginada (busca por código/descrição da peça, filtro por carreta).
+         ?carreta_exata=1 filtra pela carreta exata; ?sem_meta=1 não devolve a lista de carretas.
+    POST: cria registro. PATCH: atualiza registro. DELETE: remove registro.
+    """
 
     CAMPOS_TEXTO = [
         'grupo1', 'grupo2', 'codigo_peca', 'descricao_peca',
@@ -1404,13 +1365,11 @@ def cadastro_carretas_explodidas_api(request):
     ]
 
     if request.method == 'GET':
-        page_number = request.GET.get('page', 1)
-        page_size = request.GET.get('page_size', 50)
         try:
-            page_number = int(page_number)
-            page_size = int(page_size)
+            page_number = int(request.GET.get('page', 1))
+            page_size = int(request.GET.get('page_size', 50))
         except ValueError:
-            return JsonResponse({'error': 'Parametros de paginacao invalidos.'}, status=400)
+            return resposta_erro('Parâmetros de paginação inválidos.')
 
         queryset = CarretasExplodidas.objects.all().order_by('id')
 
@@ -1423,7 +1382,10 @@ def cadastro_carretas_explodidas_api(request):
                 Q(descricao_peca__icontains=search)
             )
         if carreta_filtro:
-            queryset = queryset.filter(carreta__icontains=carreta_filtro)
+            if request.GET.get('carreta_exata') == '1':
+                queryset = queryset.filter(carreta=carreta_filtro)
+            else:
+                queryset = queryset.filter(carreta__icontains=carreta_filtro)
 
         paginator = Paginator(queryset, page_size)
         page_obj = paginator.get_page(page_number)
@@ -1433,16 +1395,7 @@ def cadastro_carretas_explodidas_api(request):
             for obj in page_obj.object_list
         ]
 
-        carretas_lista = (
-            CarretasExplodidas.objects
-            .exclude(carreta__isnull=True)
-            .exclude(carreta='')
-            .values_list('carreta', flat=True)
-            .distinct()
-            .order_by('carreta')
-        )
-
-        return JsonResponse({
+        resposta = {
             'results': results,
             'page': page_obj.number,
             'page_size': page_obj.paginator.per_page,
@@ -1450,51 +1403,58 @@ def cadastro_carretas_explodidas_api(request):
             'total_items': paginator.count,
             'has_next': page_obj.has_next(),
             'has_previous': page_obj.has_previous(),
-            'meta': {
-                'carretas': list(carretas_lista),
-            },
-        })
+        }
+        if request.GET.get('sem_meta') != '1':
+            carretas_lista = (
+                CarretasExplodidas.objects
+                .exclude(carreta__isnull=True)
+                .exclude(carreta='')
+                .values_list('carreta', flat=True)
+                .distinct()
+                .order_by('carreta')
+            )
+            resposta['meta'] = {'carretas': list(carretas_lista)}
+        return JsonResponse(resposta)
 
-    if request.method == 'POST':
-        try:
-            data = json.loads(request.body)
-        except json.JSONDecodeError:
-            return JsonResponse({'error': 'JSON invalido.'}, status=400)
+    try:
+        data = json.loads(request.body or '{}')
+    except json.JSONDecodeError:
+        return resposta_erro('Dados inválidos.')
 
+    if request.method in ('POST', 'PATCH'):
         obj = CarretasExplodidas()
+        if request.method == 'PATCH':
+            if not data.get('id'):
+                return resposta_erro('Registro não informado.')
+            obj = get_object_or_404(CarretasExplodidas, id=data.get('id'))
+
+        valores = {campo: str(data.get(campo) or '').strip() for campo in CAMPOS_TEXTO}
+        erros = {}
+        if not valores['codigo_peca']:
+            erros['codigo_peca'] = 'Informe o código da peça.'
+        if not valores['carreta']:
+            erros['carreta'] = 'Informe a carreta.'
         for campo in CAMPOS_TEXTO:
-            setattr(obj, campo, (data.get(campo) or '').strip() or None)
-        obj.save()
-        return JsonResponse({'success': 'Registro criado com sucesso.', 'id': obj.id}, status=201)
+            limite = CarretasExplodidas._meta.get_field(campo).max_length
+            if campo not in erros and len(valores[campo]) > limite:
+                erros[campo] = f'Use no máximo {limite} caracteres.'
+        if erros:
+            return resposta_erro('Corrija os campos destacados.', erros=erros)
 
-    if request.method == 'PATCH':
-        try:
-            data = json.loads(request.body)
-        except json.JSONDecodeError:
-            return JsonResponse({'error': 'JSON invalido.'}, status=400)
-
-        obj_id = data.get('id')
-        if not obj_id:
-            return JsonResponse({'error': 'ID nao informado.'}, status=400)
-
-        obj = get_object_or_404(CarretasExplodidas, id=obj_id)
+        criando = obj.pk is None
         for campo in CAMPOS_TEXTO:
-            setattr(obj, campo, (data.get(campo) or '').strip() or None)
+            setattr(obj, campo, valores[campo] or None)
         obj.save()
-        return JsonResponse({'success': 'Registro atualizado com sucesso.'})
+        if criando:
+            return resposta_ok(f'Peça {obj.codigo_peca} adicionada à carreta {obj.carreta}.', status=201, id=obj.id)
+        return resposta_ok(f'Peça {obj.codigo_peca} da carreta {obj.carreta} atualizada.', id=obj.id)
 
     if request.method == 'DELETE':
-        try:
-            data = json.loads(request.body)
-        except json.JSONDecodeError:
-            return JsonResponse({'error': 'JSON invalido.'}, status=400)
-
-        obj_id = data.get('id')
-        if not obj_id:
-            return JsonResponse({'error': 'ID nao informado.'}, status=400)
-
-        obj = get_object_or_404(CarretasExplodidas, id=obj_id)
+        if not data.get('id'):
+            return resposta_erro('Registro não informado.')
+        obj = get_object_or_404(CarretasExplodidas, id=data.get('id'))
+        descricao = f'Peça {obj.codigo_peca or "-"} removida da carreta {obj.carreta or "-"}.'
         obj.delete()
-        return JsonResponse({'success': 'Registro removido com sucesso.'})
+        return resposta_ok(descricao)
 
-    return JsonResponse({'error': 'Metodo nao permitido.'}, status=405)
+    return resposta_erro('Método não permitido.', status=405)

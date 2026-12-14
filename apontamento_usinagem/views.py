@@ -12,7 +12,7 @@ from django.views.decorators.http import require_GET
 from django.views.decorators.http import require_POST
 from django.utils.timezone import now,localtime, localdate
 from django.utils.dateparse import parse_date
-from django.db.models import Q,Prefetch,Count,OuterRef, Subquery, Exists, Value, IntegerField
+from django.db.models import Q,Prefetch,Count,OuterRef, Subquery, Exists, Value, IntegerField, Case, When
 from django.db.models.functions import Coalesce
 from django.contrib.auth.decorators import login_required
 from django.views.decorators.csrf import csrf_exempt
@@ -21,7 +21,6 @@ from .models import Ordem,PecasOrdem
 from core.models import OrdemProcesso, MaquinaParada, Profile
 from cadastro.models import MotivoInterrupcao, Pecas, Operador, Maquina, MotivoMaquinaParada, MotivoExclusao, Setor
 from inspecao.models import Inspecao
-from inspecao.views.serra_usinagem import contexto_inspecao_operador, inspecoes_pendentes_operador
 from .utils import criar_ordem_usinagem
 
 import pandas as pd
@@ -252,9 +251,7 @@ def planejamento(request):
                                                                       'motivos_exclusao': motivos_exclusao,
                                                                       'processos': processos,
                                                                       'setor_usinagem_id': setor_usinagem.id if setor_usinagem else '',
-                                                                      'pode_planejar': tem_subacesso(request.user, SUBACESSO_PLANEJAR),
-                                                                      # Inspeção obrigatória ao finalizar (modal de inspeção no apontamento)
-                                                                      **contexto_inspecao_operador(request, 'usinagem')})
+                                                                      'pode_planejar': tem_subacesso(request.user, SUBACESSO_PLANEJAR)})
 
 def processos(request):
 
@@ -319,7 +316,13 @@ def get_ordens_criadas(request):
         peca_descricao=Subquery(primeira_peca.values('peca__descricao')),
         peca_quantidade=Subquery(primeira_peca.values('qtd_planejada')),
         peca_quantidade_boa=Subquery(primeira_peca.values('qtd_boa')),
-        prioridade_ordenacao=Coalesce('ordem_prioridade', Value(999999), output_field=IntegerField()),
+        prioridade_ordenacao=Case(
+            # finalizada não está mais na fila: a prioridade que sobrou não pode empurrar
+            # as finalizadas recentes para o fim da lista
+            When(status_atual='finalizada', then=Value(999999)),
+            default=Coalesce('ordem_prioridade', Value(999999)),
+            output_field=IntegerField(),
+        ),
     ).order_by('status_prioridade', 'prioridade_ordenacao', '-data_criacao')#.exclude(status_atual='finalizada')
 
     if filtro_ordem:
@@ -506,6 +509,7 @@ def atualizar_status_ordem(request):
 
                 # Obtém a ordem
                 ordem = Ordem.objects.get(pk=ordem_id)
+                status_anterior = ordem.status_atual
 
                 # Trava: não inicia uma ordem nova se a mesma peça está numa
                 # ordem interrompida; a tela pergunta se reinicia aquela.
@@ -546,8 +550,7 @@ def atualizar_status_ordem(request):
 
                 # Atualiza o status da ordem para o novo status
                 ordem.status_atual = status
-                inspecao_lote_final = None
-
+                
                 if status == 'iniciada':
 
                     # Pode ser que a ordem tenha sido reestarada, então não precisao atualizar a máquina
@@ -561,9 +564,20 @@ def atualizar_status_ordem(request):
 
                     # Inspeção já no início (como na estamparia): o inspetor acompanha
                     # em tempo real. Fica na peça base da ordem até a finalização.
+                    # Uma por processo: vindo de "próximo processo" (ex.: torno ->
+                    # furadeira) abre outra; reinício após interrupção reaproveita.
                     peca_inicial = PecasOrdem.objects.filter(ordem=ordem).order_by('id').first()
-                    if peca_inicial and not Inspecao.objects.filter(pecas_ordem_usinagem=peca_inicial).exists():
-                        Inspecao.objects.create(pecas_ordem_usinagem=peca_inicial)
+                    if peca_inicial:
+                        inspecao_atual = (
+                            Inspecao.objects.filter(pecas_ordem_usinagem__ordem=ordem)
+                            .order_by('-id').first()
+                        )
+                        if inspecao_atual is None or status_anterior == 'agua_prox_proc':
+                            Inspecao.objects.create(pecas_ordem_usinagem=peca_inicial, maquina=ordem.maquina)
+                        elif inspecao_atual.maquina_id is None:
+                            # aberta antes de a inspeção guardar a máquina
+                            inspecao_atual.maquina = ordem.maquina
+                            inspecao_atual.save(update_fields=['maquina'])
 
                 elif status == 'finalizada':
                     operador_final = int(body.get('operador_final'))
@@ -588,15 +602,21 @@ def atualizar_status_ordem(request):
 
                     peca.save()
 
-                    # A inspeção aberta no início passa para o lote produzido (com o que o
-                    # inspetor já mediu); sem ela, cria como antes.
-                    inspecao_inicial = Inspecao.objects.filter(pecas_ordem_usinagem=peca).first()
+                    # A inspeção aberta no início do processo atual (a mais recente da
+                    # peça base) passa para o lote produzido, com o que o inspetor já
+                    # mediu; as de processos anteriores ficam onde estão. Sem ela, cria.
+                    inspecao_inicial = (
+                        Inspecao.objects.filter(pecas_ordem_usinagem=peca).order_by('-id').first()
+                    )
                     if inspecao_inicial:
                         inspecao_inicial.pecas_ordem_usinagem = peca_obj
-                        inspecao_inicial.save(update_fields=['pecas_ordem_usinagem'])
-                        inspecao_lote_final = inspecao_inicial
+                        campos = ['pecas_ordem_usinagem']
+                        if inspecao_inicial.maquina_id is None:
+                            inspecao_inicial.maquina = ordem.maquina
+                            campos.append('maquina')
+                        inspecao_inicial.save(update_fields=campos)
                     else:
-                        inspecao_lote_final = Inspecao.objects.create(pecas_ordem_usinagem=peca_obj)
+                        Inspecao.objects.create(pecas_ordem_usinagem=peca_obj, maquina=ordem.maquina)
 
                     # Envio silencioso ao ERP após confirmar a transação de finalização.
                     transaction.on_commit(
@@ -649,9 +669,6 @@ def atualizar_status_ordem(request):
                     'status': novo_processo.status,
                     'data_inicio': novo_processo.data_inicio,
                 }
-                if status == 'finalizada':
-                    # Inspeção que o operador faz logo após finalizar (obrigatória)
-                    resposta['inspecoes'] = inspecoes_pendentes_operador([inspecao_lote_final])
 
                 return JsonResponse(resposta)
 

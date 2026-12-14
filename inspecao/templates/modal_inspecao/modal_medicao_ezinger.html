@@ -37,11 +37,16 @@
                             <label class="form-label" for="medicao_pressao_bicos">Pressão dos Bicos (bar/kgf) <span class="text-danger">*</span></label>
                             <input class="form-control" type="number" step="0.01" inputmode="decimal" name="pressao_bicos" id="medicao_pressao_bicos" placeholder="Ex: 1.28" required>
                         </div>
-                        <div class="col-sm-6">
+                        <div class="col-sm-6 d-none" id="medicao_grupo_temperatura">
                             <label class="form-label" for="medicao_temperatura">Temperatura (°C) <span class="text-danger">*</span></label>
-                            <input class="form-control" type="number" step="0.01" inputmode="decimal" name="temperatura" id="medicao_temperatura" placeholder="Ex: 64.5" required>
+                            <input class="form-control" type="number" step="0.01" inputmode="decimal" name="temperatura" id="medicao_temperatura" placeholder="Ex: 64.5" disabled>
+                        </div>
+                        <div class="col-sm-6 d-none" id="medicao_grupo_ph">
+                            <label class="form-label" for="medicao_ph">pH <span class="text-danger">*</span></label>
+                            <input class="form-control" type="number" step="0.01" min="0" max="14" inputmode="decimal" name="ph" id="medicao_ph" placeholder="Ex: 7.2" disabled>
                         </div>
                     </div>
+                    <p class="text-muted small mt-3 mb-0">A temperatura é medida só no desengraxante. Nos outros tanques, mede-se a pressão e o pH.</p>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>

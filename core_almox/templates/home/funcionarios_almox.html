@@ -1,105 +1,30 @@
 {% extends 'base.html' %}
 
 {% block content %}
-<div class="container-fluid px-4 mt-4">
-    <div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-3 mb-4">
-        <div>
-            <h2 class="mb-1">Solicitantes do Almoxarifado</h2>
-            <p class="text-muted mb-0">Gerencie quem pode solicitar requisições e transferências no módulo de almoxarifado.</p>
-        </div>
-        <div class="d-flex flex-wrap gap-2">
-            <span class="badge text-bg-light">{{ total_funcionarios }} cadastro{{ total_funcionarios|pluralize }}</span>
-            <span class="badge text-bg-success">{{ total_ativos }} ativo{{ total_ativos|pluralize }}</span>
-            <span class="badge text-bg-secondary">{{ total_inativos }} inativo{{ total_inativos|pluralize }}</span>
-        </div>
+<div class="container-fluid px-4 mt-4 ui-pagina">
+    <h2 class="ui-titulo mb-3">Solicitantes do Almoxarifado</h2>
+
+    <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3 ui-toolbar">
+        <form id="solicitantesFiltros" class="d-flex flex-wrap align-items-center gap-2" role="search" onsubmit="return false;">
+            <select name="status" class="form-select" aria-label="Filtro de status">
+                <option value="" {% if not status %}selected{% endif %}>Todos os solicitantes</option>
+                <option value="ativos" {% if status == 'ativos' %}selected{% endif %}>Apenas ativos</option>
+                <option value="inativos" {% if status == 'inativos' %}selected{% endif %}>Apenas inativos</option>
+            </select>
+            <div class="ui-busca">
+                <i class="bi bi-search"></i>
+                <input type="search" name="search" class="form-control" placeholder="Buscar nome ou matrícula" value="{{ search }}" aria-label="Buscar por nome ou matrícula" autocomplete="off">
+            </div>
+            <button type="button" class="ui-btn ui-btn-claro {% if not search and not status %}d-none{% endif %}" data-solicitantes-limpar>Limpar</button>
+        </form>
+
+        <button type="button" class="ui-btn ui-btn-primario" data-solicitante-novo>
+            <i class="bi bi-plus-lg"></i> Novo solicitante
+        </button>
     </div>
 
-    <div class="card shadow-sm border-0">
-        <div class="card-body">
-            <div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-3 mb-3">
-                <h3 class="h5 mb-0">Solicitantes cadastrados</h3>
-
-                <div class="d-flex flex-column flex-sm-row gap-2">
-                    <form method="get" class="d-flex gap-2">
-                        <input
-                            type="text"
-                            name="search_nome"
-                            class="form-control"
-                            placeholder="Buscar por nome..."
-                            value="{{ search_nome }}"
-                            style="min-width: 260px;"
-                        >
-                        <button type="submit" class="btn btn-outline-secondary">Buscar</button>
-                        {% if search_nome %}
-                            <a href="{% url 'gerenciar_funcionarios_almox' %}" class="btn btn-outline-light border">Limpar</a>
-                        {% endif %}
-                    </form>
-
-                    <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#modalSolicitanteAlmox">
-                        Novo solicitante
-                    </button>
-                </div>
-            </div>
-
-            <div class="table-responsive">
-                <table class="table table-sm align-middle mb-0">
-                    <thead>
-                        <tr>
-                            <th>Matrícula</th>
-                            <th>Nome</th>
-                            <th>Centros de custo</th>
-                            <th>Status</th>
-                            <th class="text-end">Ações</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% for funcionario in funcionarios %}
-                            <tr>
-                                <td class="fw-semibold">{{ funcionario.matricula }}</td>
-                                <td>{{ funcionario.nome }}</td>
-                                <td>
-                                    {% for cc in funcionario.cc.all %}
-                                        <span class="badge text-bg-light border">{{ cc.nome }}</span>
-                                    {% empty %}
-                                        <span class="text-muted">Sem centro de custo</span>
-                                    {% endfor %}
-                                </td>
-                                <td>
-                                    {% if funcionario.ativo %}
-                                        <span class="badge text-bg-success">Ativo</span>
-                                    {% else %}
-                                        <span class="badge text-bg-secondary">Inativo</span>
-                                    {% endif %}
-                                </td>
-                                <td class="text-end">
-                                    <div class="d-inline-flex gap-2">
-                                        <a href="{% url 'gerenciar_funcionarios_almox' %}?editar={{ funcionario.id }}{% if search_nome %}&search_nome={{ search_nome|urlencode }}{% endif %}" class="btn btn-outline-primary btn-sm">Editar</a>
-                                        <form method="post" onsubmit="return confirm('{% if funcionario.ativo %}Desativar{% else %}Ativar{% endif %} o solicitante {{ funcionario.nome }}?');">
-                                            {% csrf_token %}
-                                            <input type="hidden" name="acao" value="alternar_status">
-                                            <input type="hidden" name="funcionario_id" value="{{ funcionario.id }}">
-                                            <button type="submit" class="btn {% if funcionario.ativo %}btn-outline-danger{% else %}btn-outline-success{% endif %} btn-sm">
-                                                {% if funcionario.ativo %}
-                                                    Desativar
-                                                {% else %}
-                                                    Ativar
-                                                {% endif %}
-                                            </button>
-                                        </form>
-                                    </div>
-                                </td>
-                            </tr>
-                        {% empty %}
-                            <tr>
-                                <td colspan="5" class="text-center text-muted py-4">
-                                    Nenhum solicitante encontrado.
-                                </td>
-                            </tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
-            </div>
-        </div>
+    <div id="solicitantesLista" data-url="{% url 'gerenciar_funcionarios_almox' %}">
+        {% include 'home/_funcionarios_almox_lista.html' %}
     </div>
 </div>
 
@@ -107,110 +32,198 @@
     <div class="modal-dialog modal-lg modal-dialog-scrollable">
         <div class="modal-content">
             <div class="modal-header">
-                <h3 class="modal-title h5 mb-0" id="modalSolicitanteAlmoxLabel">
-                    {% if funcionario_edicao %}
-                        Editar solicitante
-                    {% else %}
-                        Novo solicitante
-                    {% endif %}
-                </h3>
+                <h3 class="modal-title fs-6 fw-bold mb-0" id="modalSolicitanteAlmoxLabel">Novo solicitante</h3>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
             </div>
             <div class="modal-body">
-                <form method="post" id="formSolicitanteAlmox" novalidate>
+                <form id="formSolicitanteAlmox" novalidate>
                     {% csrf_token %}
-                    {% if funcionario_edicao %}
-                        <input type="hidden" name="funcionario_id" value="{{ funcionario_edicao.id }}">
-                    {% endif %}
+                    <input type="hidden" name="funcionario_id" id="solicitanteId" value="">
 
                     <div class="row g-3">
                         <div class="col-md-4">
-                            <label class="form-label" for="{{ form.matricula.id_for_label }}">{{ form.matricula.label }}</label>
-                            {{ form.matricula }}
-                            {% for error in form.matricula.errors %}
-                                <div class="text-danger small mt-1">{{ error }}</div>
-                            {% endfor %}
+                            <label for="solicitanteMatricula" class="form-label small fw-semibold">Matrícula <span class="ui-obrigatorio">*</span></label>
+                            <input type="text" class="form-control form-control-sm" id="solicitanteMatricula" name="matricula" maxlength="6" placeholder="Ex.: 123456" required data-ui-mensagem="Informe a matrícula.">
                         </div>
-
                         <div class="col-md-8">
-                            <label class="form-label" for="{{ form.nome.id_for_label }}">{{ form.nome.label }}</label>
-                            {{ form.nome }}
-                            {% for error in form.nome.errors %}
-                                <div class="text-danger small mt-1">{{ error }}</div>
-                            {% endfor %}
+                            <label for="solicitanteNome" class="form-label small fw-semibold">Nome <span class="ui-obrigatorio">*</span></label>
+                            <input type="text" class="form-control form-control-sm" id="solicitanteNome" name="nome" maxlength="100" placeholder="Nome do solicitante" required data-ui-mensagem="Informe o nome.">
                         </div>
 
                         <div class="col-12">
-                            <label class="form-label d-block">{{ form.cc.label }}</label>
-                            <div class="border rounded p-3" style="max-height: 240px; overflow-y: auto;">
-                                {% for checkbox in form.cc %}
-                                    <div class="form-check mb-2">
-                                        {{ checkbox.tag }}
-                                        <label class="form-check-label" for="{{ checkbox.id_for_label }}">
-                                            {{ checkbox.choice_label }}
-                                        </label>
-                                    </div>
-                                {% endfor %}
+                            <label class="form-label small fw-semibold">Centros de custo <span class="ui-obrigatorio">*</span></label>
+                            <div class="ui-grupo p-3" style="max-height: 240px; overflow-y: auto;" data-ui-obrigatorio="cc" data-ui-mensagem="Selecione ao menos um centro de custo.">
+                                <div class="row g-2">
+                                    {% for cc in centros_custo %}
+                                        <div class="col-md-6">
+                                            <div class="form-check">
+                                                <input class="form-check-input" type="checkbox" name="cc" value="{{ cc.id }}" id="ccSolicitante{{ cc.id }}">
+                                                <label class="form-check-label" for="ccSolicitante{{ cc.id }}">{{ cc.nome }}</label>
+                                            </div>
+                                        </div>
+                                    {% empty %}
+                                        <div class="col-12 ui-cinza">Nenhum centro de custo cadastrado.</div>
+                                    {% endfor %}
+                                </div>
                             </div>
-                            {% for error in form.cc.errors %}
-                                <div class="text-danger small mt-1">{{ error }}</div>
-                            {% endfor %}
                         </div>
 
                         <div class="col-12">
                             <div class="form-check form-switch">
-                                {{ form.ativo }}
-                                <label class="form-check-label" for="{{ form.ativo.id_for_label }}">{{ form.ativo.label }}</label>
+                                <input class="form-check-input" type="checkbox" role="switch" id="solicitanteAtivo" name="ativo" checked>
+                                <label class="form-check-label" for="solicitanteAtivo">Solicitante ativo</label>
                             </div>
                         </div>
                     </div>
-
-                    {% for error in form.non_field_errors %}
-                        <div class="alert alert-danger py-2 mt-3 mb-0">{{ error }}</div>
-                    {% endfor %}
                 </form>
             </div>
             <div class="modal-footer">
-                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
-                <button type="submit" form="formSolicitanteAlmox" class="btn btn-primary">
-                    {% if funcionario_edicao %}
-                        Salvar alterações
-                    {% else %}
-                        Cadastrar solicitante
-                    {% endif %}
-                </button>
+                <button type="button" class="ui-btn ui-btn-claro" data-bs-dismiss="modal">Cancelar</button>
+                <button type="submit" form="formSolicitanteAlmox" class="ui-btn ui-btn-primario" id="btnSalvarSolicitanteAlmox">Cadastrar solicitante</button>
             </div>
         </div>
     </div>
 </div>
-{% endblock %}
 
-{% block scripts %}
-{{ block.super }}
 <script>
-    document.addEventListener("DOMContentLoaded", function () {
-        const modalElement = document.getElementById("modalSolicitanteAlmox");
-        if (!modalElement) return;
+document.addEventListener('DOMContentLoaded', function () {
+    var lista = document.getElementById('solicitantesLista');
+    var URL_LISTA = lista.dataset.url;
+    var filtros = document.getElementById('solicitantesFiltros');
+    var campoBusca = filtros.querySelector('[name="search"]');
+    var campoStatus = filtros.querySelector('[name="status"]');
+    var btnLimpar = filtros.querySelector('[data-solicitantes-limpar]');
 
-        const limparParametroEdicaoDaUrl = function () {
-            const url = new URL(window.location.href);
-            const tinhaEditar = url.searchParams.has("editar");
-            if (!tinhaEditar) return;
+    var modalEl = document.getElementById('modalSolicitanteAlmox');
+    var modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+    var form = document.getElementById('formSolicitanteAlmox');
+    var titulo = document.getElementById('modalSolicitanteAlmoxLabel');
+    var idInput = document.getElementById('solicitanteId');
+    var matricula = document.getElementById('solicitanteMatricula');
+    var nome = document.getElementById('solicitanteNome');
+    var ativo = document.getElementById('solicitanteAtivo');
+    var btnSalvar = document.getElementById('btnSalvarSolicitanteAlmox');
 
-            url.searchParams.delete("editar");
-            const proximaUrl = `${url.pathname}${url.searchParams.toString() ? `?${url.searchParams.toString()}` : ""}${url.hash}`;
-            window.history.replaceState({}, "", proximaUrl);
-        };
+    var paginaAtual = new URLSearchParams(location.search).get('page') || '';
 
-        modalElement.addEventListener("hidden.bs.modal", function () {
-            limparParametroEdicaoDaUrl();
+    // ---------------- lista: filtros, busca e paginação sem recarregar ----------------
+    function urlLista(pagina) {
+        var p = new URLSearchParams();
+        var busca = campoBusca.value.trim();
+        if (busca) p.set('search', busca);
+        if (campoStatus.value) p.set('status', campoStatus.value);
+        if (pagina && pagina !== '1') p.set('page', pagina);
+        var qs = p.toString();
+        return URL_LISTA + (qs ? '?' + qs : '');
+    }
+
+    function recarregarLista(pagina) {
+        paginaAtual = pagina || '';
+        btnLimpar.classList.toggle('d-none', !campoBusca.value.trim() && !campoStatus.value);
+        return UI.carregarParcial(lista, urlLista(paginaAtual));
+    }
+
+    var buscar = UI.debounce(function () {
+        if (campoBusca.value.trim().length === 1) return; // espera ao menos 2 caracteres (ou vazio para limpar)
+        recarregarLista('');
+    }, 300);
+    campoBusca.addEventListener('input', buscar);
+    campoStatus.addEventListener('change', function () { recarregarLista(''); });
+
+    function limparFiltros() {
+        campoBusca.value = '';
+        campoStatus.value = '';
+        recarregarLista('');
+    }
+    btnLimpar.addEventListener('click', limparFiltros);
+
+    // ---------------- modal de cadastrar / editar ----------------
+    function marcarCentros(ids) {
+        form.querySelectorAll('input[name="cc"]').forEach(function (chk) {
+            chk.checked = ids.indexOf(chk.value) !== -1;
         });
+    }
 
-        const deveAbrirModal = {% if funcionario_edicao or form.errors %}true{% else %}false{% endif %};
-        if (!deveAbrirModal) return;
-
-        const modal = new bootstrap.Modal(modalElement);
+    function abrirModal(d) {
+        form.reset();
+        UI.limparErros(form);
+        var editando = !!d;
+        idInput.value = editando ? d.id : '';
+        matricula.value = editando ? d.matricula : '';
+        nome.value = editando ? d.nome : '';
+        ativo.checked = editando ? d.ativo === '1' : true;
+        marcarCentros(editando && d.cc ? d.cc.split(',') : []);
+        titulo.textContent = editando ? 'Editar solicitante ' + d.nome : 'Novo solicitante';
+        btnSalvar.textContent = editando ? 'Salvar alterações' : 'Cadastrar solicitante';
         modal.show();
+    }
+    modalEl.addEventListener('shown.bs.modal', function () { matricula.focus(); });
+
+    document.querySelector('[data-solicitante-novo]').addEventListener('click', function () { abrirModal(null); });
+
+    // tabela é trocada a cada filtro: tudo por delegação
+    lista.addEventListener('click', function (ev) {
+        var link = ev.target.closest('.ui-paginacao-item[href]');
+        if (link) {
+            ev.preventDefault();
+            if (link.classList.contains('desabilitada')) return;
+            var pagina = new URL(link.href, location.href).searchParams.get('page') || '';
+            recarregarLista(pagina).then(function () { lista.scrollIntoView({ block: 'start', behavior: 'smooth' }); });
+            return;
+        }
+        if (ev.target.closest('[data-solicitantes-limpar]')) { limparFiltros(); return; }
+        var editar = ev.target.closest('[data-solicitante-editar]');
+        if (editar) { abrirModal(editar.dataset); return; }
+        var alternar = ev.target.closest('[data-solicitante-alternar]');
+        if (alternar) alternarAtivo(alternar.dataset);
     });
+
+    form.addEventListener('submit', async function (ev) {
+        ev.preventDefault();
+        if (Object.keys(UI.validarObrigatorios(form)).length) {
+            UI.toast('Preencha os campos destacados.', 'erro');
+            return;
+        }
+        var criando = !idInput.value;
+        try {
+            var r = await UI.enviar(URL_LISTA, new FormData(form), { botao: btnSalvar });
+            modal.hide();
+            UI.toast(r.mensagem || 'Solicitante salvo.');
+            if (criando) {
+                // mostra o solicitante recém-cadastrado
+                campoBusca.value = r.item ? r.item.matricula : matricula.value.trim();
+                campoStatus.value = '';
+                recarregarLista('');
+            } else {
+                recarregarLista(paginaAtual);
+            }
+        } catch (e) {
+            if (e.erros && Object.keys(e.erros).length) UI.marcarErros(form, e.erros);
+            UI.toast(e.message, 'erro');
+        }
+    });
+
+    async function alternarAtivo(d) {
+        var desativar = d.ativo === '1';
+        var ok = await UI.confirmar({
+            titulo: (desativar ? 'Desativar' : 'Ativar') + ' o solicitante?',
+            texto: d.nome + (desativar ? ' deixa de poder fazer solicitações no almoxarifado.' : ' volta a poder fazer solicitações no almoxarifado.'),
+            botao: desativar ? 'Desativar' : 'Ativar',
+            perigo: desativar,
+        });
+        if (!ok) return;
+        var corpo = new FormData();
+        corpo.append('acao', 'alternar_status');
+        corpo.append('funcionario_id', d.solicitanteAlternar);
+        corpo.append('csrfmiddlewaretoken', UI.csrf());
+        try {
+            var r = await UI.enviar(URL_LISTA, corpo);
+            UI.toast(r.mensagem || 'Solicitante atualizado.');
+            recarregarLista(paginaAtual);
+        } catch (e) {
+            UI.toast(e.message, 'erro');
+        }
+    }
+});
 </script>
 {% endblock %}

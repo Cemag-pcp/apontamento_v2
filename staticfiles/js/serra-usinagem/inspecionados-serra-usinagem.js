@@ -164,7 +164,7 @@ function buscarItensInspecionados(pagina) {
             <div class="col-md-4 mb-4">
                 <div class="card p-3" style="min-height: 300px; display: flex; flex-direction: column; justify-content: space-between">
                     <h5> <a href="https://drive.google.com/drive/u/0/search?q=${pegarCodigoPeca(item.peca)}" target="_blank" rel="noopener noreferrer">${item.peca}</a></h5>
-                    <p>Inspeção #${item.id}</p>
+                    <p>Inspeção #${item.id} ${badgeProcessoSerraUsinagem(item.tipo_inspecao)}</p>
                     <p>
                         <strong>📅 Data da última inspeção:</strong> ${item.data}<br>
                         <strong>📍 Máquina:</strong> ${item.maquina}<br>

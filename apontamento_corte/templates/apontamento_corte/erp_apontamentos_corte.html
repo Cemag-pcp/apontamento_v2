@@ -92,7 +92,7 @@
                     <select class="form-select" id="filtroApontado" name="apontado">
                         <option value="nao" selected>Nao</option>
                         <option value="sim">Sim</option>
-                        <option value="aguardando">Aguardando confirmação no ERP</option>
+                        <option value="aguardando">Aguardando confirmação no ERP (apontamento ou transferência)</option>
                     </select>
                 </div>
                 <div class="col-md-2">
@@ -180,6 +180,7 @@
      data-apontar-url-template="/corte/api/erp/apontamentos/0/apontar/"
      data-apontar-bloco-url="/corte/api/erp/apontamentos/apontar-bloco/"
      data-resolver-url-template="{% url 'corte:api_erp_resolver_aguardando_corte' 0 %}"
+     data-resolver-transferencia-url-template="{% url 'corte:api_erp_resolver_transferencia_corte' 0 %}"
      data-csrf-token="{{ csrf_token }}">
 </div>
 

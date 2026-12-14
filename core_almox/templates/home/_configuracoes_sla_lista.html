@@ -1,0 +1,74 @@
+{# Tabela das regras de SLA. Devolvida sozinha depois de salvar/excluir (UI.carregarParcial). #}
+<div class="ui-card">
+    <div class="table-responsive">
+        <table class="table ui-tabela">
+            <thead>
+                <tr>
+                    <th>Prioridade</th>
+                    <th>Flag</th>
+                    <th class="ui-num">Tempo limite</th>
+                    <th>Status</th>
+                    <th style="width: 48px;"><span class="visually-hidden">Ações</span></th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for regra in regras_sla %}
+                    <tr>
+                        <td class="ui-destaque">{{ regra.prioridade }}</td>
+                        <td>
+                            <div class="d-flex align-items-center gap-2">
+                                <span class="badge" style="background-color: {{ regra.cor }}; color: #fff;">{{ regra.prioridade }}</span>
+                                <span class="ui-cinza">{{ regra.cor }}</span>
+                            </div>
+                        </td>
+                        <td class="ui-num">{{ regra.minutos_limite }} minuto{{ regra.minutos_limite|pluralize }}</td>
+                        <td>
+                            {% if regra.ativo %}
+                                <span class="ui-pill ui-pill-verde">Ativa</span>
+                            {% else %}
+                                <span class="ui-pill ui-pill-cinza">Inativa</span>
+                            {% endif %}
+                        </td>
+                        <td class="text-end">
+                            <div class="dropdown">
+                                <button type="button" class="ui-acoes" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false" aria-label="Ações da regra {{ regra.prioridade }}">
+                                    <i class="bi bi-three-dots"></i>
+                                </button>
+                                <ul class="dropdown-menu dropdown-menu-end ui-menu">
+                                    <li>
+                                        <button
+                                            type="button"
+                                            class="dropdown-item"
+                                            data-regra-editar
+                                            data-id="{{ regra.id }}"
+                                            data-prioridade="{{ regra.prioridade }}"
+                                            data-minutos="{{ regra.minutos_limite }}"
+                                            data-cor="{{ regra.cor }}"
+                                            data-ativo="{{ regra.ativo|yesno:'1,0' }}"
+                                        >
+                                            <i class="bi bi-pencil"></i> Editar
+                                        </button>
+                                    </li>
+                                    <li><hr class="dropdown-divider"></li>
+                                    <li>
+                                        <button type="button" class="dropdown-item text-danger" data-regra-excluir="{{ regra.id }}" data-prioridade="{{ regra.prioridade }}">
+                                            <i class="bi bi-trash"></i> Excluir
+                                        </button>
+                                    </li>
+                                </ul>
+                            </div>
+                        </td>
+                    </tr>
+                {% empty %}
+                    <tr>
+                        <td colspan="5" class="ui-vazio">Nenhuma regra de SLA cadastrada.</td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="mt-3 mb-5 ui-rodape">
+    Resultados: {{ regras_sla|length }}
+</div>

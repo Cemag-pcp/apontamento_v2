@@ -3,40 +3,137 @@
 {% load static %}
 
 {% block title %}
-<title>Configurações</title>
+<title>Notificação WhatsApp</title>
 {% endblock %}
 
 {% block content %}
-<div class="container-fluid px-4 mt-4">
-    <div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-3 mb-4">
-        <div>
-            <h2 class="mb-1">Configurações</h2>
-            <p class="text-muted mb-0">Configurações de notificações automáticas do sistema.</p>
-        </div>
-    </div>
+<div class="container-fluid px-4 mt-4 ui-pagina" id="notificacoes-app" data-api-url="{% url 'cadastro:api_destinatarios_notificacao' %}" data-add-url="{% url 'cadastro:add_destinatario_notificacao' %}">
+    <h2 class="ui-titulo mb-3">Notificação WhatsApp</h2>
 
-    <div class="row g-4">
-        {% for valor, rotulo in tipos_notificacao %}
-        <div class="col-md-4 col-lg-3">
-            <button type="button" class="card shadow-sm border-0 w-100 text-start p-3 h-100 btn-abrir-destinatarios"
-                data-tipo="{{ valor }}" data-rotulo="{{ rotulo }}">
-                <div class="d-flex align-items-center gap-3">
-                    <i class="bi bi-whatsapp fs-2 text-success"></i>
-                    <div>
-                        <div class="fw-semibold">Destinatários - {{ rotulo }}</div>
-                        <div class="text-muted small">Quem recebe a notificação de "{{ rotulo }}"</div>
-                    </div>
-                </div>
-            </button>
+    {# Tabela principal: uma linha por tipo de notificação; clicar abre os destinatários dela #}
+    <div id="notificacoesLista">
+        <div class="ui-card">
+            <div class="table-responsive">
+                <table class="table ui-tabela">
+                    <thead>
+                        <tr>
+                            <th>Notificação</th>
+                            <th class="ui-num">Destinatários ativos</th>
+                            <th class="ui-num">Inativos</th>
+                            <th style="width: 48px;"><span class="visually-hidden">Ações</span></th>
+                        </tr>
+                    </thead>
+                    <tbody id="tabelaTiposNotificacao">
+                        {% for valor, rotulo in tipos_notificacao %}
+                        <tr class="ui-linha-clicavel" data-tipo="{{ valor }}" data-rotulo="{{ rotulo }}" role="button" tabindex="0" aria-label="Ver destinatários de {{ rotulo }}">
+                            <td class="ui-destaque"><i class="bi bi-whatsapp text-success me-2"></i>{{ rotulo }}</td>
+                            <td class="ui-num" data-contagem-ativos>-</td>
+                            <td class="ui-num" data-contagem-inativos>-</td>
+                            <td class="text-end"><i class="bi bi-chevron-right ui-cinza"></i></td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
         </div>
-        {% endfor %}
     </div>
 </div>
 
-{% include 'configuracoes/destinatario_notificacao_modals.html' %}
+{# Destinatários de uma notificação: lista e formulário na mesma janela (troca de painel, sem janela sobre janela) #}
+<div class="modal fade" id="modalDestinatariosNotificacao" tabindex="-1" aria-labelledby="modalDestinatariosNotificacaoLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3 class="modal-title fs-6 fw-bold mb-0" id="modalDestinatariosNotificacaoLabel">Destinatários</h3>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+
+            {# painel 1: lista #}
+            <div data-painel="lista">
+                <div class="modal-body">
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                        <div class="d-flex flex-wrap align-items-center gap-2">
+                            <select id="f-status" class="form-select form-select-sm w-auto" aria-label="Filtro de status">
+                                <option value="">Todos os destinatários</option>
+                                <option value="ativos">Apenas ativos</option>
+                                <option value="inativos">Apenas inativos</option>
+                            </select>
+                            <div class="ui-busca">
+                                <i class="bi bi-search"></i>
+                                <input id="f-search" type="search" class="form-control form-control-sm" placeholder="Buscar nome ou telefone" aria-label="Buscar por nome ou telefone" autocomplete="off">
+                            </div>
+                        </div>
+                        <button type="button" class="ui-btn ui-btn-primario" id="btn-novo-destinatario">
+                            <i class="bi bi-plus-lg"></i> Novo destinatário
+                        </button>
+                    </div>
+                    <div class="ui-card">
+                        <div class="table-responsive">
+                            <table class="table ui-tabela mb-0">
+                                <thead>
+                                    <tr>
+                                        <th>Nome</th>
+                                        <th>Telefone</th>
+                                        <th>Status</th>
+                                        <th style="width: 48px;"><span class="visually-hidden">Ações</span></th>
+                                    </tr>
+                                </thead>
+                                <tbody id="tabelaDestinatariosNotificacao">
+                                    <tr><td colspan="4" class="ui-vazio">Carregando destinatários...</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    <div class="ui-rodape mt-2" id="notificacoes-resumo">Resultados: 0</div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="ui-btn ui-btn-claro" data-bs-dismiss="modal">Fechar</button>
+                </div>
+            </div>
+
+            {# painel 2: cadastrar / editar #}
+            <div data-painel="form" class="d-none">
+                <div class="modal-body">
+                    <form id="formDestinatarioNotificacao" novalidate>
+                        {% csrf_token %}
+                        <input type="hidden" id="destinatarioNotificacaoId" value="">
+                        <div class="row g-3">
+                            <div class="col-12">
+                                <label for="destinatarioNotificacaoTipo" class="form-label small fw-semibold">Notificação <span class="ui-obrigatorio">*</span></label>
+                                <select id="destinatarioNotificacaoTipo" name="tipo_notificacao" class="form-select form-select-sm" required data-ui-mensagem="Selecione o tipo de notificação.">
+                                    {% for valor, rotulo in tipos_notificacao %}
+                                        <option value="{{ valor }}">{{ rotulo }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                            <div class="col-md-6 col-12">
+                                <label for="destinatarioNotificacaoNome" class="form-label small fw-semibold">Nome <span class="ui-obrigatorio">*</span></label>
+                                <input id="destinatarioNotificacaoNome" name="nome" type="text" class="form-control form-control-sm" maxlength="100" placeholder="Ex.: PCP Montagem" required data-ui-mensagem="Informe o nome.">
+                            </div>
+                            <div class="col-md-6 col-12">
+                                <label for="destinatarioNotificacaoTelefone" class="form-label small fw-semibold">Telefone <span class="ui-obrigatorio">*</span></label>
+                                <input id="destinatarioNotificacaoTelefone" name="telefone" type="text" inputmode="numeric" class="form-control form-control-sm" maxlength="20" placeholder="5585999012483" required data-ui-mensagem="Informe o telefone.">
+                                <div class="form-text">DDI + DDD + número, só números (ex.: 5585999012483).</div>
+                            </div>
+                            <div class="col-12">
+                                <div class="form-check form-switch">
+                                    <input class="form-check-input" type="checkbox" name="ativo" id="destinatarioNotificacaoAtivo" checked>
+                                    <label class="form-check-label" for="destinatarioNotificacaoAtivo">Ativo (recebe a notificação)</label>
+                                </div>
+                            </div>
+                        </div>
+                    </form>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="ui-btn ui-btn-claro" data-voltar-lista><i class="bi bi-arrow-left"></i> Voltar</button>
+                    <button type="submit" class="ui-btn ui-btn-primario" form="formDestinatarioNotificacao" id="btnSalvarDestinatario">Cadastrar destinatário</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
 {% endblock %}
 
 {% block scripts %}
-<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 <script src="{% static 'js/configuracoes.js' %}"></script>
 {% endblock %}

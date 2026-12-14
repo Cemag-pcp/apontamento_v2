@@ -147,6 +147,12 @@
       /* Linha de carretas */
       .card-kanban .ck-carretas { min-height: 1.2rem; }
 
+      /* Agrupamento de carregamentos */
+      .card-kanban .ck-sel { margin: 0 .35rem 0 0; flex-shrink: 0; cursor: pointer; }
+      .card-kanban .ck-title-wrap { display: flex; align-items: center; min-width: 0; }
+      .card-kanban.ck-selecionado { outline: 2px solid #6366f1; outline-offset: -1px; }
+      .card-kanban .ck-agrupa { font-size: .74rem; color: #4338ca; background: #eef2ff; border-radius: .3rem; padding: .15rem .4rem; }
+
       /* Badges de alerta */
       .card-kanban .ck-alerts {
           display: flex;
@@ -279,9 +285,15 @@
                 <div class="card-header py-3 d-flex justify-content-between align-items-center">
                     <h6 class="m-0 font-weight-bold text-primary">Quadro de Expedições</h6>
                     <!-- <button class="btn btn-sm btn-outline-secondary" id="btnRefreshKanban">Atualizar</button> -->
-                    <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#criarCaixaModal">
-                      <i class="fas fa-plus me-2"></i>Criar Carregamento
-                    </button>
+                    <div class="d-flex gap-2">
+                      <button type="button" class="btn btn-outline-primary d-none" id="btnAgruparCargas"
+                              title="Juntar os carregamentos selecionados (mesmo cliente) num só">
+                        <i class="fas fa-object-group me-2"></i><span>Agrupar</span>
+                      </button>
+                      <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#criarCaixaModal">
+                        <i class="fas fa-plus me-2"></i>Criar Carregamento
+                      </button>
+                    </div>
 
                 </div>
                 <div class="card-body">
@@ -602,6 +614,34 @@
           <span class="spinner-border spinner-border-sm me-1 d-none" id="spinFornecedores" role="status" aria-hidden="true"></span>
           Salvar
         </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: Agrupar carregamentos -->
+<div class="modal fade" id="modalAgruparCargas" tabindex="-1" aria-labelledby="modalAgruparCargasLabel" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="modalAgruparCargasLabel">Agrupar carregamentos</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+      </div>
+      <div class="modal-body">
+        <p class="mb-2">Cliente: <strong id="agruparCliente"></strong></p>
+        <ul class="list-group mb-3" id="agruparLista"></ul>
+        <label for="agruparData" class="form-label fw-semibold">Data do carregamento agrupado</label>
+        <input type="date" id="agruparData" class="form-control" required>
+        <div class="form-text">É a data em que ele aparece no kanban e no relatório.</div>
+        <div class="alert alert-warning small mt-3 mb-0">
+          Carretas, pendências, pacotes e fornecedores passam para um carregamento só.
+          <strong>Não é possível desagrupar depois.</strong>
+        </div>
+        <div class="alert alert-danger small mt-2 mb-0 d-none" id="agruparErro"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+        <button type="button" class="btn btn-primary" id="btnConfirmarAgrupar">Agrupar</button>
       </div>
     </div>
   </div>

@@ -9,6 +9,8 @@ app_name = 'core'
 
 urlpatterns = [
     path('', views.home, name='home'),
+    path('leitor-nf/', views.leitor_nf, name='leitor_nf'),
+    path('api/leitor-nf/consulta/', views.api_leitor_nf_consulta, name='api_leitor_nf_consulta'),
 
     path('api/excluir-ordem/', views.excluir_ordem, name='excluir_ordem'),
     path('propriedades-ordem/', views.propriedades_ordem, name='propriedades_ordem'),
@@ -25,6 +27,7 @@ urlpatterns = [
     path('acessos/', views.acessos, name='acessos'),
     path("api/usuarios/", views.api_listar_usuarios, name="listar_usuarios"),
     path("api/usuarios/<int:user_id>/editar/", views.api_editar_usuario, name="editar_usuario"),
+    path("api/usuarios/<int:user_id>/ativo/", views.api_ativar_usuario, name="ativar_usuario"),
     path("api/listar-acessos/<int:user_id>/", views.api_listar_acessos, name="listar_acessos_usuarios"),
     path("api/atualizar-acessos/<int:user_id>/update", views.api_atualizar_acessos, name="atualizar_acessos"),
     path("api/criar-usuario/", views.api_criar_usuario, name="criar_usuario"),

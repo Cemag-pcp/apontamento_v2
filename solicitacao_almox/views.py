@@ -46,91 +46,111 @@ from cadastro_almox.models import Cc
 # )
 
 from datetime import datetime, timedelta
+from decimal import Decimal, InvalidOperation
 import json
+
+from core.respostas import resposta_erro, resposta_ok
+
+
+def _erros_do_form(form):
+    """Erros do ModelForm com o nome do campo como está no HTML (com o prefixo)."""
+    traducao = {
+        "This field is required.": "Campo obrigatório.",
+        "Este campo é obrigatório.": "Campo obrigatório.",
+    }
+    erros = {}
+    for campo, lista in form.errors.items():
+        if campo == "__all__":
+            continue
+        msg = traducao.get(lista[0], lista[0])
+        if "Select a valid choice" in msg or "Faça uma escolha válida" in msg:
+            msg = "Opção inválida. Selecione de novo."
+        erros[form.add_prefix(campo)] = msg
+    return erros
+
+
+def _validar_quantidade(form, erros):
+    quantidade = form.cleaned_data.get("quantidade") if hasattr(form, "cleaned_data") else None
+    nome = form.add_prefix("quantidade")
+    if nome not in erros and quantidade is not None and quantidade <= 0:
+        erros[nome] = "Informe uma quantidade maior que zero."
+
+
+def _operador_da_matricula(matricula):
+    return OperadorAlmox.objects.filter(matricula=matricula, status=True).first()
+
+
+def _salvar_requisicao(request):
+    form = SolicitacaoRequisicaoForm(request.POST, prefix="requisicao")
+    valido = form.is_valid()
+    erros = _erros_do_form(form)
+    _validar_quantidade(form, erros)
+    if not valido or erros:
+        return resposta_erro("Corrija os campos destacados.", erros=erros)
+
+    solicitacao = form.save()
+    operador = _operador_da_matricula(solicitacao.funcionario.matricula)
+    if operador is None:
+        return resposta_ok("Requisição enviada ao almoxarifado.", status=201, operador=False, id=solicitacao.id)
+
+    solicitacao.entregue_por = operador
+    solicitacao.data_entrega = datetime.now().strftime("%Y-%m-%dT%H:%M")
+    solicitacao.save()
+    return resposta_ok("Requisição enviada e já entregue (operador do almoxarifado).", status=201, operador=True, id=solicitacao.id)
+
+
+def _salvar_transferencia(request):
+    form = SolicitacaoTransferenciaForm(request.POST, prefix="transferencia")
+    valido = form.is_valid()
+    erros = _erros_do_form(form)
+    _validar_quantidade(form, erros)
+    if not valido or erros:
+        return resposta_erro("Corrija os campos destacados.", erros=erros)
+
+    solicitacao = form.save()
+    operador = _operador_da_matricula(solicitacao.funcionario.matricula)
+    if operador is None:
+        return resposta_ok("Transferência enviada ao almoxarifado.", status=201, operador=False, id=solicitacao.id)
+
+    # Claim atômico antes de chamar o Innovaro
+    with transaction.atomic():
+        claimed = SolicitacaoTransferencia.objects.filter(
+            id=solicitacao.id, chave_innovaro__isnull=True
+        ).update(chave_innovaro='PROCESSANDO')
+
+    situacao, mensagem = 'ok', ''
+    if claimed:
+        # sem resposta do Innovaro vai pra fila de verificacao manual
+        data_entrega = datetime.now().strftime("%Y-%m-%dT%H:%M")
+        situacao, mensagem = _transferir_e_registrar(solicitacao, operador, data_entrega)
+
+    if situacao == 'ok':
+        return resposta_ok("Transferência enviada e já entregue (operador do almoxarifado).", status=201, operador=True, id=solicitacao.id)
+    # a solicitação ficou registrada; o almoxarifado trata pela tela de solicitações
+    return resposta_ok(
+        "Transferência registrada, mas não foi lançada no Innovaro: " + (mensagem or "erro desconhecido."),
+        status=201, operador=True, id=solicitacao.id, aviso=True,
+    )
 
 
 def criar_solicitacoes(request):
-    funcionarios = Funcionario.objects.filter(ativo=True).order_by("nome", "matricula")
-    itens_requisicao = ItensSolicitacao.objects.filter(ativo=True).order_by("codigo")
-    itens_transferencia = ItensTransferencia.objects.filter(ativo=True).order_by("codigo")
-    depositos_destino = DepositoDestino.objects.all()
-    form_requisicao = SolicitacaoRequisicaoForm(request.POST, prefix="requisicao")
-    centro_custo = Cc.objects.all()
-    status_sla = RegraSlaAlmox.objects.filter(ativo=True).order_by("minutos_limite", "prioridade")
-
     if request.method == "POST":
         form_type = request.POST.get("form_type")
         if form_type == "requisicao":
-            form_requisicao = SolicitacaoRequisicaoForm(
-                request.POST, prefix="requisicao"
-            )
-            if form_requisicao.is_valid():
-                solicitacao_id = form_requisicao.save().id
-                solicitacao = get_object_or_404(
-                    SolicitacaoRequisicao, id=solicitacao_id
-                )
-                matricula = solicitacao.funcionario.matricula
-                try:
-                    operador = get_object_or_404(
-                        OperadorAlmox, matricula=matricula, status=True
-                    )
-                    now = datetime.now()
-                    data_entrega = now.strftime("%Y-%m-%dT%H:%M")
-                    solicitacao.entregue_por = operador
-                    solicitacao.data_entrega = data_entrega
-                    solicitacao.save()
-                    return JsonResponse({"status": "sucesso", "operador": True})
-                except Http404:
-                    print(f"Operador com matrícula: {matricula} não encontrado!")
-                    # verificar_e_notificar_requisicoes_pendentes()
-                    return JsonResponse({"status": "sucesso", "operador": False})
-            else:
-                return JsonResponse({"status": "erro"})
+            return _salvar_requisicao(request)
+        if form_type == "transferencia":
+            return _salvar_transferencia(request)
+        return resposta_erro("Tipo de solicitação inválido.")
 
-        elif form_type == "transferencia":
-            form_transferencia = SolicitacaoTransferenciaForm(
-                request.POST, prefix="transferencia"
-            )
-            if form_transferencia.is_valid():
-                solicitacao_id = form_transferencia.save().id
-                solicitacao = get_object_or_404(
-                    SolicitacaoTransferencia, id=solicitacao_id
-                )
-                matricula = solicitacao.funcionario.matricula
-                try:
-                    operador = get_object_or_404(
-                        OperadorAlmox, matricula=matricula, status=True
-                    )
-                    now = datetime.now()
-                    data_entrega = now.strftime("%Y-%m-%dT%H:%M")
-
-                    # Claim atômico antes de chamar o Innovaro
-                    with transaction.atomic():
-                        claimed = SolicitacaoTransferencia.objects.filter(
-                            id=solicitacao.id, chave_innovaro__isnull=True
-                        ).update(chave_innovaro='PROCESSANDO')
-
-                    if claimed:
-                        # sem resposta do Innovaro vai pra fila de verificacao manual
-                        _transferir_e_registrar(solicitacao, operador, data_entrega)
-
-                    return JsonResponse({"status": "sucesso", "operador": True})
-                except Http404:
-                    print(f"Operador com matrícula: {matricula} não encontrado!")
-                    return JsonResponse({"status": "sucesso", "operador": False})
-            else:
-                return JsonResponse({"status": "erro"})
-
+    status_sla = RegraSlaAlmox.objects.filter(ativo=True).order_by("minutos_limite", "prioridade")
     context = {
-        "form_requisicao": form_requisicao,
-        "depositos": depositos_destino,
-        "funcionarios": funcionarios,
-        "itens": itens_requisicao,
-        "itens_transferencia": itens_transferencia,
-        "centro_custo": centro_custo,
+        "depositos": DepositoDestino.objects.all().order_by("nome"),
+        "funcionarios": Funcionario.objects.filter(ativo=True).order_by("nome", "matricula"),
+        "itens": ItensSolicitacao.objects.filter(ativo=True).order_by("codigo"),
+        "itens_transferencia": ItensTransferencia.objects.filter(ativo=True).order_by("codigo"),
+        "centro_custo": Cc.objects.all().order_by("codigo"),
         "status_sla": status_sla,
     }
-
     return render(request, "solicitacao.html", context)
 
 
@@ -710,83 +730,104 @@ def exportar_historico_transferencia_csv(request):
     return response
 
 
+def _quantidade_positiva(valor):
+    try:
+        quantidade = Decimal(str(valor).replace(",", "."))
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+    if not quantidade.is_finite() or quantidade <= 0 or quantidade >= Decimal("100000000"):
+        return None
+    return quantidade.quantize(Decimal("0.01"))
+
+
 def cadastro_novo_item(request):
+    """Pedido para o almoxarifado cadastrar um item que não está na lista."""
+    if request.method != "POST":
+        return redirect("criar_solicitacoes")
 
-    if request.method == "POST":
+    tipo_solicitacao = request.POST.get("tipo_solicitacao")
+    codigo = (request.POST.get("id-codigo-item") or "").strip()
+    descricao = (request.POST.get("id-descricao-item") or "").strip()
+    erros = {}
 
-        pk_funcionario = request.POST.get("id-funcionario-cadastro-item")
-        tipo_solicitacao = request.POST.get("tipo_solicitacao")
-        codigo = request.POST.get("id-codigo-item")
-        descricao = request.POST.get("id-descricao-item")
-        quantidade = request.POST.get("id-quantidade-solicitante")
-        cc = request.POST.get("requisicao-cc-novo-item")
+    if tipo_solicitacao not in ("requisicao", "transferencia"):
+        return resposta_erro("Tipo de solicitação inválido.")
 
-        funcionario = get_object_or_404(Funcionario, pk=pk_funcionario)
+    pk = request.POST.get("id-funcionario-cadastro-item") or ""
+    funcionario = Funcionario.objects.filter(pk=pk, ativo=True).first() if pk.isdigit() else None
+    if funcionario is None:
+        erros["id-funcionario-cadastro-item"] = "Selecione a matrícula."
 
-        if tipo_solicitacao == "transferencia":
+    deposito = cc = None
+    if tipo_solicitacao == "transferencia":
+        pk = request.POST.get("id-cadastrar-deposito") or ""
+        deposito = DepositoDestino.objects.filter(pk=pk).first() if pk.isdigit() else None
+        if deposito is None:
+            erros["id-cadastrar-deposito"] = "Selecione o depósito destino."
+    else:
+        pk = request.POST.get("requisicao-cc-novo-item") or ""
+        cc = Cc.objects.filter(pk=pk).first() if pk.isdigit() else None
+        if cc is None:
+            erros["requisicao-cc-novo-item"] = "Selecione o centro de custo."
 
-            pk_deposito = request.POST.get("id-cadastrar-deposito")
+    if not codigo and not descricao:
+        erros["id-codigo-item"] = "Informe o código ou a descrição."
+        erros["id-descricao-item"] = "Informe o código ou a descrição."
+    if len(codigo) > 100:
+        erros["id-codigo-item"] = "Use no máximo 100 caracteres."
+    if len(descricao) > 100:
+        erros["id-descricao-item"] = "Use no máximo 100 caracteres."
 
-            deposito_destino_object = get_object_or_404(DepositoDestino, pk=pk_deposito)
+    quantidade = _quantidade_positiva(request.POST.get("id-quantidade-solicitante"))
+    if quantidade is None:
+        erros["id-quantidade-solicitante"] = "Informe uma quantidade maior que zero."
 
-            SolicitacaoCadastroItem.objects.create(
-                funcionario=funcionario,
-                tipo_solicitacao=tipo_solicitacao,
-                codigo=codigo,
-                descricao=descricao,
-                quantidade=quantidade,
-                deposito_destino=deposito_destino_object,
-            )
+    if erros:
+        return resposta_erro("Corrija os campos destacados.", erros=erros)
 
-            # notificacao_almoxarifado(
-            #     titulo="Nova Solicitação para criação de itens para Transferência",
-            #     rota_acesso="/almox/gerir-solicitacao-cadastro/",
-            #     mensagem=f"O colaborador {funcionario.matricula} - {funcionario.nome} solicitou um novo item para cadastro: {codigo} - {descricao}.",
-            # )
-
-        else:
-
-            cc_object = get_object_or_404(Cc, pk=cc)
-
-            SolicitacaoCadastroItem.objects.create(
-                funcionario=funcionario,
-                tipo_solicitacao=tipo_solicitacao,
-                codigo=codigo,
-                descricao=descricao,
-                quantidade=quantidade,
-                cc=cc_object,
-            )
-
-            # notificacao_almoxarifado(
-            #     titulo="Nova Solicitação para criação de itens para Requição",
-            #     rota_acesso="/almox/gerir-solicitacao-cadastro/",
-            #     mensagem=f"O colaborador {funcionario.matricula} - {funcionario.nome} solicitou um novo item para cadastro: {codigo} - {descricao}.",
-            # )
-
-    return redirect("criar_solicitacoes")
+    SolicitacaoCadastroItem.objects.create(
+        funcionario=funcionario,
+        tipo_solicitacao=tipo_solicitacao,
+        codigo=codigo or None,
+        descricao=descricao or None,
+        quantidade=quantidade,
+        deposito_destino=deposito,
+        cc=cc,
+    )
+    return resposta_ok("Pedido de cadastro do item enviado ao almoxarifado.", status=201)
 
 
 def cadastro_nova_matricula(request):
+    """Pedido para o almoxarifado cadastrar uma matrícula que não está na lista."""
+    if request.method != "POST":
+        return redirect("criar_solicitacoes")
 
-    if request.method == "POST":
+    matricula = (request.POST.get("id-matricula-solicitante") or "").strip()
+    nome = (request.POST.get("id-nome-solicitante") or "").strip()
+    pk_cc = request.POST.get("id-ccusto-solicitante") or ""
+    erros = {}
 
-        matricula = request.POST.get("id-matricula-solicitante")
-        nome = request.POST.get("id-nome-solicitante")
-        pk_cc = request.POST.get("id-ccusto-solicitante")
+    if not matricula:
+        erros["id-matricula-solicitante"] = "Informe a matrícula."
+    elif len(matricula) > 20:
+        erros["id-matricula-solicitante"] = "Use no máximo 20 caracteres."
+    elif Funcionario.objects.filter(matricula__iexact=matricula, ativo=True).exists():
+        erros["id-matricula-solicitante"] = "Esta matrícula já está cadastrada. Procure por ela na lista."
 
-        cc_object = get_object_or_404(Cc, pk=pk_cc)
+    if not nome:
+        erros["id-nome-solicitante"] = "Informe o nome."
+    elif len(nome) > 100:
+        erros["id-nome-solicitante"] = "Use no máximo 100 caracteres."
 
-        SolicitacaoNovaMatricula.objects.create(
-            matricula=matricula, nome=nome, cc=cc_object
-        )
+    cc = Cc.objects.filter(pk=pk_cc).first() if pk_cc.isdigit() else None
+    if cc is None:
+        erros["id-ccusto-solicitante"] = "Selecione o centro de custo."
 
-        # notificacao_almoxarifado(
-        #     titulo="Nova Solicitação de Matrícula",
-        #     rota_acesso="/almox/gerir-solicitacao-cadastro/",
-        #     mensagem=f"Nova Solicitação de Matrícula: {matricula} - {nome} para o CC {cc_object.codigo} - {cc_object.nome}.",
-        # )
+    if erros:
+        return resposta_erro("Corrija os campos destacados.", erros=erros)
 
-    return redirect("criar_solicitacoes")
+    SolicitacaoNovaMatricula.objects.create(matricula=matricula, nome=nome, cc=cc)
+    return resposta_ok("Pedido de cadastro da matrícula enviado ao almoxarifado.", status=201)
 
 
 @login_required
@@ -1165,134 +1206,10 @@ def edit_solicitacao(request, tipo_solicitacao, requisicao_id):
 
 
 def home_erros(request):
-    querysetRequisicaoErros = SolicitacaoRequisicao.objects.filter(
-        (Q(rpa__isnull=False) & ~Q(rpa="OK")) & Q(data_entrega__isnull=False)
-    )
-    querysetRequisicaoNa = SolicitacaoRequisicao.objects.filter(
-        (Q(rpa__isnull=True) & ~Q(rpa="OK")) & Q(data_entrega__isnull=False)
-    )
-
-    context = {
-        "qtdRequisicaoErros": len(querysetRequisicaoErros),
-        "qtdRequisicaoNa": len(querysetRequisicaoNa),
-    }
-
-    return render(request, "erros.html", context)
-
-
-def _linha_erro_transferencia(item):
-    """Linha da tabela de /almox/erros/ (transferência)."""
-    return {
-        "chave": item.pk,
-        "item": f"{item.item.codigo} - {item.item.nome}",
-        "qtd": item.quantidade,
-        "data_solicitacao": item.data_solicitacao,
-        "data_entrega": item.data_entrega,
-        "dep_destino": item.deposito_destino.nome,
-        "solicitante": item.funcionario.nome,
-        "erro": item.rpa,
-    }
-
-
-def _linha_erro_requisicao(item):
-    """Linha da tabela de /almox/erros/ (requisição)."""
-    return {
-        "chave": item.pk,
-        "item": f"{item.item.codigo} - {item.item.nome}",
-        "qtd": item.quantidade,
-        "data_solicitacao": item.data_solicitacao,
-        "data_entrega": item.data_entrega,
-        "classe_req": item.classe_requisicao.nome,
-        "solicitante": item.funcionario.nome,
-        "cc": item.cc.nome,
-        "erro": item.rpa,
-    }
-
-
-def data_erros_transferencia(request):
-
-    queryset = SolicitacaoTransferencia.objects.filter(
-        (Q(rpa__isnull=True) | ~Q(rpa="OK")) & Q(data_entrega__isnull=False)
-    ).select_related("item", "deposito_destino", "funcionario").order_by("-data_solicitacao", "-pk")
-
-    start = int(request.GET.get("start", 0))
-    limit = int(request.GET.get("length", 10))
-    total = queryset.count()
-
-    itens_transferencia_erros = [
-        _linha_erro_transferencia(item) for item in queryset[start:start + limit]
-    ]
-
-    data = {
-        "draw": int(request.GET.get("draw", 1)),
-        "recordsTotal": total,
-        "recordsFiltered": total,
-        "data": itens_transferencia_erros,
-    }
-
-    return JsonResponse(data)
-
-
-def data_erros_requisicao(request):
-
-    queryset = SolicitacaoRequisicao.objects.filter(
-        (Q(rpa__isnull=True) | ~Q(rpa="OK")) & Q(data_entrega__isnull=False)
-    ).select_related("item", "classe_requisicao", "funcionario", "cc").order_by("-data_solicitacao", "-pk")
-
-    start = int(request.GET.get("start", 0))
-    limit = int(request.GET.get("length", 10))
-    total = queryset.count()
-
-    itens_requisicao_erros = [
-        _linha_erro_requisicao(item) for item in queryset[start:start + limit]
-    ]
-
-    data = {
-        "draw": int(request.GET.get("draw", 1)),
-        "recordsTotal": total,
-        "recordsFiltered": total,
-        "data": itens_requisicao_erros,
-    }
-
-    return JsonResponse(data)
-
-
-def get_data_solicitacao(request):
-
-    tipo_solicitacao = request.GET.get("type")
-    chave = int(request.GET.get("chave"))
-
-    if tipo_solicitacao == "requisicao":
-
-        editar_item = get_object_or_404(SolicitacaoRequisicao, pk=chave)
-        recurso_selecionado = {
-            "id": editar_item.item.pk,
-            "label": editar_item.item.codigo + " - " + editar_item.item.nome,
-        }
-
-        return JsonResponse(
-            {
-                "quantidade": editar_item.quantidade,
-                "classe": int(editar_item.classe_requisicao.pk),
-                "cc": editar_item.cc.nome,
-                "recurso_selecionado": recurso_selecionado,
-            }
-        )
-
-    else:
-
-        editar_item = get_object_or_404(SolicitacaoTransferencia, pk=chave)
-        recurso_selecionado = {
-            "id": editar_item.item.pk,
-            "label": editar_item.item.codigo + " - " + editar_item.item.nome,
-        }
-
-        return JsonResponse(
-            {
-                "quantidade": editar_item.quantidade,
-                "recurso_selecionado": recurso_selecionado,
-            }
-        )
+    """A tela de erros foi incorporada ao Log do robô (editar, confirmar OK,
+    retornar à fila). O endereço antigo abre o log filtrado em erro."""
+    data_ini = (datetime.now().date() - timedelta(days=180)).isoformat()
+    return redirect(f"{reverse('log_robo_almox')}?situacao=erro&data_ini={data_ini}")
 
 
 def get_recursos(request):
@@ -1339,85 +1256,6 @@ def get_recursos(request):
             "next": recursos_page.has_next(),
         }
     )
-
-
-def receber_edicao(request):
-
-    if request.method == "POST":
-
-        with transaction.atomic():
-
-            # Parseia os dados JSON recebidos
-            data = json.loads(request.body)
-            chave = data.get("editarChave")
-            quantidade = data.get("editarQuantidade")
-            classe = int(data.get("editarClasse"))
-            tipo = data.get("editarType")
-            recurso = int(data.get("recurso"))
-
-            if tipo == "transferencia":
-                edicao_transferencia = SolicitacaoTransferencia.objects.get(pk=chave)
-                edicao_transferencia.quantidade = quantidade
-                edicao_transferencia.item = get_object_or_404(
-                    ItensTransferencia, pk=recurso, ativo=True
-                )
-                edicao_transferencia.save()
-                edicao_transferencia.refresh_from_db()
-                return JsonResponse(
-                    {
-                        "status": "success",
-                        "message": "Dados salvos com sucesso!",
-                        "linha": _linha_erro_transferencia(edicao_transferencia),
-                    }
-                )
-
-            else:
-                edicao_requisicao = SolicitacaoRequisicao.objects.get(pk=chave)
-                edicao_requisicao.quantidade = quantidade
-                edicao_requisicao.item = get_object_or_404(ItensSolicitacao, pk=recurso, ativo=True)
-                edicao_requisicao.classe_requisicao = get_object_or_404(
-                    ClasseRequisicao, pk=classe
-                )
-                edicao_requisicao.save()
-                edicao_requisicao.refresh_from_db()
-                return JsonResponse(
-                    {
-                        "status": "success",
-                        "message": "Dados salvos com sucesso!",
-                        "linha": _linha_erro_requisicao(edicao_requisicao),
-                    }
-                )
-
-    return JsonResponse(
-        {"status": "error", "message": "Método não permitido"}, status=405
-    )
-
-
-def receber_ajuste_manual(request):
-
-    if request.method == "POST":
-        data = json.loads(request.body)
-
-        chave = data.get("manualChave")
-        tipo = data.get("manualTipo")
-
-        with transaction.atomic():
-
-            if tipo == "transferencia":
-                transferencia = SolicitacaoTransferencia.objects.get(pk=chave)
-                transferencia.rpa = "OK"
-                transferencia.save()
-                return JsonResponse(
-                    {"status": "success", "message": "Dados salvos com sucesso!"}
-                )
-
-            else:
-                requisicao = SolicitacaoRequisicao.objects.get(pk=chave)
-                requisicao.rpa = "OK"
-                requisicao.save()
-                return JsonResponse(
-                    {"status": "success", "message": "Dados salvos com sucesso!"}
-                )
 
 
 @csrf_exempt

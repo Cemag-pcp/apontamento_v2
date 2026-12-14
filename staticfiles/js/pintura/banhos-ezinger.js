@@ -264,7 +264,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!dados.length) {
             registrosBody.innerHTML = `
                 <tr>
-                    <td colspan="17" class="text-center text-muted py-4">Nenhum registro encontrado.</td>
+                    <td colspan="18" class="text-center text-muted py-4">Nenhum registro encontrado.</td>
                 </tr>
             `;
             renderPagination(0);
@@ -286,6 +286,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 <td>${isMedicao(item) ? escapeHtml(item.tanque_display || "-") : NA}</td>
                 <td>${celulaMedicao(item, item.pressao_bicos)}</td>
                 <td>${celulaMedicao(item, item.temperatura)}</td>
+                <td>${celulaMedicao(item, item.ph)}</td>
                 <td>${escapeHtml(item.registrado_por)}</td>
                 <td>${isMedicao(item) ? NA : escapeHtml(item.observacao ?? "-")}</td>
                 <td>${celulaAnalise(item, item.desengraxante_media, formatNumber)}</td>
@@ -355,10 +356,12 @@ document.addEventListener("DOMContentLoaded", () => {
                 const [dataParte, horaParte] = parsePtBrDateTimeToLocalInput(item.registrado_em).split("T");
                 medicaoRegistroIdInput.value = item.id;
                 document.getElementById("medicao_tanque").value = item.tanque || "";
+                ajustarCamposMedicao();
                 document.getElementById("medicao_data_coleta").value = dataParte;
                 document.getElementById("medicao_horario").value = horaParte;
                 document.getElementById("medicao_pressao_bicos").value = item.pressao_bicos ?? "";
                 document.getElementById("medicao_temperatura").value = item.temperatura ?? "";
+                document.getElementById("medicao_ph").value = item.ph ?? "";
                 medicaoTextoBotao.textContent = "Salvar edição";
                 bootstrap.Modal.getOrCreateInstance(medicaoModalElement).show();
             });
@@ -704,7 +707,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const loadRecords = async () => {
         registrosBody.innerHTML = `
             <tr>
-                <td colspan="17" class="text-center text-muted py-4">Carregando registros...</td>
+                <td colspan="18" class="text-center text-muted py-4">Carregando registros...</td>
             </tr>
         `;
 
@@ -727,7 +730,7 @@ document.addEventListener("DOMContentLoaded", () => {
         } catch (error) {
             registrosBody.innerHTML = `
                 <tr>
-                    <td colspan="17" class="text-center text-danger py-4">${error.message}</td>
+                    <td colspan="18" class="text-center text-danger py-4">${error.message}</td>
                 </tr>
             `;
             registros = [];
@@ -900,6 +903,24 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
+    // temperatura so no desengraxante; pH nos demais tanques. Campo oculto fica
+    // desabilitado: nao e validado nem enviado.
+    function ajustarCamposMedicao() {
+        const tanque = document.getElementById("medicao_tanque")?.value || "";
+        const mostrarTemperatura = tanque === "desengraxante";
+        const mostrarPh = tanque !== "" && !mostrarTemperatura;
+        [["medicao_grupo_temperatura", "medicao_temperatura", mostrarTemperatura],
+         ["medicao_grupo_ph", "medicao_ph", mostrarPh]].forEach(([grupoId, inputId, mostrar]) => {
+            const grupo = document.getElementById(grupoId);
+            const input = document.getElementById(inputId);
+            if (!grupo || !input) return;
+            grupo.classList.toggle("d-none", !mostrar);
+            input.disabled = !mostrar;
+            input.required = mostrar;
+        });
+    }
+    document.getElementById("medicao_tanque")?.addEventListener("change", ajustarCamposMedicao);
+
     const preencherDataHoraMedicao = () => {
         const [dataParte, horaParte] = getCurrentDateTimeLocal().split("T");
         document.getElementById("medicao_data_coleta").value = dataParte;
@@ -967,6 +988,7 @@ document.addEventListener("DOMContentLoaded", () => {
             medicaoForm.classList.remove("was-validated");
             medicaoRegistroIdInput.value = "";
             medicaoTextoBotao.textContent = MEDICAO_TEXTO_PADRAO;
+            ajustarCamposMedicao();
         });
     }
 

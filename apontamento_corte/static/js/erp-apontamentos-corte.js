@@ -1,4 +1,5 @@
 import {
+    TEXTOS_TRANSFERENCIA,
     abrirResolverAguardandoErp,
     avisarSeAguardandoErp,
     badgeAguardandoErp,
@@ -13,6 +14,7 @@ const apontarUrlTemplate = configEl?.dataset?.apontarUrlTemplate;
 const apontarBlocoUrl = configEl?.dataset?.apontarBlocoUrl;
 const csrfToken = configEl?.dataset?.csrfToken;
 const resolverUrlTemplate = configEl?.dataset?.resolverUrlTemplate;
+const resolverTransferenciaUrlTemplate = configEl?.dataset?.resolverTransferenciaUrlTemplate;
 
 const form = document.getElementById('erpFiltrosForm');
 const tbody = document.getElementById('erpTabelaApontamentos');
@@ -168,11 +170,24 @@ function podeApontar(row) {
         && !estaAguardandoErp(row);
 }
 
+function transferenciaAguardandoErp(row) {
+    return String(row?.transferencia_status || '').toLowerCase() === 'aguardando';
+}
+
 function renderActionButtons(row) {
     const transferido = String(row.transferencia_status || '').toLowerCase() === 'sucesso';
     const apontado = Boolean(row.apontado);
     const erro = erroVisivelAcoes(row.erro_apontamento || row.transferencia_erro || '');
-    const transferButton = transferido ? '' : `
+    const transferenciaAguardando = transferenciaAguardandoErp(row);
+    const transferButton = transferido ? '' : transferenciaAguardando ? `
+        <button type="button"
+                class="btn btn-sm btn-warning btn-erp-aguardando-transferencia"
+                title="Transferência aguardando confirmação no ERP: conferir e resolver"
+                aria-label="Transferência aguardando confirmação no ERP"
+                data-row='${escapeAttrJson(row)}'>
+            <i class="fas fa-hourglass-half"></i> <i class="fas fa-right-left"></i>
+        </button>
+    ` : `
         <button type="button"
                 class="btn btn-sm btn-outline-success btn-erp-transferir"
                 title="Transferir chapa"
@@ -241,6 +256,10 @@ function badgeTransferencia(status) {
     if (normalized === 'erro') return '<span class="badge text-bg-danger">Erro</span>';
     if (normalized === 'pendente') return '<span class="badge text-bg-warning">Pendente</span>';
     if (normalized === 'ignorada') return '<span class="badge text-bg-secondary">Ignorada</span>';
+    if (normalized === 'aguardando') {
+        return '<span class="badge text-bg-warning" title="O ERP demorou a responder; confira no ERP">'
+            + '<i class="fas fa-hourglass-half"></i> Aguardando ERP</span>';
+    }
     return '<span class="badge text-bg-light text-dark">Nao enviada</span>';
 }
 
@@ -394,6 +413,23 @@ function escapeAttrJson(value) {
 }
 
 function bindActionButtonsWithin(container) {
+    container.querySelectorAll('.btn-erp-aguardando-transferencia').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            try {
+                const row = JSON.parse(btn.getAttribute('data-row'));
+                abrirResolverAguardandoErp(row, {
+                    resolverUrlTemplate: resolverTransferenciaUrlTemplate,
+                    csrfToken,
+                    textos: TEXTOS_TRANSFERENCIA,
+                    descricao: `Transferência da ordem ${row.ordem || '-'} | Chapa ${row.codigo_chapa || '-'} | Peso ${formatNumber(row.peso_total)}`,
+                    onResolvido: () => loadPage(state.page || 1),
+                });
+            } catch (error) {
+                console.error(error);
+            }
+        });
+    });
+
     container.querySelectorAll('.btn-erp-aguardando').forEach((btn) => {
         btn.addEventListener('click', () => {
             try {
@@ -719,8 +755,15 @@ async function confirmarTransferenciaSelecionada(tipoApontamento = 'api') {
             body: JSON.stringify({ tipo_apontamento: tipoApontamento }),
         });
 
-        const payload = await response.json();
+        const payload = await response.json().catch(() => ({}));
         if (!response.ok || payload.status !== 'success') {
+            // ERP demorou (pode ter gravado) ou transferência já aguardando conferência: aviso, não erro
+            if (payload?.aguardando_confirmacao_erp) {
+                modalConfirmarApontamentoInstance?.hide();
+                avisarSeAguardandoErp(payload);
+                loadPage(state.page || 1);
+                return;
+            }
             throw new Error(payload.message || 'Falha ao confirmar transferencia.');
         }
 

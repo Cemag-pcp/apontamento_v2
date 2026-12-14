@@ -3,7 +3,7 @@ from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse, HttpResponse, HttpResponseForbidden
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, ProtectedError, Q
 from django.utils.timezone import localtime, now
 from django.core.paginator import Paginator
 
@@ -12,6 +12,7 @@ from solicitacao_almox.models import SolicitacaoRequisicao, SolicitacaoTransfere
 from solicitacao_almox.forms import SolicitacaoRequisicaoForm, SolicitacaoTransferenciaForm
 from cadastro_almox.forms import FuncionarioAlmoxForm, RegraSlaAlmoxForm
 from cadastro_almox.models import (
+    Cc,
     ClasseRequisicao,
     OperadorAlmox,
     Funcionario,
@@ -22,6 +23,7 @@ from cadastro_almox.models import (
 from core.models import Profile
 from core_almox.models import RegistroAcaoSolicitacaoAlmox
 from core.utils import notificar_acao_almox
+from core.respostas import requisicao_fetch, resposta_erro, resposta_ok
 
 from datetime import datetime
 from urllib.parse import urlencode
@@ -701,23 +703,38 @@ def processarCodigos(requisicoes,transferencias):
     return 'teste'
 
 
+def _erros_do_form(form):
+    """{campo: primeira mensagem} + mensagem geral, no formato do UI.marcarErros."""
+    erros = {campo: lista[0] for campo, lista in form.errors.items() if campo != '__all__'}
+    gerais = form.errors.get('__all__')
+    return erros, (gerais[0] if gerais else "Corrija os campos destacados.")
+
+
 @login_required
 def configuracoes_sla(request):
     if not _usuario_pode_gerir_cadastro_almox(request):
         return HttpResponseForbidden("Sem permissao para gerenciar configuracoes do almoxarifado.")
 
-    regra_edicao = None
-    regra_id = request.GET.get('editar')
-
-    if regra_id:
-        regra_edicao = get_object_or_404(RegraSlaAlmox, pk=regra_id)
+    fetch = requisicao_fetch(request)
 
     if request.method == 'POST':
         acao = request.POST.get('acao')
 
         if acao == 'excluir':
             regra = get_object_or_404(RegraSlaAlmox, pk=request.POST.get('regra_id'))
-            regra.delete()
+            nome = regra.prioridade
+            try:
+                regra.delete()
+            except ProtectedError:
+                mensagem = (
+                    f"A regra {nome} já foi usada em solicitações e não pode ser excluída. "
+                    "Desative a regra para tirá-la de uso."
+                )
+                if fetch:
+                    return resposta_erro(mensagem, status=409)
+                return HttpResponse(mensagem, status=409)
+            if fetch:
+                return resposta_ok(f"Regra {nome} excluída.")
             return redirect('configuracoes_sla')
 
         regra_pk = request.POST.get('regra_id')
@@ -727,17 +744,23 @@ def configuracoes_sla(request):
 
         form = RegraSlaAlmoxForm(request.POST, instance=regra_instancia)
         if form.is_valid():
-            form.save()
+            regra = form.save()
+            if fetch:
+                if regra_instancia:
+                    return resposta_ok(f"Regra {regra.prioridade} atualizada.", item={"id": regra.id})
+                return resposta_ok(f"Regra {regra.prioridade} cadastrada.", status=201, item={"id": regra.id})
             return redirect('configuracoes_sla')
-        regra_edicao = regra_instancia
-    else:
-        form = RegraSlaAlmoxForm(instance=regra_edicao)
+
+        if fetch:
+            erros, mensagem = _erros_do_form(form)
+            return resposta_erro(mensagem, erros=erros)
+        return redirect('configuracoes_sla')
 
     context = {
-        'form': form,
-        'regra_edicao': regra_edicao,
         'regras_sla': RegraSlaAlmox.objects.all(),
     }
+    if fetch:
+        return render(request, 'home/_configuracoes_sla_lista.html', context)
     return render(request, 'home/configuracoes_sla.html', context)
 
 
@@ -746,15 +769,7 @@ def gerenciar_funcionarios_almox(request):
     if not _usuario_pode_gerir_cadastro_almox(request):
         return HttpResponseForbidden("Sem permissao para gerenciar solicitantes do almoxarifado.")
 
-    funcionario_edicao = None
-    funcionario_id = request.GET.get('editar')
-    search_nome = (request.GET.get('search_nome') or '').strip()
-
-    if funcionario_id:
-        funcionario_edicao = get_object_or_404(
-            Funcionario.objects.prefetch_related('cc'),
-            pk=funcionario_id,
-        )
+    fetch = requisicao_fetch(request)
 
     if request.method == 'POST':
         acao = request.POST.get('acao')
@@ -763,6 +778,9 @@ def gerenciar_funcionarios_almox(request):
             funcionario = get_object_or_404(Funcionario, pk=request.POST.get('funcionario_id'))
             funcionario.ativo = not funcionario.ativo
             funcionario.save(update_fields=['ativo'])
+            if fetch:
+                situacao = 'ativado' if funcionario.ativo else 'desativado'
+                return resposta_ok(f"Solicitante {funcionario.nome} {situacao}.", ativo=funcionario.ativo)
             return redirect('gerenciar_funcionarios_almox')
 
         funcionario_pk = request.POST.get('funcionario_id')
@@ -772,41 +790,97 @@ def gerenciar_funcionarios_almox(request):
 
         form = FuncionarioAlmoxForm(request.POST, instance=funcionario_instancia)
         if form.is_valid():
-            form.save()
+            funcionario = form.save()
+            if fetch:
+                if funcionario_instancia:
+                    return resposta_ok(f"Solicitante {funcionario.nome} atualizado.", item={"id": funcionario.id})
+                return resposta_ok(
+                    f"Solicitante {funcionario.nome} cadastrado.",
+                    status=201,
+                    item={"id": funcionario.id, "matricula": funcionario.matricula},
+                )
             return redirect('gerenciar_funcionarios_almox')
-        funcionario_edicao = funcionario_instancia
-    else:
-        form = FuncionarioAlmoxForm(instance=funcionario_edicao)
+
+        if fetch:
+            erros, mensagem = _erros_do_form(form)
+            return resposta_erro(mensagem, erros=erros)
+        return redirect('gerenciar_funcionarios_almox')
+
+    search = (request.GET.get('search') or request.GET.get('search_nome') or '').strip()
+    status = request.GET.get('status') or ''
+    page = request.GET.get('page') or 1
 
     funcionarios_qs = Funcionario.objects.prefetch_related('cc')
-    if search_nome:
-        funcionarios_qs = funcionarios_qs.filter(nome__icontains=search_nome)
+    if search:
+        funcionarios_qs = funcionarios_qs.filter(Q(nome__icontains=search) | Q(matricula__icontains=search))
+    if status == 'ativos':
+        funcionarios_qs = funcionarios_qs.filter(ativo=True)
+    elif status == 'inativos':
+        funcionarios_qs = funcionarios_qs.filter(ativo=False)
 
-    funcionarios = list(funcionarios_qs.order_by('-ativo', 'nome', 'matricula'))
-    ativos = sum(1 for funcionario in funcionarios if funcionario.ativo)
+    funcionarios_qs = funcionarios_qs.order_by('-ativo', 'nome', 'matricula')
+    page_obj = Paginator(funcionarios_qs, 20).get_page(page)
+
+    query_base = {}
+    if search:
+        query_base['search'] = search
+    if status:
+        query_base['status'] = status
 
     context = {
-        'form': form,
-        'funcionario_edicao': funcionario_edicao,
-        'funcionarios': funcionarios,
-        'search_nome': search_nome,
-        'total_funcionarios': len(funcionarios),
-        'total_ativos': ativos,
-        'total_inativos': len(funcionarios) - ativos,
+        'funcionarios': page_obj,
+        'page_obj': page_obj,
+        'query_string': urlencode(query_base),
+        'search': search,
+        'status': status,
+        'total_itens': page_obj.paginator.count,
+        'centros_custo': Cc.objects.order_by('nome'),
     }
+    if fetch:
+        return render(request, 'home/_funcionarios_almox_lista.html', context)
     return render(request, 'home/funcionarios_almox.html', context)
 
 
-@login_required
-def gerenciar_requisicoes_almox(request):
-    if not _usuario_pode_gerir_cadastro_almox(request):
-        return HttpResponseForbidden("Sem permissao para gerenciar produtos requisitaveis do almoxarifado.")
+# Configuração das duas telas de cadastro de produtos do almox (mesmo template).
+CADASTROS_PRODUTO_ALMOX = {
+    "requisicao": {
+        "tipo": "requisicao",
+        "modelo": ItensSolicitacao,
+        "relacao_uso": "requisicao_itens",
+        "com_classes": True,
+        "url_name": "gerenciar_requisicoes_almox",
+        "titulo": "Requisições do Almoxarifado",
+        "titulo_lista": "Produtos requisitáveis",
+        "rotulo_ativo": "Produto ativo para requisição",
+        "rotulo_uso": "requisição",
+        "max_nome": 120,
+    },
+    "transferencia": {
+        "tipo": "transferencia",
+        "modelo": ItensTransferencia,
+        "relacao_uso": "transferencia_itens",
+        "com_classes": False,
+        "url_name": "gerenciar_transferencias_almox",
+        "titulo": "Transferências do Almoxarifado",
+        "titulo_lista": "Produtos transferíveis",
+        "rotulo_ativo": "Produto ativo para transferência",
+        "rotulo_uso": "transferência",
+        "max_nome": 160,
+    },
+}
+
+
+def _gerenciar_produtos_almox(request, tipo):
+    config = CADASTROS_PRODUTO_ALMOX[tipo]
+    modelo = config["modelo"]
+    com_classes = config["com_classes"]
 
     search = (request.GET.get("search") or request.POST.get("search") or "").strip()
     status = (request.GET.get("status") or request.POST.get("status") or "").strip()
     page = request.GET.get("page") or request.POST.get("page") or 1
     erro_cadastro = ""
-    novo_item_form = {
+    item_form = {
+        "id": "",
         "codigo": "",
         "nome": "",
         "unidade": "",
@@ -814,17 +888,38 @@ def gerenciar_requisicoes_almox(request):
         "classes": [],
     }
 
+    def voltar_para_lista(busca=None):
+        params = {}
+        if busca is not None:
+            params["search"] = busca
+        else:
+            if search:
+                params["search"] = search
+            if status:
+                params["status"] = status
+            if page:
+                params["page"] = page
+        url = redirect(config["url_name"]).url
+        return redirect(f"{url}?{urlencode(params)}" if params else url)
+
+    fetch = requisicao_fetch(request)
+
     if request.method == "POST":
         acao = request.POST.get("acao")
 
-        if acao == "criar":
+        if acao in ("criar", "editar"):
+            item = None
+            if acao == "editar":
+                item = get_object_or_404(modelo, pk=request.POST.get("item_id"))
+
             codigo = (request.POST.get("codigo") or "").strip()
             nome = (request.POST.get("nome") or "").strip()
             unidade = (request.POST.get("unidade") or "").strip()
-            classe_ids = request.POST.getlist("classes")
+            classe_ids = request.POST.getlist("classes") if com_classes else []
             ativo = request.POST.get("ativo") == "on"
 
-            novo_item_form = {
+            item_form = {
+                "id": item.id if item else "",
                 "codigo": codigo,
                 "nome": nome,
                 "unidade": unidade,
@@ -832,38 +927,87 @@ def gerenciar_requisicoes_almox(request):
                 "classes": classe_ids,
             }
 
-            if not codigo or not nome:
-                erro_cadastro = "Informe código e nome do produto."
-            elif not classe_ids:
-                erro_cadastro = "Selecione ao menos uma classe de requisição."
-            elif ItensSolicitacao.objects.filter(codigo=codigo).exists():
-                erro_cadastro = "Já existe um produto com este código."
+            duplicado = modelo.objects.filter(codigo=codigo)
+            if item:
+                duplicado = duplicado.exclude(pk=item.pk)
+
+            erros = {}
+            if not codigo:
+                erros["codigo"] = "Informe o código."
+            if not nome:
+                erros["nome"] = "Informe o nome."
+            if com_classes and not classe_ids:
+                erros["classes"] = "Selecione ao menos uma classe de requisição."
+            if codigo and duplicado.exists():
+                erros["codigo"] = "Já existe um produto com este código."
+            if erros:
+                if fetch:
+                    return resposta_erro("Corrija os campos destacados.", erros=erros)
+                erro_cadastro = next(iter(erros.values()))
             else:
-                item = ItensSolicitacao.objects.create(
-                    codigo=codigo,
-                    nome=nome,
-                    unidade=unidade or None,
-                    ativo=ativo,
+                with transaction.atomic():
+                    if item is None:
+                        item = modelo(codigo=codigo)
+                    item.codigo = codigo
+                    item.nome = nome
+                    item.unidade = unidade or None
+                    item.ativo = ativo
+                    item.save()
+                    if com_classes:
+                        item.classe_requisicao.set(classe_ids)
+                if fetch:
+                    return resposta_ok(
+                        f"Produto {item.codigo} {'criado' if acao == 'criar' else 'atualizado'}.",
+                        status=201 if acao == "criar" else 200,
+                        item={"id": item.id, "codigo": item.codigo},
+                    )
+                if acao == "criar":
+                    return voltar_para_lista(busca=codigo)
+                return voltar_para_lista()
+
+        elif acao == "excluir":
+            item = get_object_or_404(modelo, pk=request.POST.get("item_id"))
+            usos = getattr(item, config["relacao_uso"]).count()
+            if usos:
+                # Excluir apagaria em cascata as solicitações do produto.
+                if fetch:
+                    return resposta_erro(
+                        f"O produto {item.codigo} não pode ser excluído: tem {usos} "
+                        f"solicitaç{'ões' if usos > 1 else 'ão'} de {config['rotulo_uso']} no histórico. "
+                        "Desative o produto para tirá-lo de uso.",
+                        status=409,
+                    )
+                erro_cadastro = (
+                    f"O produto {item.codigo} não pode ser excluído: tem {usos} "
+                    f"solicitaç{'ões' if usos > 1 else 'ão'} de {config['rotulo_uso']} no histórico. "
+                    "Desative o produto para tirá-lo de uso."
                 )
-                item.classe_requisicao.set(classe_ids)
-                return redirect(f"{request.path}?search={codigo}")
+                item_form = {
+                    "id": item.id,
+                    "codigo": item.codigo,
+                    "nome": item.nome,
+                    "unidade": item.unidade or "",
+                    "ativo": item.ativo,
+                    "classes": [str(c) for c in item.classe_requisicao.values_list("id", flat=True)] if com_classes else [],
+                }
+            else:
+                codigo_excluido = item.codigo
+                item.delete()
+                if fetch:
+                    return resposta_ok(f"Produto {codigo_excluido} excluído.")
+                return voltar_para_lista()
 
         else:
-            item = get_object_or_404(ItensSolicitacao, pk=request.POST.get("item_id"))
+            item = get_object_or_404(modelo, pk=request.POST.get("item_id"))
             item.ativo = not item.ativo
             item.save(update_fields=["ativo"])
-            params = {}
-            if search:
-                params["search"] = search
-            if status:
-                params["status"] = status
-            if page:
-                params["page"] = page
-            if params:
-                return redirect(f"{request.path}?{urlencode(params)}")
-            return redirect("gerenciar_requisicoes_almox")
+            if fetch:
+                return resposta_ok(f"Produto {item.codigo} {'ativado' if item.ativo else 'desativado'}.")
+            return voltar_para_lista()
 
-    itens_qs = ItensSolicitacao.objects.prefetch_related("classe_requisicao")
+    itens_qs = modelo.objects.annotate(total_usos=Count(config["relacao_uso"], distinct=True))
+    if com_classes:
+        itens_qs = itens_qs.prefetch_related("classe_requisicao")
     if search:
         itens_qs = itens_qs.filter(Q(codigo__icontains=search) | Q(nome__icontains=search))
     if status == "ativos":
@@ -873,8 +1017,6 @@ def gerenciar_requisicoes_almox(request):
 
     itens_qs = itens_qs.order_by("-ativo", "codigo", "nome")
     total_itens = itens_qs.count()
-    total_ativos = itens_qs.filter(ativo=True).count()
-    total_inativos = total_itens - total_ativos
     paginator = Paginator(itens_qs, 20)
     page_obj = paginator.get_page(page)
 
@@ -886,113 +1028,32 @@ def gerenciar_requisicoes_almox(request):
     query_string = urlencode(query_base)
 
     context = {
+        "config": config,
         "itens": page_obj,
         "page_obj": page_obj,
         "query_string": query_string,
         "search": search,
         "status": status,
         "total_itens": total_itens,
-        "total_ativos": total_ativos,
-        "total_inativos": total_inativos,
-        "classes_requisicao": ClasseRequisicao.objects.order_by("nome"),
+        "classes_requisicao": ClasseRequisicao.objects.order_by("nome") if com_classes else [],
         "erro_cadastro": erro_cadastro,
-        "novo_item_form": novo_item_form,
+        "item_form": item_form,
     }
-    return render(request, "home/requisicoes_almox.html", context)
+    if fetch:
+        # filtro, busca, paginação e recarga depois de salvar: só a tabela
+        return render(request, "home/_produtos_almox_lista.html", context)
+    return render(request, "home/produtos_almox.html", context)
+
+
+@login_required
+def gerenciar_requisicoes_almox(request):
+    if not _usuario_pode_gerir_cadastro_almox(request):
+        return HttpResponseForbidden("Sem permissao para gerenciar produtos requisitaveis do almoxarifado.")
+    return _gerenciar_produtos_almox(request, "requisicao")
 
 
 @login_required
 def gerenciar_transferencias_almox(request):
     if not _usuario_pode_gerir_cadastro_almox(request):
         return HttpResponseForbidden("Sem permissao para gerenciar produtos transferiveis do almoxarifado.")
-
-    search = (request.GET.get("search") or request.POST.get("search") or "").strip()
-    status = (request.GET.get("status") or request.POST.get("status") or "").strip()
-    page = request.GET.get("page") or request.POST.get("page") or 1
-    erro_cadastro = ""
-    novo_item_form = {
-        "codigo": "",
-        "nome": "",
-        "unidade": "",
-        "ativo": True,
-    }
-
-    if request.method == "POST":
-        acao = request.POST.get("acao")
-
-        if acao == "criar":
-            codigo = (request.POST.get("codigo") or "").strip()
-            nome = (request.POST.get("nome") or "").strip()
-            unidade = (request.POST.get("unidade") or "").strip()
-            ativo = request.POST.get("ativo") == "on"
-
-            novo_item_form = {
-                "codigo": codigo,
-                "nome": nome,
-                "unidade": unidade,
-                "ativo": ativo,
-            }
-
-            if not codigo or not nome:
-                erro_cadastro = "Informe código e nome do produto."
-            elif ItensTransferencia.objects.filter(codigo=codigo).exists():
-                erro_cadastro = "Já existe um produto com este código."
-            else:
-                ItensTransferencia.objects.create(
-                    codigo=codigo,
-                    nome=nome,
-                    unidade=unidade or None,
-                    ativo=ativo,
-                )
-                return redirect(f"{request.path}?search={codigo}")
-
-        else:
-            item = get_object_or_404(ItensTransferencia, pk=request.POST.get("item_id"))
-            item.ativo = not item.ativo
-            item.save(update_fields=["ativo"])
-            params = {}
-            if search:
-                params["search"] = search
-            if status:
-                params["status"] = status
-            if page:
-                params["page"] = page
-            if params:
-                return redirect(f"{request.path}?{urlencode(params)}")
-            return redirect("gerenciar_transferencias_almox")
-
-    itens_qs = ItensTransferencia.objects.all()
-    if search:
-        itens_qs = itens_qs.filter(Q(codigo__icontains=search) | Q(nome__icontains=search))
-    if status == "ativos":
-        itens_qs = itens_qs.filter(ativo=True)
-    elif status == "inativos":
-        itens_qs = itens_qs.filter(ativo=False)
-
-    itens_qs = itens_qs.order_by("-ativo", "codigo", "nome")
-    total_itens = itens_qs.count()
-    total_ativos = itens_qs.filter(ativo=True).count()
-    total_inativos = total_itens - total_ativos
-    paginator = Paginator(itens_qs, 20)
-    page_obj = paginator.get_page(page)
-
-    query_base = {}
-    if search:
-        query_base["search"] = search
-    if status:
-        query_base["status"] = status
-    query_string = urlencode(query_base)
-
-    context = {
-        "itens": page_obj,
-        "page_obj": page_obj,
-        "query_string": query_string,
-        "search": search,
-        "status": status,
-        "total_itens": total_itens,
-        "total_ativos": total_ativos,
-        "total_inativos": total_inativos,
-        "erro_cadastro": erro_cadastro,
-        "novo_item_form": novo_item_form,
-    }
-    return render(request, "home/transferencias_almox.html", context)
+    return _gerenciar_produtos_almox(request, "transferencia")

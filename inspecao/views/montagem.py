@@ -1,5 +1,8 @@
 from django.shortcuts import render, get_object_or_404
 from django.http import JsonResponse
+from django.contrib.auth.decorators import login_required
+
+from core.respostas import resposta_erro, resposta_ok
 from django.core.paginator import Paginator
 from django.db.models import (
     Q,
@@ -9,7 +12,16 @@ from django.db import transaction
 from django.utils import timezone
 from django.db import connection
 
-from apontamento_montagem.models import ConjuntosInspecionados
+from apontamento_montagem.models import ConjuntosInspecionados, PecasOrdem as PecasOrdemMontagem
+from cadastro.models import CarretasExplodidas
+from apontamento_montagem.regras_inspecao import (
+    CELULAS_SEMPRE_INSPECIONADAS,
+    _chave_codigo_inspecao,
+    _extrair_codigo_peca,
+    _extrair_descricao_peca,
+    _normalizar_codigo_inspecao,
+    celula_sempre_inspecionada,
+)
 from ..models import (
     Inspecao,
     DadosExecucaoInspecao,
@@ -31,6 +43,9 @@ from datetime import datetime, timedelta
 import unicodedata
 from collections import defaultdict
 import json
+import logging
+
+logger = logging.getLogger(__name__)
 
 # Abas "A inspecionar" e "Reinspeção": sem nenhum filtro aplicado a lista
 # mostra so os registros dos ultimos DIAS_PADRAO_LISTA dias. Qualquer filtro
@@ -134,28 +149,221 @@ def inspecao_montagem(request):
     )
 
 
+@login_required
 def conjuntos_inspecionados_montagem(request):
+    """Tela de gestão das peças da montagem que geram (ou não) inspeção.
 
-    if request.method == "GET":
+    Lista os conjuntos do cadastro de Carretas explodidas e cruza com a lista
+    de ConjuntosInspecionados e com as células que sempre inspecionam, usando
+    a mesma regra da finalização (apontamento_montagem/regras_inspecao.py).
+    """
+    if request.method != "GET":
+        return JsonResponse({"error": "Método não permitido"}, status=405)
 
-        conjuntos = ConjuntosInspecionados.objects.all()
+    return render(
+        request,
+        "conjuntos_inspecionados.html",
+        {
+            "celulas_sempre": sorted(c.title() for c in CELULAS_SEMPRE_INSPECIONADAS),
+        },
+    )
 
-        conjuntos_inspecionados = [
-            {
-                "id": conjunto.id,
-                "codigo": conjunto.codigo,
-                "descricao": conjunto.descricao,
+
+def api_pecas_inspecao_montagem(request):
+    """Cadastro das peças (conjuntos) da montagem e se cada uma gera inspeção.
+
+    Base: conjuntos do cadastro de Carretas explodidas (conjunto_peca) que têm
+    célula de montagem (coluna grupo2) - os sem célula são variantes de pintura
+    e afins. Códigos da lista de inspeção fora disso também voltam, marcados
+    com no_cadastro=False.
+    Uma linha por código (chave normalizada, ver regras_inspecao.py).
+    """
+    if request.method != "GET":
+        return JsonResponse({"error": "Método não permitido"}, status=405)
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Não autenticado"}, status=401)
+
+    cadastrados = defaultdict(list)
+    for conj in ConjuntosInspecionados.objects.all().order_by("id"):
+        cadastrados[_chave_codigo_inspecao(conj.codigo)].append(conj)
+
+    pecas = {}
+    linhas = (
+        CarretasExplodidas.objects.exclude(conjunto_peca__isnull=True)
+        .exclude(conjunto_peca="")
+        .exclude(grupo2__isnull=True)
+        .exclude(grupo2="")
+        .exclude(grupo2__iexact="nan")
+        .values_list("conjunto_peca", "grupo2")
+        .distinct()
+    )
+    for conjunto_peca, celula in linhas:
+        codigo = _extrair_codigo_peca(conjunto_peca)
+        chave = _chave_codigo_inspecao(codigo)
+        if not chave:
+            continue
+        item = pecas.setdefault(chave, {
+            "codigo": codigo,
+            "descricao": _extrair_descricao_peca(conjunto_peca),
+            "celulas": set(),
+            "no_cadastro": True,
+        })
+        if not item["descricao"]:
+            item["descricao"] = _extrair_descricao_peca(conjunto_peca)
+        item["celulas"].add(celula.strip())
+
+    for chave, conjs in cadastrados.items():
+        if chave and chave not in pecas:
+            pecas[chave] = {
+                "codigo": conjs[0].codigo,
+                "descricao": conjs[0].descricao,
+                "celulas": set(),
+                "no_cadastro": False,
             }
-            for conjunto in conjuntos
-        ]
 
-        return render(
-            request,
-            "conjuntos_inspecionados.html",
-            {"conjuntos": conjuntos_inspecionados},
-        )
+    dados = []
+    for chave, item in pecas.items():
+        na_lista = chave in cadastrados
+        celulas = [{"nome": c, "sempre": celula_sempre_inspecionada(c)} for c in sorted(item["celulas"])]
+        if na_lista:
+            situacao = "lista"
+        elif celulas and all(c["sempre"] for c in celulas):
+            situacao = "celula"
+        elif any(c["sempre"] for c in celulas):
+            situacao = "parcial"
+        else:
+            situacao = "nao"
+        dados.append({
+            "chave": chave,
+            "codigo": item["codigo"],
+            "descricao": item["descricao"] or (cadastrados[chave][0].descricao if na_lista else ""),
+            "celulas": celulas,
+            "no_cadastro": item["no_cadastro"],
+            "na_lista": na_lista,
+            "situacao": situacao,
+        })
+    dados.sort(key=lambda d: d["codigo"])
+
+    return JsonResponse({"pecas": dados})
+
+
+def api_buscar_pecas_inspecao_montagem(request):
+    """Busca para o "Adicionar código" da tela de peças inspecionadas.
+
+    Procura (código ou descrição) nos conjuntos do cadastro de Carretas
+    explodidas - inclusive os sem célula de montagem - e nas peças já
+    apontadas na montagem. Até 30 resultados, um por código.
+    """
+    if request.method != "GET":
+        return JsonResponse({"error": "Método não permitido"}, status=405)
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Não autenticado"}, status=401)
+
+    termo = (request.GET.get("q") or "").strip()
+    if len(termo) < 2:
+        return JsonResponse({"resultados": []})
+
+    na_lista = {_chave_codigo_inspecao(c) for c in ConjuntosInspecionados.objects.values_list("codigo", flat=True)}
+    resultados = {}
+
+    def adicionar(texto, origem):
+        codigo = _extrair_codigo_peca(texto)
+        chave = _chave_codigo_inspecao(codigo)
+        if not chave:
+            return
+        item = resultados.setdefault(chave, {
+            "codigo": codigo,
+            "descricao": _extrair_descricao_peca(texto),
+            "origens": [],
+            "na_lista": chave in na_lista,
+        })
+        if not item["descricao"]:
+            item["descricao"] = _extrair_descricao_peca(texto)
+        if origem not in item["origens"]:
+            item["origens"].append(origem)
+
+    for texto in (
+        CarretasExplodidas.objects.filter(conjunto_peca__icontains=termo)
+        .values_list("conjunto_peca", flat=True).distinct()[:60]
+    ):
+        adicionar(texto, "Carretas explodidas")
+    for texto in (
+        PecasOrdemMontagem.objects.filter(peca__icontains=termo)
+        .values_list("peca", flat=True).distinct()[:60]
+    ):
+        adicionar(texto, "Apontada na montagem")
+
+    termo_up = termo.upper()
+    dados = sorted(
+        resultados.values(),
+        key=lambda r: (not r["codigo"].upper().startswith(termo_up), r["codigo"]),
+    )[:30]
+    return JsonResponse({"resultados": dados})
+
+
+def api_alterar_pecas_inspecao_montagem(request):
+    """Inclui ou retira códigos da lista de peças inspecionadas da montagem.
+
+    Body JSON: {"inspecionar": true|false, "itens": [{"codigo": "...", "descricao": "..."}]}
+    Retirar apaga todos os cadastros com a mesma chave normalizada (ex.: 30340
+    e 030340), já que a finalização compara pela chave.
+    """
+    if request.method != "POST":
+        return resposta_erro("Método não permitido.", status=405)
+    if not request.user.is_authenticated:
+        return resposta_erro("Sessão expirada. Entre novamente.", status=401)
+    try:
+        body = json.loads(request.body or "{}")
+    except ValueError:
+        return resposta_erro("Dados inválidos.")
+
+    inspecionar = body.get("inspecionar")
+    itens = body.get("itens") or []
+    if not isinstance(inspecionar, bool) or not isinstance(itens, list) or not itens:
+        return resposta_erro("Selecione ao menos uma peça.")
+
+    alvo = {}
+    for it in itens:
+        codigo = _normalizar_codigo_inspecao((it or {}).get("codigo"))
+        chave = _chave_codigo_inspecao(codigo)
+        if not chave:
+            continue
+        if len(codigo) > 55:
+            return resposta_erro(f"Código muito longo: {codigo[:20]}...")
+        descricao = str((it or {}).get("descricao") or "").strip()[:200] or codigo
+        alvo.setdefault(chave, (codigo, descricao))
+    if not alvo:
+        return resposta_erro("Nenhum código válido.")
+
+    with transaction.atomic():
+        existentes = defaultdict(list)
+        for conj in ConjuntosInspecionados.objects.select_for_update().all():
+            existentes[_chave_codigo_inspecao(conj.codigo)].append(conj.id)
+
+        if inspecionar:
+            novos = [
+                ConjuntosInspecionados(codigo=codigo, descricao=descricao)
+                for chave, (codigo, descricao) in alvo.items()
+                if chave not in existentes
+            ]
+            ConjuntosInspecionados.objects.bulk_create(novos)
+            alterados = len(novos)
+        else:
+            ids = [i for chave in alvo for i in existentes.get(chave, [])]
+            ConjuntosInspecionados.objects.filter(id__in=ids).delete()
+            alterados = len([chave for chave in alvo if chave in existentes])
+
+    logger.info(
+        "pecas inspecao montagem: %s %s codigo(s) por %s: %s",
+        "incluiu" if inspecionar else "retirou", alterados, request.user.username,
+        ", ".join(c for c, _ in alvo.values())[:500],
+    )
+    codigos = [c for c, _ in alvo.values()]
+    if len(codigos) == 1:
+        mensagem = f"{codigos[0]} {'incluído na' if inspecionar else 'retirado da'} inspeção."
     else:
-        return JsonResponse({"error": "Método não permitido"}, status=403)
+        mensagem = f"{alterados} código(s) {'incluído(s) na' if inspecionar else 'retirado(s) da'} inspeção."
+    return resposta_ok(mensagem, alterados=alterados, inspecionar=inspecionar)
 
 
 def add_remove_conjuntos_inspecionados(request, codigo=None):
@@ -1056,15 +1264,34 @@ def indicador_montagem_resumo_analise_temporal(request):
         INNER JOIN apontamento_v2.inspecao_dadosexecucaoinspecao dei ON dei.inspecao_id = i.id
         WHERE app.data >= %(data_inicio)s AND app.data < %(data_fim)s
         GROUP BY EXTRACT(YEAR FROM app.data), EXTRACT(MONTH FROM app.data)
+    ),
+    -- peças que geraram inspeção ao finalizar (código na lista de conjuntos
+    -- inspecionados ou célula que sempre inspeciona): base do percentual
+    -- "proporcional" do quadro do topo da tela de inspeção
+    elegiveis_total AS (
+        SELECT
+            EXTRACT(YEAR FROM app.data) AS ano,
+            EXTRACT(MONTH FROM app.data) AS mes,
+            SUM(app.qtd_boa) AS total_elegivel
+        FROM apontamento_v2.apontamento_montagem_pecasordem app
+        WHERE app.qtd_boa IS NOT NULL
+            AND app.data >= %(data_inicio)s AND app.data < %(data_fim)s
+            AND EXISTS (
+                SELECT 1 FROM apontamento_v2.inspecao_inspecao i
+                WHERE i.pecas_ordem_montagem_id = app.id
+            )
+        GROUP BY EXTRACT(YEAR FROM app.data), EXTRACT(MONTH FROM app.data)
     )
     SELECT 
         p.ano,
         p.mes,
         p.total_produzido,
+        COALESCE(e.total_elegivel, 0) AS total_elegivel,
         (COALESCE(i.total_conforme, 0) - COALESCE(i.total_nao_conforme, 0)) AS total_conforme,
         COALESCE(i.total_nao_conforme, 0) AS total_nao_conforme
     FROM producao_total p
     LEFT JOIN inspecoes_total i ON p.ano = i.ano AND p.mes = i.mes
+    LEFT JOIN elegiveis_total e ON p.ano = e.ano AND p.mes = e.mes
     ORDER BY p.ano, p.mes;
     """
 
@@ -1080,7 +1307,7 @@ def indicador_montagem_resumo_analise_temporal(request):
 
     resultado = []
     for row in rows:
-        ano, mes_num, total_prod, total_conf, total_nc = row
+        ano, mes_num, total_prod, total_elegivel, total_conf, total_nc = row
         total_insp = total_nc + total_conf
         perc_insp = (total_insp / total_prod) * 100 if total_prod else 0
 
@@ -1088,6 +1315,7 @@ def indicador_montagem_resumo_analise_temporal(request):
             {
                 "Data": f"{int(ano)}-{int(mes_num):02}",
                 "N° de peças produzidas": int(total_prod or 0),
+                "N° de peças que geram inspeção": int(total_elegivel or 0),
                 "N° de inspeções": int(total_insp or 0),
                 "N° de não conformidades": int(total_nc or 0),
                 "% de inspeção": f"{perc_insp:.2f} %",

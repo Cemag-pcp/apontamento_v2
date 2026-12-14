@@ -10,7 +10,7 @@ from django.core.paginator import Paginator, EmptyPage
 from django.views.decorators.http import require_GET
 from django.utils.timezone import now,localtime, localdate
 from django.utils.dateparse import parse_date
-from django.db.models import Q,Prefetch,Count,OuterRef, Subquery, Sum, F, Exists, Value, IntegerField
+from django.db.models import Q,Prefetch,Count,OuterRef, Subquery, Sum, F, Exists, Value, IntegerField, Case, When
 from django.db.models.functions import Coalesce
 from django.contrib.auth.decorators import login_required
 from django.views.decorators.csrf import csrf_exempt
@@ -414,7 +414,13 @@ def get_ordens_criadas(request):
             'status_prioridade', 'maquina__id', 'maquina__nome',
         )
         .annotate(
-            prioridade_ordenacao=Coalesce('ordem_prioridade', Value(999999), output_field=IntegerField()),
+            prioridade_ordenacao=Case(
+                # finalizada não está mais na fila: a prioridade que sobrou não pode empurrar
+                # as finalizadas recentes para o fim da lista
+                When(status_atual='finalizada', then=Value(999999)),
+                default=Coalesce('ordem_prioridade', Value(999999)),
+                output_field=IntegerField(),
+            ),
         )
         .order_by('status_prioridade', 'prioridade_ordenacao', '-ultima_atualizacao')
     )

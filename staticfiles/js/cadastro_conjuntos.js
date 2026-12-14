@@ -1,471 +1,256 @@
+// Cadastro de conjuntos — segue docs/padrao-telas.md (usa window.UI de static/js/ui-padrao.js).
+// A tela não edita as carretas do conjunto: só mostra os vínculos (o PATCH não envia carreta_ids).
 document.addEventListener('DOMContentLoaded', () => {
     const app = document.getElementById('cadastro-conjuntos-app');
     if (!app) return;
 
-    const API_URL = app.dataset.apiUrl;
-    const csrftoken = (() => {
-        const value = `; ${document.cookie}`;
-        const parts = value.split(`; csrftoken=`);
-        if (parts.length === 2) return parts.pop().split(';').shift();
-        return '';
-    })();
+    const API = app.dataset.apiUrl;
 
-    const state = {
-        page: 1,
-        pageSize: 50,
-        filters: {
-            search: '',
-        },
+    const campoAtivo = document.getElementById('f-ativo');
+    const campoBusca = document.getElementById('f-search');
+    const btnLimpar = document.querySelector('#conjuntosFiltros [data-conjuntos-limpar]');
+    const campoPorPagina = document.getElementById('page-size-cadastro');
+    const lista = document.getElementById('conjuntosLista');
+    const tbody = document.getElementById('conjuntos-cadastro-body');
+
+    const modalEl = document.getElementById('cadastro-conjunto-modal');
+    const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+    const form = document.getElementById('conjunto-form');
+    const titulo = document.getElementById('cadastro-conjunto-modal-label');
+    const btnSalvar = document.getElementById('create-conjunto-btn');
+    const blocoCarretas = document.getElementById('c-carretas-bloco');
+    const listaCarretas = document.getElementById('c-carretas');
+    const c = {
+        id: document.getElementById('c-id'),
+        codigo: document.getElementById('c-codigo'),
+        descricao: document.getElementById('c-descricao'),
+        quantidade: document.getElementById('c-quantidade'),
     };
 
-    const tbody = document.getElementById('conjuntos-cadastro-body');
-    const summaryEl = document.getElementById('pagination-summary-cadastro');
-    const pageSizeSelect = document.getElementById('page-size-cadastro');
-    const paginationEl = document.getElementById('cadastro-pagination');
-    const searchInput = document.getElementById('f-search');
-    const applyFiltersBtn = document.getElementById('apply-filters-cadastro');
-    const clearFiltersBtn = document.getElementById('clear-filters-cadastro');
+    const inicial = new URLSearchParams(location.search);
+    const state = {
+        page: Number(inicial.get('page')) || 1,
+        pageSize: Number(inicial.get('page_size')) || 25,
+        itens: new Map(),
+    };
+    campoAtivo.value = inicial.get('ativo') || 'true';
+    campoBusca.value = inicial.get('search') || '';
+    campoPorPagina.value = String(state.pageSize);
 
-    const createBtn = document.getElementById('create-conjunto-btn');
-    const clearFormBtn = document.getElementById('clear-form-btn');
-    const cCodigo = document.getElementById('c-codigo');
-    const cDescricao = document.getElementById('c-descricao');
-    const cQuantidade = document.getElementById('c-quantidade');
-    const modalEl = document.getElementById('cadastro-conjunto-modal');
-    const modal = window.bootstrap && modalEl ? new bootstrap.Modal(modalEl) : null;
-    const confirmStatusModalEl = document.getElementById('confirmar-status-conjunto-modal');
-    const confirmStatusText = document.getElementById('confirmar-status-conjunto-texto');
-    const confirmStatusBtn = document.getElementById('confirmar-status-conjunto-btn');
-    const confirmStatusModal = window.bootstrap && confirmStatusModalEl ? new bootstrap.Modal(confirmStatusModalEl) : null;
-    let pendingStatusChange = null;
+    let controlador = null;
 
-    function setLoading(isLoading) {
-        if (!isLoading) return;
+    const escapeHtml = valor => String(valor ?? '')
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    const traco = '<span class="ui-cinza">-</span>';
 
-        tbody.innerHTML = `
-            <tr>
-                <td colspan="5">
-                    <div class="loading-ghost w-100"></div>
-                </td>
-            </tr>
-        `;
+    function temFiltro() {
+        return !!(campoAtivo.value !== 'true' || campoBusca.value.trim());
     }
 
-    function showAlert(type, message) {
-        if (window.Swal) {
-            Swal.fire({
-                icon: type,
-                title: type === 'success' ? 'Sucesso' : 'Erro',
-                text: message,
-                timer: 2400,
-                showConfirmButton: false,
-            });
-        } else {
-            alert(message);
-        }
+    function parametrosUrl() {
+        const p = new URLSearchParams();
+        if (campoAtivo.value !== 'true') p.set('ativo', campoAtivo.value);
+        const busca = campoBusca.value.trim();
+        if (busca) p.set('search', busca);
+        if (state.page > 1) p.set('page', state.page);
+        if (state.pageSize !== 25) p.set('page_size', state.pageSize);
+        return p;
     }
 
-    function renderRows(items) {
-        if (!items.length) {
-            tbody.innerHTML = `
-                <tr>
-                    <td colspan="6">
-                        <div class="operators-empty-state">Nenhum conjunto encontrado.</div>
-                    </td>
-                </tr>
-            `;
-            return;
-        }
-
-        tbody.innerHTML = '';
-        items.forEach(item => tbody.appendChild(buildRow(item)));
+    // ---------------- tabela ----------------
+    function celulaCarretas(item) {
+        const labels = item.carreta_labels || [];
+        if (!labels.length) return traco;
+        const dica = escapeHtml(labels.join('\n'));
+        return `<span class="ui-pill ui-pill-azul" title="${dica}">${labels.length} ${labels.length === 1 ? 'carreta' : 'carretas'}</span>`;
     }
 
-    function buildRow(item) {
-        const tr = document.createElement('tr');
-        tr.dataset.id = item.id;
-
-        tr.appendChild(textCell(item.id));
-        tr.appendChild(editCell('codigo', item.codigo));
-        tr.appendChild(editCell('descricao', item.descricao));
-        tr.appendChild(editCell('quantidade', item.quantidade, 'number', true));
-
-        const statusTd = document.createElement('td');
-        statusTd.innerHTML = buildStatusMarkup(item.ativo);
-        tr.appendChild(statusTd);
-
-        const actionTd = document.createElement('td');
-        const actionsWrapper = document.createElement('div');
-        actionsWrapper.className = 'row-actions';
-
-        const saveBtn = document.createElement('button');
-        saveBtn.type = 'button';
-        saveBtn.className = 'icon-action-button';
-        saveBtn.title = 'Salvar';
-        saveBtn.setAttribute('aria-label', `Salvar conjunto ${item.codigo || item.id}`);
-        saveBtn.innerHTML = '<i class="bi bi-save"></i>';
-        saveBtn.addEventListener('click', () => handleSave(tr, saveBtn));
-
-        const toggleBtn = document.createElement('button');
-        toggleBtn.type = 'button';
-        toggleBtn.className = `icon-action-button${item.ativo ? ' danger' : ''}`;
-        toggleBtn.title = item.ativo ? 'Inativar' : 'Ativar';
-        toggleBtn.setAttribute('aria-label', `${item.ativo ? 'Inativar' : 'Ativar'} conjunto ${item.codigo || item.id}`);
-        toggleBtn.innerHTML = item.ativo
-            ? '<i class="bi bi-slash-circle"></i>'
-            : '<i class="bi bi-check-circle"></i>';
-        toggleBtn.addEventListener('click', () => openStatusConfirm(item, toggleBtn, statusTd));
-
-        actionsWrapper.appendChild(saveBtn);
-        actionsWrapper.appendChild(toggleBtn);
-        actionTd.appendChild(actionsWrapper);
-        tr.appendChild(actionTd);
-
-        return tr;
-    }
-
-    function buildStatusMarkup(isActive) {
+    function linha(item) {
+        const ativo = item.ativo;
         return `
-            <span class="status-pill ${isActive ? 'is-active' : 'is-inactive'}">
-                <span class="status-dot"></span>
-                ${isActive ? 'Ativo' : 'Inativo'}
-            </span>
-        `;
+        <tr>
+            <td class="ui-destaque">${escapeHtml(item.codigo)}</td>
+            <td>${item.descricao ? escapeHtml(item.descricao) : traco}</td>
+            <td class="ui-num">${item.quantidade != null ? escapeHtml(item.quantidade) : traco}</td>
+            <td>${celulaCarretas(item)}</td>
+            <td>${ativo ? '<span class="ui-pill ui-pill-verde">Ativo</span>' : '<span class="ui-pill ui-pill-cinza">Inativo</span>'}</td>
+            <td class="text-end">
+                <div class="dropdown">
+                    <button type="button" class="ui-acoes" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false" aria-label="Ações de ${escapeHtml(item.codigo)}">
+                        <i class="bi bi-three-dots"></i>
+                    </button>
+                    <ul class="dropdown-menu dropdown-menu-end ui-menu">
+                        <li><button type="button" class="dropdown-item" data-conjunto-editar="${item.id}"><i class="bi bi-pencil"></i> Editar</button></li>
+                        <li><hr class="dropdown-divider"></li>
+                        <li><button type="button" class="dropdown-item ${ativo ? 'text-danger' : 'text-success'}" data-conjunto-alternar="${item.id}">
+                            <i class="bi ${ativo ? 'bi-slash-circle' : 'bi-check-circle'}"></i> ${ativo ? 'Desativar' : 'Ativar'}
+                        </button></li>
+                    </ul>
+                </div>
+            </td>
+        </tr>`;
     }
 
-    function textCell(content) {
-        const td = document.createElement('td');
-        td.className = 'table-id-cell';
-        td.textContent = content ?? '-';
-        return td;
-    }
+    function renderRodape(page, pageSize, total, totalPages) {
+        const inicio = total === 0 ? 0 : (page - 1) * pageSize + 1;
+        const fim = Math.min(page * pageSize, total);
+        document.getElementById('pagination-summary-cadastro').textContent = total ? `Resultados: ${inicio} - ${fim} de ${total}` : 'Resultados: 0';
 
-    function editCell(name, value, type = 'text', numeric = false) {
-        const td = document.createElement('td');
-        td.className = numeric ? 'table-input-cell is-numeric' : 'table-input-cell';
-        const input = document.createElement('input');
-        input.className = `form-control form-control-sm table-inline-input${numeric ? ' text-end' : ''}`;
-        input.name = name;
-        input.type = type;
-        input.value = value ?? '';
-        td.appendChild(input);
-        return td;
-    }
-
-    function collectRowPayload(row) {
-        const payload = { id: Number(row.dataset.id) };
-        const fields = ['codigo', 'descricao', 'quantidade'];
-
-        fields.forEach(field => {
-            const input = row.querySelector(`[name="${field}"]`);
-            if (!input) return;
-            payload[field] = input.value;
-        });
-
-        if (payload.quantidade !== '') {
-            payload.quantidade = parseInt(payload.quantidade, 10);
+        const item = (pagina, rotulo, extra = '') => `<a href="#" class="ui-paginacao-item ${extra}" data-page="${pagina}">${rotulo}</a>`;
+        const partes = [item(page - 1, '<i class="bi bi-chevron-left"></i>', page <= 1 ? 'desabilitada' : '')];
+        for (let n = 1; n <= totalPages; n++) {
+            if (n === page) partes.push(`<span class="ui-paginacao-item ativa" aria-current="page">${n}</span>`);
+            else if (n === 1 || n === totalPages || Math.abs(n - page) <= 2) partes.push(item(n, n));
+            else if (Math.abs(n - page) === 3) partes.push('<span class="ui-paginacao-item desabilitada">…</span>');
         }
-
-        return payload;
+        partes.push(item(page + 1, '<i class="bi bi-chevron-right"></i>', page >= totalPages ? 'desabilitada' : ''));
+        document.getElementById('cadastro-pagination').innerHTML = partes.join('');
     }
 
-    async function handleSave(row, button) {
-        const payload = collectRowPayload(row);
-        button.disabled = true;
-        button.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>';
+    async function carregarTabela() {
+        btnLimpar.classList.toggle('d-none', !temFiltro());
+        const p = parametrosUrl();
+        history.replaceState(null, '', location.pathname + (p.toString() ? `?${p}` : ''));
 
+        const consulta = new URLSearchParams();
+        consulta.set('ativo', campoAtivo.value);
+        const busca = campoBusca.value.trim();
+        if (busca) consulta.set('search', busca);
+        consulta.set('page', state.page);
+        consulta.set('page_size', state.pageSize);
+        consulta.set('sem_meta', '1');
+
+        if (controlador) controlador.abort();
+        controlador = new AbortController();
+        lista.classList.add('ui-carregando');
         try {
-            const response = await fetch(API_URL, {
-                method: 'PATCH',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRFToken': csrftoken,
-                },
-                body: JSON.stringify(payload),
-            });
-
-            if (!response.ok) {
-                const err = await response.json().catch(() => ({}));
-                throw new Error(err.error || 'Nao foi possivel salvar.');
-            }
-
-            const data = await response.json();
-            showAlert('success', data.success || 'Salvo com sucesso.');
-        } catch (error) {
-            showAlert('error', error.message);
+            const resp = await fetch(`${API}?${consulta}`, { signal: controlador.signal, credentials: 'same-origin' });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.mensagem || data.error || 'Não foi possível carregar os conjuntos.');
+            state.page = data.page;
+            const results = data.results || [];
+            state.itens = new Map(results.map(i => [String(i.id), i]));
+            tbody.innerHTML = results.length ? results.map(linha).join('') :
+                `<tr><td colspan="6" class="ui-vazio">Nenhum conjunto encontrado.${
+                    temFiltro() ? '<div class="mt-2"><button type="button" class="ui-btn ui-btn-claro" data-conjuntos-limpar>Limpar filtros</button></div>' : ''
+                }</td></tr>`;
+            renderRodape(data.page, data.page_size, data.total_items, data.total_pages || 1);
+        } catch (e) {
+            if (e.name === 'AbortError') return;
+            UI.toast(e.message, 'erro');
         } finally {
-            button.disabled = false;
-            button.innerHTML = '<i class="bi bi-save"></i>';
+            lista.classList.remove('ui-carregando');
         }
     }
 
-    function openStatusConfirm(item, button, statusTd) {
-        pendingStatusChange = {
-            id: item.id,
-            codigo: item.codigo || item.id,
-            button,
-            statusTd,
-            active: !!item.ativo,
-            item,
-        };
-
-        if (confirmStatusText) {
-            confirmStatusText.textContent = pendingStatusChange.active
-                ? `Deseja inativar o conjunto ${pendingStatusChange.codigo}?`
-                : `Deseja ativar o conjunto ${pendingStatusChange.codigo}?`;
-        }
-
-        if (confirmStatusBtn) {
-            confirmStatusBtn.className = `btn btn-sm ${pendingStatusChange.active ? 'btn-danger' : 'btn-primary'}`;
-            confirmStatusBtn.textContent = pendingStatusChange.active ? 'Inativar' : 'Ativar';
-        }
-
-        if (confirmStatusModal) {
-            confirmStatusModal.show();
-        }
+    function recarregar(voltarPrimeira = true) {
+        if (voltarPrimeira) state.page = 1;
+        return carregarTabela();
     }
 
-    async function handleToggleAtivo() {
-        if (!pendingStatusChange) return;
-
-        const { id, codigo, button, statusTd, item } = pendingStatusChange;
-        button.disabled = true;
-        const originalHtml = button.innerHTML;
-        button.innerHTML = '<span class="spinner-border spinner-border-sm" role="status"></span>';
-        if (confirmStatusBtn) {
-            confirmStatusBtn.disabled = true;
-        }
-
-        try {
-            const response = await fetch(API_URL, {
-                method: 'PUT',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRFToken': csrftoken,
-                },
-                body: JSON.stringify({ id }),
-            });
-
-            if (!response.ok) {
-                const err = await response.json().catch(() => ({}));
-                throw new Error(err.error || 'Nao foi possivel alterar o status.');
-            }
-
-            const data = await response.json();
-            const ativo = !!data.ativo;
-            item.ativo = ativo;
-
-            statusTd.innerHTML = buildStatusMarkup(ativo);
-            button.className = `icon-action-button${ativo ? ' danger' : ''}`;
-            button.title = ativo ? 'Inativar' : 'Ativar';
-            button.setAttribute('aria-label', `${ativo ? 'Inativar' : 'Ativar'} conjunto ${codigo}`);
-            button.innerHTML = ativo
-                ? '<i class="bi bi-slash-circle"></i>'
-                : '<i class="bi bi-check-circle"></i>';
-
-            if (confirmStatusModal) {
-                confirmStatusModal.hide();
-            }
-            pendingStatusChange = null;
-            showAlert('success', data.success || 'Status atualizado.');
-        } catch (error) {
-            showAlert('error', error.message);
-            button.innerHTML = originalHtml;
-        } finally {
-            button.disabled = false;
-            if (confirmStatusBtn) {
-                confirmStatusBtn.disabled = false;
-            }
-        }
+    function limparFiltros() {
+        campoAtivo.value = 'true';
+        campoBusca.value = '';
+        recarregar();
     }
 
-    async function handleCreate() {
-        const payload = {
-            codigo: cCodigo.value.trim(),
-            descricao: cDescricao.value.trim(),
-            quantidade: cQuantidade.value,
-        };
+    // ---------------- modal ----------------
+    function abrirModal(item) {
+        form.reset();
+        UI.limparErros(form);
+        const editando = !!item;
+        c.id.value = editando ? item.id : '';
+        c.codigo.value = editando ? item.codigo : '';
+        c.descricao.value = editando ? (item.descricao || '') : '';
+        c.quantidade.value = editando && item.quantidade != null ? item.quantidade : '';
+        const labels = editando ? (item.carreta_labels || []) : [];
+        blocoCarretas.classList.toggle('d-none', !editando);
+        listaCarretas.innerHTML = labels.length
+            ? labels.map(l => `<span class="ui-pill ui-pill-azul me-1 mb-1 d-inline-block">${escapeHtml(l)}</span>`).join('')
+            : 'Nenhuma carreta vinculada.';
+        titulo.textContent = editando ? `Editar conjunto ${item.codigo}` : 'Novo conjunto';
+        btnSalvar.textContent = editando ? 'Salvar alterações' : 'Cadastrar conjunto';
+        modal.show();
+    }
 
-        if (!payload.codigo) {
-            showAlert('error', 'Codigo e obrigatorio.');
+    async function salvar(ev) {
+        ev.preventDefault();
+        if (Object.keys(UI.validarObrigatorios(form)).length) {
+            UI.toast('Preencha os campos destacados.', 'erro');
             return;
         }
+        const id = c.id.value;
+        const dados = {
+            codigo: c.codigo.value.trim(),
+            descricao: c.descricao.value.trim(),
+            quantidade: c.quantidade.value,
+        };
+        if (id) dados.id = Number(id);
+        try {
+            const r = await UI.enviar(API, dados, { metodo: id ? 'PATCH' : 'POST', botao: btnSalvar });
+            modal.hide();
+            UI.toast(r.mensagem || 'Conjunto salvo.');
+            if (!id) {
+                // mostra o conjunto recém-criado
+                campoBusca.value = dados.codigo;
+                campoAtivo.value = 'true';
+                recarregar();
+            } else {
+                recarregar(false);
+            }
+        } catch (e) {
+            if (e.erros && Object.keys(e.erros).length) UI.marcarErros(form, e.erros);
+            UI.toast(e.message, 'erro');
+        }
+    }
 
-        if (payload.quantidade === '') {
-            showAlert('error', 'Quantidade e obrigatoria.');
+    async function alternar(item) {
+        const desativar = item.ativo;
+        const ok = await UI.confirmar({
+            titulo: `${desativar ? 'Desativar' : 'Ativar'} o conjunto ${item.codigo}?`,
+            texto: item.descricao || '',
+            botao: desativar ? 'Desativar' : 'Ativar',
+            perigo: desativar,
+        });
+        if (!ok) return;
+        try {
+            const r = await UI.enviar(API, { id: item.id }, { metodo: 'PUT' });
+            UI.toast(r.mensagem || 'Conjunto atualizado.');
+            recarregar(false);
+        } catch (e) {
+            UI.toast(e.message, 'erro');
+        }
+    }
+
+    // ---------------- eventos ----------------
+    document.getElementById('btn-novo-conjunto').addEventListener('click', () => abrirModal(null));
+    modalEl.addEventListener('shown.bs.modal', () => c.codigo.focus());
+    form.addEventListener('submit', salvar);
+
+    campoAtivo.addEventListener('change', () => recarregar());
+    campoBusca.addEventListener('input', UI.debounce(() => {
+        if (campoBusca.value.trim().length === 1) return; // espera ao menos 2 caracteres (ou vazio para limpar)
+        recarregar();
+    }, 300));
+    campoPorPagina.addEventListener('change', () => { state.pageSize = Number(campoPorPagina.value); recarregar(); });
+    btnLimpar.addEventListener('click', limparFiltros);
+
+    lista.addEventListener('click', ev => {
+        const pag = ev.target.closest('.ui-paginacao-item[data-page]');
+        if (pag) {
+            ev.preventDefault();
+            if (pag.classList.contains('desabilitada')) return;
+            state.page = Number(pag.dataset.page);
+            carregarTabela().then(() => lista.scrollIntoView({ block: 'start', behavior: 'smooth' }));
             return;
         }
-
-        payload.quantidade = parseInt(payload.quantidade, 10);
-
-        createBtn.disabled = true;
-        createBtn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>';
-
-        try {
-            const response = await fetch(API_URL, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRFToken': csrftoken,
-                },
-                body: JSON.stringify(payload),
-            });
-
-            if (!response.ok) {
-                const err = await response.json().catch(() => ({}));
-                throw new Error(err.error || 'Nao foi possivel criar.');
-            }
-
-            showAlert('success', 'Conjunto criado com sucesso.');
-            clearForm();
-            if (modal) {
-                modal.hide();
-            }
-            loadPage();
-        } catch (error) {
-            showAlert('error', error.message);
-        } finally {
-            createBtn.disabled = false;
-            createBtn.innerHTML = '<i class="bi bi-plus-lg me-1"></i>Criar conjunto';
-        }
-    }
-
-    function clearForm() {
-        cCodigo.value = '';
-        cDescricao.value = '';
-        cQuantidade.value = '';
-    }
-
-    async function loadPage() {
-        setLoading(true);
-
-        try {
-            const params = new URLSearchParams({
-                page: state.page,
-                page_size: state.pageSize,
-            });
-
-            if (state.filters.search) {
-                params.append('search', state.filters.search);
-            }
-
-            const response = await fetch(`${API_URL}?${params.toString()}`);
-            if (!response.ok) {
-                const err = await response.json().catch(() => ({}));
-                throw new Error(err.error || 'Nao foi possivel carregar os dados.');
-            }
-
-            const data = await response.json();
-            renderRows(data.results || []);
-            updateMeta(data);
-        } catch (error) {
-            tbody.innerHTML = `
-                <tr>
-                    <td colspan="6">
-                        <div class="operators-empty-state text-danger">${error.message}</div>
-                    </td>
-                </tr>
-            `;
-        }
-    }
-
-    function updateMeta(meta) {
-        const total = Number(meta.total_items || 0);
-        const currentPage = Number(meta.page || 1);
-        const pageSize = Number(meta.page_size || state.pageSize || 10);
-        const totalPages = Math.max(1, Number(meta.total_pages || 1));
-        const start = total === 0 ? 0 : ((currentPage - 1) * pageSize) + 1;
-        const end = total === 0 ? 0 : Math.min(currentPage * pageSize, total);
-
-        summaryEl.textContent = `${start}-${end} of ${total}`;
-        renderPagination(currentPage, totalPages);
-    }
-
-    function renderPagination(currentPage, totalPages) {
-        if (!paginationEl) return;
-
-        const pages = [1];
-        for (let page = currentPage - 1; page <= currentPage + 1; page += 1) {
-            if (page > 1 && page < totalPages) {
-                pages.push(page);
-            }
-        }
-        if (totalPages > 1) {
-            pages.push(totalPages);
-        }
-
-        const dedupedPages = [...new Set(pages)].sort((a, b) => a - b);
-        const items = [];
-
-        items.push(`
-            <button class="pagination-button" data-page="${Math.max(1, currentPage - 1)}" ${currentPage === 1 ? 'disabled' : ''} aria-label="Pagina anterior">
-                <i class="bi bi-chevron-left"></i>
-            </button>
-        `);
-
-        dedupedPages.forEach((page, index) => {
-            const previous = dedupedPages[index - 1];
-            if (previous && page - previous > 1) {
-                items.push('<span class="pagination-button" aria-hidden="true">...</span>');
-            }
-
-            items.push(`
-                <button class="pagination-button ${page === currentPage ? 'is-active' : ''}" data-page="${page}">
-                    ${page}
-                </button>
-            `);
-        });
-
-        items.push(`
-            <button class="pagination-button" data-page="${Math.min(totalPages, currentPage + 1)}" ${currentPage === totalPages ? 'disabled' : ''} aria-label="Proxima pagina">
-                <i class="bi bi-chevron-right"></i>
-            </button>
-        `);
-
-        paginationEl.innerHTML = items.join('');
-    }
-
-    pageSizeSelect.addEventListener('change', () => {
-        state.pageSize = Number(pageSizeSelect.value);
-        state.page = 1;
-        loadPage();
+        if (ev.target.closest('[data-conjuntos-limpar]')) { limparFiltros(); return; }
+        const editar = ev.target.closest('[data-conjunto-editar]');
+        if (editar) { const item = state.itens.get(editar.dataset.conjuntoEditar); if (item) abrirModal(item); return; }
+        const alt = ev.target.closest('[data-conjunto-alternar]');
+        if (alt) { const item = state.itens.get(alt.dataset.conjuntoAlternar); if (item) alternar(item); }
     });
 
-    paginationEl?.addEventListener('click', event => {
-        const button = event.target.closest('[data-page]');
-        if (!button || button.disabled) return;
-        state.page = Number(button.dataset.page);
-        loadPage();
-    });
-
-    applyFiltersBtn.addEventListener('click', () => {
-        state.page = 1;
-        state.filters.search = searchInput.value.trim();
-        loadPage();
-    });
-
-    clearFiltersBtn.addEventListener('click', () => {
-        searchInput.value = '';
-        state.page = 1;
-        state.filters.search = '';
-        loadPage();
-    });
-
-    createBtn.addEventListener('click', handleCreate);
-    clearFormBtn.addEventListener('click', clearForm);
-    confirmStatusBtn?.addEventListener('click', handleToggleAtivo);
-
-    if (modalEl) {
-        modalEl.addEventListener('hidden.bs.modal', clearForm);
-    }
-    if (confirmStatusModalEl) {
-        confirmStatusModalEl.addEventListener('hidden.bs.modal', () => {
-            pendingStatusChange = null;
-            if (confirmStatusBtn) {
-                confirmStatusBtn.disabled = false;
-            }
-        });
-    }
-
-    loadPage();
+    carregarTabela();
 });

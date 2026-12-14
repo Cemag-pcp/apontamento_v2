@@ -2,112 +2,100 @@
 
 {% load static %}
 
-{% block title %} <title>Cadastro Pecas Estanqueidade</title> {% endblock %}
-
-{% block links %}
-    <link rel="stylesheet" href="/static/css/inspecao.css">
-{% endblock %}
+{% block title %} <title>Peças de Estanqueidade</title> {% endblock %}
 
 {% block content %}
-<form style="display: none;">{% csrf_token %}</form>
+<div class="container-fluid px-4 mt-4 ui-pagina" id="estanqueidade-app" data-api-url="{% url 'inspecao:cadastro-pecas-estanqueidade-criar' %}">
+    <h2 class="ui-titulo mb-3">Peças de Estanqueidade</h2>
 
-<div class="d-flex justify-content-between align-items-baseline flex-wrap gap-2">
-    <h2 class="my-4">Conjuntos Inspecionados</h2>
-    <button class="btn btn-primary" id="btn-abrir-modal-adicionar" type="button">Adicionar item</button>
-</div>
+    <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3 ui-toolbar">
+        <form id="estanqueidadeFiltros" class="d-flex flex-wrap align-items-center gap-2" role="search" onsubmit="return false;">
+            <select class="form-select" id="filtro-tipo" aria-label="Filtro de tipo">
+                <option value="">Todos os tipos</option>
+                {% for valor, label in tipos %}
+                <option value="{{ valor }}">{{ label }}</option>
+                {% endfor %}
+            </select>
+            <div class="ui-busca">
+                <i class="bi bi-search"></i>
+                <input type="search" class="form-control" id="filtro-busca" placeholder="Buscar código ou descrição" aria-label="Buscar por código ou descrição" autocomplete="off">
+            </div>
+            <button type="button" class="ui-btn ui-btn-claro d-none" data-estanqueidade-limpar>Limpar</button>
+        </form>
 
-<div class="card mb-4">
-    <div class="card-body">
-        <div class="row g-3">
-            <div class="col-md-4">
-                <label for="filtro-codigo" class="form-label">Codigo</label>
-                <input type="text" class="form-control" id="filtro-codigo" placeholder="Filtrar por codigo">
+        <button type="button" class="ui-btn ui-btn-primario" id="btn-abrir-modal-adicionar">
+            <i class="bi bi-plus-lg"></i> Nova peça
+        </button>
+    </div>
+
+    <div id="estanqueidadeLista">
+        <div class="ui-card">
+            <div class="table-responsive">
+                <table class="table ui-tabela" id="tabela-pecas-estanqueidade">
+                    <thead>
+                        <tr>
+                            <th>Código</th>
+                            <th>Descrição</th>
+                            <th>Tipo</th>
+                            <th style="width: 48px;"><span class="visually-hidden">Ações</span></th>
+                        </tr>
+                    </thead>
+                    <tbody id="corpo-estanqueidade">
+                        <tr><td colspan="4" class="ui-vazio">Carregando peças...</td></tr>
+                    </tbody>
+                </table>
             </div>
-            <div class="col-md-4">
-                <label for="filtro-descricao" class="form-label">Descricao</label>
-                <input type="text" class="form-control" id="filtro-descricao" placeholder="Filtrar por descricao">
-            </div>
-            <div class="col-md-4">
-                <label for="filtro-tipo" class="form-label">Tipo</label>
-                <select class="form-select" id="filtro-tipo">
-                    <option value="">Todos</option>
-                    {% for valor, label in tipos %}
-                    <option value="{{ valor }}">{{ label }}</option>
-                    {% endfor %}
+        </div>
+
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mt-3 mb-5 ui-rodape">
+            <div class="d-flex align-items-center gap-2">
+                <span id="resumo-estanqueidade">Resultados: 0</span>
+                <select id="por-pagina" class="form-select form-select-sm w-auto" aria-label="Linhas por página">
+                    <option value="10">10 por página</option>
+                    <option value="25" selected>25 por página</option>
+                    <option value="50">50 por página</option>
                 </select>
             </div>
-            <div class="col-12 d-flex gap-2">
-                <button type="button" class="btn btn-primary" id="btn-filtrar">Filtrar</button>
-                <button type="button" class="btn btn-secondary" id="btn-limpar-filtros">Limpar</button>
-            </div>
+            <nav class="ui-paginas" id="paginacao-estanqueidade" aria-label="Paginação"></nav>
         </div>
     </div>
 </div>
 
-<div class="table-responsive">
-    <table class="table" id="tabela-pecas-estanqueidade">
-        <thead>
-            <tr>
-                <th>Codigo</th>
-                <th>Descricao</th>
-                <th>Tipo</th>
-                <th>Acao</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for peca in pecas %}
-            <tr data-codigo="{{ peca.codigo }}" data-descricao="{{ peca.descricao|default:'' }}" data-tipo="{{ peca.tipo }}">
-                <td>{{ peca.codigo }}</td>
-                <td>{{ peca.descricao|default:"" }}</td>
-                <td data-tipo-label="{{ peca.get_tipo_display }}">{{ peca.get_tipo_display }}</td>
-                <td>
-                    <button class="btn btn-outline-primary btn-sm abrir-modal-editar" type="button">Editar</button>
-                </td>
-            </tr>
-            {% empty %}
-            <tr id="linha-vazia-inicial">
-                <td colspan="4" class="text-center text-muted">Nenhum item cadastrado.</td>
-            </tr>
-            {% endfor %}
-        </tbody>
-    </table>
-</div>
-
-<nav aria-label="Navegacao da tabela">
-    <ul class="pagination" id="pagination"></ul>
-</nav>
-
-<div class="modal fade" id="modal-form-peca" data-bs-backdrop="static" data-bs-keyboard="false" tabindex="-1" aria-labelledby="modal-form-peca-label">
+<div class="modal fade" id="modal-form-peca" tabindex="-1" aria-labelledby="modal-form-peca-label" aria-hidden="true">
     <div class="modal-dialog">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title" id="modal-form-peca-label">Adicionar item</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                <h3 class="modal-title fs-6 fw-bold mb-0" id="modal-form-peca-label">Nova peça</h3>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
             </div>
             <div class="modal-body">
-                <input type="hidden" id="codigo-original">
-                <div class="row">
-                    <div class="col-sm-6 mb-3">
-                        <label for="codigo" class="form-label">Codigo</label>
-                        <input class="form-control" type="text" id="codigo">
+                <form id="form-peca-estanqueidade" novalidate>
+                    {% csrf_token %}
+                    <input type="hidden" id="codigo-original">
+                    <div class="row g-3">
+                        <div class="col-sm-6 col-12">
+                            <label for="codigo" class="form-label small fw-semibold">Código <span class="ui-obrigatorio">*</span></label>
+                            <input class="form-control form-control-sm" type="text" id="codigo" name="codigo" maxlength="255" required data-ui-mensagem="Informe o código." autocomplete="off">
+                        </div>
+                        <div class="col-sm-6 col-12">
+                            <label for="tipo" class="form-label small fw-semibold">Tipo <span class="ui-obrigatorio">*</span></label>
+                            <select class="form-select form-select-sm" id="tipo" name="tipo" required data-ui-mensagem="Selecione o tipo.">
+                                <option value="">Selecione...</option>
+                                {% for valor, label in tipos %}
+                                <option value="{{ valor }}">{{ label }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-12">
+                            <label for="descricao" class="form-label small fw-semibold">Descrição</label>
+                            <input class="form-control form-control-sm" type="text" id="descricao" name="descricao" maxlength="255">
+                        </div>
                     </div>
-                    <div class="col-sm-6 mb-3">
-                        <label for="tipo" class="form-label">Tipo</label>
-                        <select class="form-select" id="tipo">
-                            <option value="">Selecione</option>
-                            {% for valor, label in tipos %}
-                            <option value="{{ valor }}">{{ label }}</option>
-                            {% endfor %}
-                        </select>
-                    </div>
-                    <div class="col-12">
-                        <label for="descricao" class="form-label">Descricao</label>
-                        <input class="form-control" type="text" id="descricao">
-                    </div>
-                </div>
+                </form>
             </div>
             <div class="modal-footer">
-                <button class="btn btn-primary" id="salvar-peca" type="button">Salvar</button>
+                <button type="button" class="ui-btn ui-btn-claro" data-bs-dismiss="modal">Cancelar</button>
+                <button type="submit" class="ui-btn ui-btn-primario" form="form-peca-estanqueidade" id="salvar-peca">Cadastrar peça</button>
             </div>
         </div>
     </div>

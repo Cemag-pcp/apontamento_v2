@@ -2,81 +2,129 @@
 
 {% load static %}
 
-{% block title %} <title>Inspeção Montagem</title> {% endblock %}
+{% block title %} <title>Peças inspecionadas · Montagem</title> {% endblock %}
 
 {% block links %}
-    <link rel="stylesheet" href="/static/css/inspecao.css">
-    <link rel="stylesheet" href="/static/css/select2.css">
+<style>
+    #tabela-pecas th.ui-ordenavel { cursor: pointer; user-select: none; }
+    #tabela-pecas th.ui-ordenavel i { font-size: 11px; margin-left: 2px; }
+    #tabela-pecas .form-switch .form-check-input { width: 2.4em; height: 1.25em; cursor: pointer; }
+</style>
 {% endblock %}
 
 {% block content %}
-<div class="d-flex justify-content-between align-items-baseline">
-    <h2 class="my-4">Conjuntos Inspecionados Montagem</h2>
-    <button class="btn btn-primary" id="btn-abrir-modal-adicionar">Adicionar Conjunto</button>
-</div>
+<div class="container-fluid px-4 mt-4 ui-pagina" id="pecas-inspecao-app">
+    <div class="d-flex align-items-center gap-2 mb-3">
+        <h2 class="ui-titulo mb-0">Peças inspecionadas · Montagem</h2>
+        <button type="button" class="ui-acoes" id="btn-regra-inspecao" aria-label="Como a inspeção é gerada"
+                data-bs-toggle="popover" data-bs-trigger="focus" data-bs-placement="bottom" data-bs-html="true"
+                data-bs-title="Quando a montagem gera inspeção"
+                data-bs-content="Ao finalizar, a peça gera inspeção se o código estiver <b>na lista</b> ou se a célula for {% for c in celulas_sempre %}<b>{{ c }}</b>{% if not forloop.last %}{% if forloop.revcounter == 2 %} ou {% else %}, {% endif %}{% endif %}{% endfor %} (essas inspecionam qualquer peça). Alterar a lista vale para as próximas finalizações.">
+            <i class="bi bi-info-circle"></i>
+        </button>
+    </div>
 
-<!-- Filtros -->
-<div class="card mb-4">
-    <div class="card-body">
-        <form id="form-filtro">
-            <div class="row">
-                <div class="col-md-4">
-                    <label for="filtro-codigo" class="form-label">Código</label>
-                    <input type="text" class="form-control" id="filtro-codigo" placeholder="Filtrar por código">
-                </div>
-                <div class="col-md-4">
-                    <label for="filtro-descricao" class="form-label">Descrição</label>
-                    <input type="text" class="form-control" id="filtro-descricao" placeholder="Filtrar por descrição">
-                </div>
-                <div class="col-md-4 d-flex align-items-end">
-                    <button type="button" class="btn btn-primary me-2" id="btn-filtrar">Filtrar</button>
-                    <button type="button" class="btn btn-secondary" id="btn-limpar-filtros">Limpar</button>
-                </div>
+    <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3 ui-toolbar">
+        <form id="pecasInspecaoFiltros" class="d-flex flex-wrap align-items-center gap-2" role="search" onsubmit="return false;">
+            <select class="form-select" id="filtro-situacao" aria-label="Filtro de situação">
+                <option value="">Todas as situações</option>
+                <option value="gera">Gera inspeção</option>
+                <option value="nao">Não gera inspeção</option>
+                <option value="parcial">Parcial (só em algumas células)</option>
+                <option value="lista">Na lista</option>
+                <option value="fora_lista">Fora da lista</option>
+                <option value="fora_cadastro">Na lista, sem célula no cadastro</option>
+            </select>
+            <select class="form-select" id="filtro-celula" aria-label="Filtro de célula">
+                <option value="">Todas as células</option>
+            </select>
+            <div class="ui-busca">
+                <i class="bi bi-search"></i>
+                <input type="search" class="form-control" id="filtro-pesquisa" placeholder="Buscar código ou descrição" aria-label="Buscar por código ou descrição" autocomplete="off">
             </div>
+            <button type="button" class="ui-btn ui-btn-claro d-none" data-pecas-limpar>Limpar</button>
         </form>
+
+        <button type="button" class="ui-btn ui-btn-primario" id="btn-adicionar-codigo">
+            <i class="bi bi-plus-lg"></i> Adicionar peça
+        </button>
+    </div>
+
+    <div id="pecasInspecaoLista">
+        <div class="ui-card">
+            <div class="table-responsive">
+                <table class="table ui-tabela" id="tabela-pecas">
+                    <thead>
+                        <tr>
+                            <th style="width: 40px;"><input class="form-check-input" type="checkbox" id="selecionar-todos" aria-label="Selecionar as peças da página"></th>
+                            <th class="ui-ordenavel" data-ordem="codigo">Código <i class="bi"></i></th>
+                            <th class="ui-ordenavel" data-ordem="descricao">Descrição <i class="bi"></i></th>
+                            <th>Célula</th>
+                            <th>Gera inspeção</th>
+                            <th class="text-center">Na lista</th>
+                        </tr>
+                    </thead>
+                    <tbody id="corpo-tabela">
+                        <tr><td colspan="6" class="ui-vazio">Carregando peças...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mt-3 mb-5 ui-rodape">
+            <div class="d-flex align-items-center gap-2">
+                <span id="resumo-resultados">Resultados: 0</span>
+                <select id="por-pagina" class="form-select form-select-sm w-auto" aria-label="Linhas por página">
+                    <option value="25">25 por página</option>
+                    <option value="50" selected>50 por página</option>
+                    <option value="100">100 por página</option>
+                </select>
+            </div>
+            <nav class="ui-paginas" id="paginacao" aria-label="Paginação"></nav>
+        </div>
     </div>
 </div>
 
-<table class="table" id="tabela-conjuntos">
-    <thead>
-        <tr>
-            <th>Código</th>
-            <th>Descrição</th>
-            <th>Remover</th>
-        </tr>
-    </thead>
-    <tbody>
-        {% for conjunto in conjuntos %}
-        <tr>
-            <td>{{ conjunto.codigo }}</td>
-            <td>{{ conjunto.descricao }}</td>
-            <td>
-                <div class="dropdown">
-                    <button class="btn btn-danger dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
-                      Remover
-                    </button>
-                    <ul class="dropdown-menu">
-                      <li><button class="dropdown-item abrir-modal-remover" type="button">Remover</button></li>
-                    </ul>
+<div id="barra-selecao" class="ui-barra-selecao d-none">
+    <div>
+        <span><strong id="qtd-selecionados">0</strong> selecionado(s)</span>
+        <button type="button" class="btn btn-light btn-sm rounded-pill fw-semibold" id="btn-incluir-selecionados"><i class="bi bi-check2-circle"></i> Incluir na inspeção</button>
+        <button type="button" class="btn btn-outline-light btn-sm rounded-pill" id="btn-retirar-selecionados"><i class="bi bi-x-circle"></i> Retirar da inspeção</button>
+        <button type="button" class="btn btn-outline-light btn-sm rounded-pill" id="btn-limpar-selecao">Limpar</button>
+    </div>
+</div>
+
+{% csrf_token %}
+
+<!-- Adicionar peça: busca nos cadastros, sem texto livre -->
+<div class="modal fade" id="modal-adicionar-codigo" tabindex="-1" aria-labelledby="modal-adicionar-codigo-titulo" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3 class="modal-title fs-6 fw-bold mb-0" id="modal-adicionar-codigo-titulo">Adicionar peça à inspeção</h3>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <label for="busca-codigo" class="form-label small fw-semibold">Buscar por código ou descrição</label>
+                <div class="ui-busca w-100 mb-1">
+                    <i class="bi bi-search"></i>
+                    <input type="search" class="form-control" id="busca-codigo" placeholder="Ex.: 011290 ou fueiro dianteiro" autocomplete="off">
                 </div>
-            </td>
-        </tr>
-        {% endfor %}
-    </tbody>
-</table>
-
-<!-- Paginação aqui -->
-<nav aria-label="Navegação da tabela">
-    <ul class="pagination" id="pagination">
-    </ul>
-</nav>
-
-{% include 'modal_inspecao/modal_inspecao_conjuntos_inspecionados.html' %}
-
+                <div class="form-text mb-2">Procura no cadastro de Carretas explodidas e nas peças já apontadas na montagem.</div>
+                <div class="ui-card">
+                    <table class="table ui-tabela mb-0">
+                        <tbody id="resultados-busca"></tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="ui-btn ui-btn-claro" data-bs-dismiss="modal">Fechar</button>
+            </div>
+        </div>
+    </div>
+</div>
 {% endblock %}
 
 {% block scripts %}
-<script src="{% static 'js/montagem/conjuntos_inspecionados/conjunto-inspecionar.js' %}"></script>
-<script src="{% static 'js/montagem/conjuntos_inspecionados/filtro_paginacao.js' %}"></script>
-
+<script src="{% static 'js/montagem/conjuntos_inspecionados/pecas-inspecao.js' %}"></script>
 {% endblock %}

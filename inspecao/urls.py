@@ -19,6 +19,9 @@ urlpatterns = [
     path('api/indicadores-inspetores/', indicadores.api_indicadores_inspetores, name='api-indicadores-inspetores'),
     path('api/conjuntos-inspecionados/<str:codigo>/', montagem.add_remove_conjuntos_inspecionados, name='remover_conjunto'),
     path('api/conjuntos-inspecionados/', montagem.add_remove_conjuntos_inspecionados, name='adicionar_conjunto'),
+    path('api/montagem/pecas-inspecao/', montagem.api_pecas_inspecao_montagem, name='api-pecas-inspecao-montagem'),
+    path('api/montagem/pecas-inspecao/buscar/', montagem.api_buscar_pecas_inspecao_montagem, name='api-buscar-pecas-inspecao-montagem'),
+    path('api/montagem/pecas-inspecao/alterar/', montagem.api_alterar_pecas_inspecao_montagem, name='api-alterar-pecas-inspecao-montagem'),
     path('api/cadastro-pecas-estanqueidade/<str:codigo>/', estanqueidade.crud_pecas_estanqueidade, name='cadastro-pecas-estanqueidade-editar-remover'),
     path('api/cadastro-pecas-estanqueidade/', estanqueidade.crud_pecas_estanqueidade, name='cadastro-pecas-estanqueidade-criar'),
 
@@ -27,6 +30,7 @@ urlpatterns = [
     path('api/itens-reinspecao-pintura/', pintura.get_itens_reinspecao_pintura, name='itens-reinspecao-pintura'),
     path('api/alerta-itens-pintura/', pintura.alerta_itens_pintura, name='alerta-itens-pintura'),
     path('api/banhos-ezinger/', pintura.listar_analises_banho_ezinger, name='listar-banhos-ezinger'),
+    path('api/banhos-ezinger/exportar/', pintura.exportar_analises_banho_ezinger, name='exportar-banhos-ezinger'),
     path('api/banhos-ezinger/salvar/', pintura.salvar_analise_banho_ezinger, name='salvar-banhos-ezinger'),
     path('api/banhos-ezinger/salvar-medicao/', pintura.salvar_medicao_banho_ezinger, name='salvar-medicao-banhos-ezinger'),
     path('api/banhos-ezinger/registrar-adicao/', pintura.registrar_adicao_banho_ezinger, name='registrar-adicao-banhos-ezinger'),

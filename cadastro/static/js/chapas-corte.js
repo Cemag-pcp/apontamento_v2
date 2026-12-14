@@ -1,17 +1,38 @@
+// Cadastro de chapas de corte — segue docs/padrao-telas.md (usa window.UI de static/js/ui-padrao.js).
 const app = document.getElementById('chapas-corte-app');
-const apiUrl = app?.dataset.apiUrl || '/cadastro/api/chapas-corte/';
+const API = app?.dataset.apiUrl || '/cadastro/api/chapas-corte/';
 
-const state = {
-    currentPage: 1,
-    rowsPerPage: 50,
-    totalPages: 1,
-    totalItems: 0,
-    search: '',
-    ativo: 'true',
+const campoAtivo = document.getElementById('f-ativo-chapa');
+const campoBusca = document.getElementById('f-search-chapa');
+const btnLimpar = document.querySelector('#chapasFiltros [data-chapas-limpar]');
+const campoPorPagina = document.getElementById('page-size-chapa');
+const lista = document.getElementById('chapasLista');
+const tbody = document.getElementById('chapas-corte-body');
+
+const modalEl = document.getElementById('chapa-modal');
+const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+const form = document.getElementById('chapa-form');
+const titulo = document.getElementById('chapa-modal-label');
+const btnSalvar = document.getElementById('save-chapa-btn');
+const campos = {
+    id: document.getElementById('chapa-id'),
+    comoAparece: document.getElementById('chapa-como-aparece'),
+    espessura: document.getElementById('chapa-espessura'),
+    codigo: document.getElementById('chapa-codigo'),
+    largura: document.getElementById('chapa-largura'),
+    larguraMaxima: document.getElementById('chapa-largura-maxima'),
 };
 
-const chapaModal = new bootstrap.Modal(document.getElementById('chapa-modal'));
-const toggleModal = new bootstrap.Modal(document.getElementById('toggle-chapa-modal'));
+const inicial = new URLSearchParams(location.search);
+const state = {
+    page: Number(inicial.get('page')) || 1,
+    pageSize: Number(inicial.get('page_size')) || 50,
+};
+campoAtivo.value = inicial.get('ativo') || 'true';
+campoBusca.value = inicial.get('search') || '';
+campoPorPagina.value = String(state.pageSize);
+
+let controlador = null;
 
 function escapeHtml(value) {
     return String(value ?? '')
@@ -22,328 +43,238 @@ function escapeHtml(value) {
         .replace(/'/g, '&#39;');
 }
 
-function getCSRFToken(form) {
-    return form.querySelector('[name=csrfmiddlewaretoken]')?.value || document.querySelector('[name=csrfmiddlewaretoken]')?.value || '';
+function temFiltro() {
+    return !!(campoAtivo.value !== 'true' || campoBusca.value.trim());
 }
 
-function showToast(icon, title, text) {
-    Swal.fire({
-        icon,
-        title,
-        text,
-        toast: true,
-        position: 'bottom-end',
-        timer: 3000,
-        timerProgressBar: true,
-        showConfirmButton: false,
-    });
+function parametrosUrl() {
+    const p = new URLSearchParams();
+    if (campoAtivo.value !== 'true') p.set('ativo', campoAtivo.value);
+    const busca = campoBusca.value.trim();
+    if (busca) p.set('search', busca);
+    if (state.page > 1) p.set('page', state.page);
+    if (state.pageSize !== 50) p.set('page_size', state.pageSize);
+    return p;
 }
 
-function renderSummary(page, pageSize, total) {
-    const summary = document.getElementById('pagination-summary-chapa');
-    const start = total === 0 ? 0 : (page - 1) * pageSize + 1;
-    const end = Math.min(page * pageSize, total);
-    summary.textContent = `${start}-${end} de ${total}`;
-}
-
-function renderPagination(current, totalPages) {
-    const pagination = document.getElementById('chapas-corte-pagination');
-    const pages = new Set([1]);
-    for (let page = current - 1; page <= current + 1; page++) {
-        if (page > 1 && page < totalPages) pages.add(page);
-    }
-    if (totalPages > 1) pages.add(totalPages);
-
-    const orderedPages = [...pages].sort((a, b) => a - b);
-    const items = [
-        `<button class="pagination-button" data-page="${Math.max(1, current - 1)}" ${current === 1 ? 'disabled' : ''} aria-label="Anterior"><i class="bi bi-chevron-left"></i></button>`,
-    ];
-
-    orderedPages.forEach((page, index) => {
-        const previous = orderedPages[index - 1];
-        if (previous && page - previous > 1) items.push('<span class="pagination-button" aria-hidden="true">...</span>');
-        items.push(`<button class="pagination-button ${page === current ? 'is-active' : ''}" data-page="${page}">${page}</button>`);
-    });
-
-    items.push(`<button class="pagination-button" data-page="${Math.min(totalPages, current + 1)}" ${current === totalPages ? 'disabled' : ''} aria-label="Proxima"><i class="bi bi-chevron-right"></i></button>`);
-    pagination.innerHTML = items.join('');
-}
-
-function renderTable(results) {
-    const tbody = document.getElementById('chapas-corte-body');
-
-    if (!results.length) {
-        tbody.innerHTML = '<tr><td colspan="7"><div class="operators-empty-state">Nenhuma chapa encontrada.</div></td></tr>';
-        return;
-    }
-
-    tbody.innerHTML = results.map(item => {
-        const statusLabel = item.ativo ? 'Ativa' : 'Inativa';
-        const toggleLabel = item.ativo ? 'Inativar' : 'Ativar';
-        const toggleIcon = item.ativo ? 'bi-toggle-on' : 'bi-toggle-off';
-
-        return `
-            <tr data-id="${item.id}">
-                <td class="mono-text">${escapeHtml(item.como_aparece_planilha)}</td>
-                <td class="text-end">${escapeHtml(item.espessura)}</td>
-                <td>${escapeHtml(item.codigo || '-')}</td>
-                <td class="text-end">${escapeHtml(item.largura_intervalo || '-')}</td>
-                <td>${escapeHtml(item.tipo_chapa_display || '-')}</td>
-                <td>
-                    <span class="status-pill ${item.ativo ? 'is-active' : 'is-inactive'}">
-                        <span class="status-dot"></span>${statusLabel}
-                    </span>
-                </td>
-                <td>
-                    <div class="row-actions">
-                        <button type="button" class="icon-action-button btn-edit-chapa"
+function linha(item) {
+    const ativa = item.ativo;
+    return `
+    <tr>
+        <td class="ui-destaque">${escapeHtml(item.como_aparece_planilha)}</td>
+        <td class="ui-num">${escapeHtml(item.espessura)}</td>
+        <td>${item.codigo ? escapeHtml(item.codigo) : '<span class="ui-cinza">-</span>'}</td>
+        <td class="ui-num">${item.largura_intervalo ? escapeHtml(item.largura_intervalo) : '<span class="ui-cinza">-</span>'}</td>
+        <td>${(item.tipo_chapa_display || '').split(', ').filter(Boolean).map(t => `<span class="ui-pill ui-pill-azul me-1">${escapeHtml(t)}</span>`).join('') || '<span class="ui-cinza">-</span>'}</td>
+        <td>${ativa ? '<span class="ui-pill ui-pill-verde">Ativa</span>' : '<span class="ui-pill ui-pill-cinza">Inativa</span>'}</td>
+        <td class="text-end">
+            <div class="dropdown">
+                <button type="button" class="ui-acoes" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false" aria-label="Ações de ${escapeHtml(item.como_aparece_planilha)}">
+                    <i class="bi bi-three-dots"></i>
+                </button>
+                <ul class="dropdown-menu dropdown-menu-end ui-menu">
+                    <li>
+                        <button type="button" class="dropdown-item" data-chapa-editar
                             data-id="${item.id}"
                             data-como-aparece="${escapeHtml(item.como_aparece_planilha)}"
                             data-espessura="${escapeHtml(item.espessura)}"
                             data-codigo="${escapeHtml(item.codigo || '')}"
                             data-largura="${escapeHtml(item.largura || '')}"
                             data-largura-maxima="${escapeHtml(item.largura_maxima || '')}"
-                            data-tipos-chapa="${escapeHtml(JSON.stringify(item.tipos_chapa || []))}"
-                            title="Editar">
-                            <i class="bi bi-pencil-square"></i>
+                            data-tipos-chapa="${escapeHtml(JSON.stringify(item.tipos_chapa || []))}">
+                            <i class="bi bi-pencil"></i> Editar
                         </button>
-                        <button type="button" class="icon-action-button btn-toggle-chapa"
-                            data-id="${item.id}"
-                            data-nome="${escapeHtml(item.como_aparece_planilha)}"
-                            data-ativo="${item.ativo}"
-                            title="${toggleLabel}">
-                            <i class="bi ${toggleIcon}"></i>
+                    </li>
+                    <li><hr class="dropdown-divider"></li>
+                    <li>
+                        <button type="button" class="dropdown-item ${ativa ? 'text-danger' : 'text-success'}" data-chapa-alternar
+                            data-id="${item.id}" data-nome="${escapeHtml(item.como_aparece_planilha)}" data-ativo="${ativa ? '1' : '0'}">
+                            <i class="bi ${ativa ? 'bi-slash-circle' : 'bi-check-circle'}"></i> ${ativa ? 'Inativar' : 'Ativar'}
                         </button>
-                    </div>
-                </td>
-            </tr>
-        `;
-    }).join('');
+                    </li>
+                </ul>
+            </div>
+        </td>
+    </tr>`;
+}
+
+function renderRodape(page, pageSize, total, totalPages) {
+    const inicio = total === 0 ? 0 : (page - 1) * pageSize + 1;
+    const fim = Math.min(page * pageSize, total);
+    document.getElementById('pagination-summary-chapa').textContent = total ? `Resultados: ${inicio} - ${fim} de ${total}` : 'Resultados: 0';
+
+    const item = (pagina, rotulo, extra = '') => `<a href="#" class="ui-paginacao-item ${extra}" data-page="${pagina}">${rotulo}</a>`;
+    const partes = [item(page - 1, '<i class="bi bi-chevron-left"></i>', page <= 1 ? 'desabilitada' : '')];
+    for (let n = 1; n <= totalPages; n++) {
+        if (n === page) partes.push(`<span class="ui-paginacao-item ativa" aria-current="page">${n}</span>`);
+        else if (n === 1 || n === totalPages || Math.abs(n - page) <= 2) partes.push(item(n, n));
+        else if (Math.abs(n - page) === 3) partes.push('<span class="ui-paginacao-item desabilitada">…</span>');
+    }
+    partes.push(item(page + 1, '<i class="bi bi-chevron-right"></i>', page >= totalPages ? 'desabilitada' : ''));
+    document.getElementById('chapas-corte-pagination').innerHTML = partes.join('');
 }
 
 async function carregarTabela() {
-    const tbody = document.getElementById('chapas-corte-body');
-    tbody.innerHTML = `
-        <tr>
-            <td colspan="7">
-                <div class="operators-loading">
-                    <div class="spinner-border text-primary" role="status"></div>
-                    <span>Carregando chapas...</span>
-                </div>
-            </td>
-        </tr>
-    `;
+    btnLimpar.classList.toggle('d-none', !temFiltro());
+    const p = parametrosUrl();
+    history.replaceState(null, '', location.pathname + (p.toString() ? `?${p}` : ''));
 
-    const params = new URLSearchParams({
-        page: state.currentPage,
-        page_size: state.rowsPerPage,
-        ativo: state.ativo,
-    });
-    if (state.search) params.set('search', state.search);
+    const consulta = new URLSearchParams(p);
+    consulta.set('ativo', campoAtivo.value);
+    consulta.set('page', state.page);
+    consulta.set('page_size', state.pageSize);
 
-    const response = await fetch(`${apiUrl}?${params}`);
-    const data = await response.json();
-
-    if (!response.ok) {
-        showToast('error', 'Erro', data.error || 'Nao foi possivel carregar as chapas.');
-        return;
-    }
-
-    state.totalPages = data.total_pages || 1;
-    state.totalItems = data.total_items || 0;
-
-    renderTable(data.results || []);
-    renderSummary(data.page, data.page_size, data.total_items);
-    renderPagination(data.page, data.total_pages || 1);
-}
-
-function abrirModalCriacao() {
-    document.getElementById('chapa-form').reset();
-    document.getElementById('chapa-id').value = '';
-    document.getElementById('chapa-modal-label').textContent = 'Nova chapa de corte';
-    chapaModal.show();
-}
-
-function abrirModalEdicao(btn) {
-    document.getElementById('chapa-form').reset();
-    document.getElementById('chapa-id').value = btn.dataset.id;
-    document.getElementById('chapa-como-aparece').value = btn.dataset.comoAparece || '';
-    document.getElementById('chapa-espessura').value = btn.dataset.espessura || '';
-    document.getElementById('chapa-codigo').value = btn.dataset.codigo || '';
-    document.getElementById('chapa-largura').value = btn.dataset.largura || '';
-    document.getElementById('chapa-largura-maxima').value = btn.dataset.larguraMaxima || '';
-    const tiposChapa = parseTiposChapa(btn.dataset.tiposChapa);
-    document.querySelectorAll('.chapa-tipo-checkbox').forEach(checkbox => {
-        checkbox.checked = tiposChapa.includes(checkbox.value);
-    });
-    document.getElementById('chapa-modal-label').textContent = 'Editar chapa de corte';
-    chapaModal.show();
-}
-
-function parseTiposChapa(value) {
-    if (!value) return [];
+    if (controlador) controlador.abort();
+    controlador = new AbortController();
+    lista.classList.add('ui-carregando');
     try {
-        const parsed = JSON.parse(value);
-        return Array.isArray(parsed) ? parsed : [];
-    } catch (error) {
+        const resp = await fetch(`${API}?${consulta}`, { signal: controlador.signal, credentials: 'same-origin' });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.mensagem || data.error || 'Não foi possível carregar as chapas.');
+        state.page = data.page;
+        const results = data.results || [];
+        tbody.innerHTML = results.length ? results.map(linha).join('') :
+            `<tr><td colspan="7" class="ui-vazio">Nenhuma chapa encontrada.${
+                temFiltro() ? '<div class="mt-2"><button type="button" class="ui-btn ui-btn-claro" data-chapas-limpar>Limpar filtros</button></div>' : ''
+            }</td></tr>`;
+        renderRodape(data.page, data.page_size, data.total_items, data.total_pages || 1);
+    } catch (e) {
+        if (e.name === 'AbortError') return;
+        UI.toast(e.message, 'erro');
+    } finally {
+        lista.classList.remove('ui-carregando');
+    }
+}
+
+function recarregar(voltarPrimeira = true) {
+    if (voltarPrimeira) state.page = 1;
+    return carregarTabela();
+}
+
+function limparFiltros() {
+    campoAtivo.value = 'true';
+    campoBusca.value = '';
+    recarregar();
+}
+
+// ---------------- modal ----------------
+function marcarTipos(tipos) {
+    form.querySelectorAll('.chapa-tipo-checkbox').forEach(chk => { chk.checked = tipos.includes(chk.value); });
+}
+
+function lerTipos(valor) {
+    try {
+        const t = JSON.parse(valor || '[]');
+        return Array.isArray(t) ? t : [];
+    } catch (e) {
         return [];
     }
 }
 
-function getTiposChapaSelecionados() {
-    return Array.from(document.querySelectorAll('.chapa-tipo-checkbox:checked'))
-        .map(checkbox => checkbox.value)
-        .filter(Boolean);
+function abrirModal(d) {
+    form.reset();
+    UI.limparErros(form);
+    const editando = !!d;
+    campos.id.value = editando ? d.id : '';
+    campos.comoAparece.value = editando ? d.comoAparece : '';
+    campos.espessura.value = editando ? d.espessura : '';
+    campos.codigo.value = editando ? d.codigo : '';
+    campos.largura.value = editando ? d.largura : '';
+    campos.larguraMaxima.value = editando ? d.larguraMaxima : '';
+    marcarTipos(editando ? lerTipos(d.tiposChapa) : []);
+    titulo.textContent = editando ? `Editar chapa ${d.comoAparece}` : 'Nova chapa de corte';
+    btnSalvar.textContent = editando ? 'Salvar alterações' : 'Cadastrar chapa';
+    modal.show();
 }
 
-function abrirModalStatus(btn) {
-    const isAtivo = btn.dataset.ativo === 'true';
-    document.getElementById('toggle-chapa-id').value = btn.dataset.id;
-    document.getElementById('toggle-chapa-modal-label').textContent = isAtivo ? 'Inativar chapa' : 'Ativar chapa';
-    document.getElementById('toggle-chapa-texto').innerHTML = isAtivo
-        ? `Confirma a <strong>inativacao</strong> da chapa <strong>${escapeHtml(btn.dataset.nome)}</strong>?`
-        : `Confirma a <strong>ativacao</strong> da chapa <strong>${escapeHtml(btn.dataset.nome)}</strong>?`;
-    document.getElementById('toggle-chapa-btn').className = `btn btn-sm ${isAtivo ? 'btn-warning' : 'btn-success'}`;
-    document.getElementById('toggle-chapa-btn').textContent = isAtivo ? 'Inativar' : 'Ativar';
-    toggleModal.show();
+// número com uma vírgula (ou ponto) só
+function normalizarNumero(input) {
+    let valor = input.value.replace(/[^0-9,.]/g, '');
+    const i = valor.search(/[,.]/);
+    if (i >= 0) valor = valor.slice(0, i + 1) + valor.slice(i + 1).replace(/[,.]/g, '');
+    input.value = valor;
 }
 
-function normalizarEspessuraInput(input) {
-    let value = input.value.replace(/[^0-9,.]/g, '');
-    const decimalIndex = value.search(/[,.]/);
-
-    if (decimalIndex >= 0) {
-        const beforeDecimal = value.slice(0, decimalIndex + 1);
-        const afterDecimal = value.slice(decimalIndex + 1).replace(/[,.]/g, '');
-        value = beforeDecimal + afterDecimal;
+async function salvar(ev) {
+    ev.preventDefault();
+    if (Object.keys(UI.validarObrigatorios(form)).length) {
+        UI.toast('Preencha os campos destacados.', 'erro');
+        return;
     }
-
-    input.value = value;
+    const id = campos.id.value;
+    const dados = {
+        como_aparece_planilha: campos.comoAparece.value.trim(),
+        espessura: campos.espessura.value.trim(),
+        codigo: campos.codigo.value.trim(),
+        largura: campos.largura.value.trim(),
+        largura_maxima: campos.larguraMaxima.value.trim(),
+        tipos_chapa: [...form.querySelectorAll('.chapa-tipo-checkbox:checked')].map(c => c.value),
+    };
+    if (id) dados.id = id;
+    try {
+        const r = await UI.enviar(API, dados, { metodo: id ? 'PATCH' : 'POST', botao: btnSalvar });
+        modal.hide();
+        UI.toast(r.mensagem || 'Chapa salva.');
+        if (!id) {
+            // mostra a chapa recém-criada
+            campoBusca.value = dados.como_aparece_planilha;
+            campoAtivo.value = 'true';
+            recarregar();
+        } else {
+            recarregar(false);
+        }
+    } catch (e) {
+        if (e.erros && Object.keys(e.erros).length) UI.marcarErros(form, e.erros);
+        UI.toast(e.message, 'erro');
+    }
 }
 
-function bindEvents() {
-    document.getElementById('btn-add-chapa').addEventListener('click', abrirModalCriacao);
-
-    document.getElementById('chapa-espessura').addEventListener('input', event => {
-        normalizarEspessuraInput(event.target);
+async function alternar(d) {
+    const inativar = d.ativo === '1';
+    const ok = await UI.confirmar({
+        titulo: `${inativar ? 'Inativar' : 'Ativar'} a chapa ${d.nome}?`,
+        texto: inativar ? 'Ela deixa de ser usada para identificar a espessura na planilha.' : 'Ela volta a ser usada para identificar a espessura na planilha.',
+        botao: inativar ? 'Inativar' : 'Ativar',
+        perigo: inativar,
     });
-
-    document.getElementById('chapa-largura').addEventListener('input', event => {
-        normalizarEspessuraInput(event.target);
-    });
-
-    document.getElementById('chapa-largura-maxima').addEventListener('input', event => {
-        normalizarEspessuraInput(event.target);
-    });
-
-    document.getElementById('apply-filters-chapa').addEventListener('click', () => {
-        state.search = document.getElementById('f-search-chapa').value.trim();
-        state.ativo = document.getElementById('f-ativo-chapa').value;
-        state.currentPage = 1;
-        carregarTabela();
-    });
-
-    document.getElementById('clear-filters-chapa').addEventListener('click', () => {
-        document.getElementById('f-search-chapa').value = '';
-        document.getElementById('f-ativo-chapa').value = 'true';
-        state.search = '';
-        state.ativo = 'true';
-        state.currentPage = 1;
-        carregarTabela();
-    });
-
-    document.getElementById('f-search-chapa').addEventListener('keydown', event => {
-        if (event.key === 'Enter') {
-            event.preventDefault();
-            document.getElementById('apply-filters-chapa').click();
-        }
-    });
-
-    document.getElementById('page-size-chapa').addEventListener('change', event => {
-        state.rowsPerPage = Number(event.target.value);
-        state.currentPage = 1;
-        carregarTabela();
-    });
-
-    document.getElementById('chapas-corte-pagination').addEventListener('click', event => {
-        const btn = event.target.closest('[data-page]');
-        if (!btn || btn.disabled) return;
-        state.currentPage = Number(btn.dataset.page);
-        carregarTabela();
-    });
-
-    document.getElementById('chapas-corte-body').addEventListener('click', event => {
-        const editBtn = event.target.closest('.btn-edit-chapa');
-        const toggleBtn = event.target.closest('.btn-toggle-chapa');
-        if (editBtn) abrirModalEdicao(editBtn);
-        if (toggleBtn) abrirModalStatus(toggleBtn);
-    });
+    if (!ok) return;
+    try {
+        const r = await UI.enviar(API, { id: d.id }, { metodo: 'PUT' });
+        UI.toast(r.mensagem || 'Chapa atualizada.');
+        recarregar(false);
+    } catch (e) {
+        UI.toast(e.message, 'erro');
+    }
 }
 
-function bindForms() {
-    document.getElementById('chapa-form').addEventListener('submit', async event => {
-        event.preventDefault();
-        const form = event.target;
-        const formData = Object.fromEntries(new FormData(form).entries());
-        formData.tipos_chapa = getTiposChapaSelecionados();
-        const isEdit = Boolean(formData.id);
-        const btn = document.getElementById('save-chapa-btn');
-        btn.disabled = true;
+// ---------------- eventos ----------------
+document.getElementById('btn-add-chapa').addEventListener('click', () => abrirModal(null));
+modalEl.addEventListener('shown.bs.modal', () => campos.comoAparece.focus());
+form.addEventListener('submit', salvar);
+[campos.espessura, campos.largura, campos.larguraMaxima].forEach(c => c.addEventListener('input', () => normalizarNumero(c)));
 
-        try {
-            const response = await fetch(apiUrl, {
-                method: isEdit ? 'PATCH' : 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRFToken': getCSRFToken(form),
-                },
-                body: JSON.stringify(formData),
-            });
-            const data = await response.json();
-            if (!response.ok) throw new Error(data.error || 'Nao foi possivel salvar a chapa.');
+campoAtivo.addEventListener('change', () => recarregar());
+campoBusca.addEventListener('input', UI.debounce(() => {
+    if (campoBusca.value.trim().length === 1) return; // espera ao menos 2 caracteres (ou vazio para limpar)
+    recarregar();
+}, 300));
+campoPorPagina.addEventListener('change', () => { state.pageSize = Number(campoPorPagina.value); recarregar(); });
+btnLimpar.addEventListener('click', limparFiltros);
 
-            chapaModal.hide();
-            await carregarTabela();
-            showToast('success', 'Salvo', data.success || 'Chapa salva com sucesso.');
-        } catch (error) {
-            showToast('error', 'Erro', error.message);
-        } finally {
-            btn.disabled = false;
-        }
-    });
-
-    document.getElementById('toggle-chapa-form').addEventListener('submit', async event => {
-        event.preventDefault();
-        const form = event.target;
-        const formData = Object.fromEntries(new FormData(form).entries());
-        const btn = document.getElementById('toggle-chapa-btn');
-        btn.disabled = true;
-
-        try {
-            const response = await fetch(apiUrl, {
-                method: 'PUT',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRFToken': getCSRFToken(form),
-                },
-                body: JSON.stringify({ id: formData.id }),
-            });
-            const data = await response.json();
-            if (!response.ok) throw new Error(data.error || 'Nao foi possivel alterar o status.');
-
-            toggleModal.hide();
-            await carregarTabela();
-            showToast('success', 'Atualizado', data.success || 'Status atualizado com sucesso.');
-        } catch (error) {
-            showToast('error', 'Erro', error.message);
-        } finally {
-            btn.disabled = false;
-        }
-    });
-}
-
-document.addEventListener('DOMContentLoaded', () => {
-    bindEvents();
-    bindForms();
-    carregarTabela();
+lista.addEventListener('click', ev => {
+    const pag = ev.target.closest('.ui-paginacao-item[data-page]');
+    if (pag) {
+        ev.preventDefault();
+        if (pag.classList.contains('desabilitada')) return;
+        state.page = Number(pag.dataset.page);
+        carregarTabela().then(() => lista.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+        return;
+    }
+    if (ev.target.closest('[data-chapas-limpar]')) { limparFiltros(); return; }
+    const editar = ev.target.closest('[data-chapa-editar]');
+    if (editar) { abrirModal(editar.dataset); return; }
+    const alt = ev.target.closest('[data-chapa-alternar]');
+    if (alt) alternar(alt.dataset);
 });
+
+carregarTabela();

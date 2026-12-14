@@ -9,6 +9,12 @@ import re
 
 # ip 226
 
+# Redis das filas de impressão Zebra (cada impressora tem um worker lendo a sua fila)
+ZEBRA_REDIS_URL = os.getenv(
+    "ZEBRA_REDIS_URL",
+    "redis://default:AWbmAbD4G2CfZPb3RxwuWQ4RfY7JOmxS@redis-19210.c262.us-east-1-3.ec2.redns.redis-cloud.com:19210",
+)
+
 def chamar_impressora(cliente, data_carga, nome_pacote, obs):
 
     # data_formatada = datetime.strptime(data_carga, "%Y-%m-%d").strftime("%d/%m/%Y")

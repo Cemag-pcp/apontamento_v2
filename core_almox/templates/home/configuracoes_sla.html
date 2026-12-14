@@ -1,151 +1,154 @@
 {% extends 'base.html' %}
 
 {% block content %}
-<div class="container-fluid px-4 mt-4">
-    <div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-3 mb-4">
-        <div>
-            <h2 class="mb-1">Configuracoes de SLA</h2>
-            <p class="text-muted mb-0">Cadastre tempos limite por prioridade para o atendimento do almoxarifado.</p>
-        </div>
-        <div class="text-muted small">
-            Exemplo: Alto - 40 minutos, Medio - 120 minutos
-        </div>
+<div class="container-fluid px-4 mt-4 ui-pagina">
+    <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3">
+        <h2 class="ui-titulo mb-0">Configurações de SLA</h2>
+        <button type="button" class="ui-btn ui-btn-primario" data-regra-nova>
+            <i class="bi bi-plus-lg"></i> Nova regra
+        </button>
     </div>
 
-    <div class="row g-4">
-        <div class="col-xl-4">
-            <div class="card shadow-sm border-0 h-100">
-                <div class="card-body">
-                    <h3 class="h5 mb-3">
-                        {% if regra_edicao %}
-                            Editar regra
-                        {% else %}
-                            Nova regra
-                        {% endif %}
-                    </h3>
+    <div id="regrasLista" data-url="{% url 'configuracoes_sla' %}">
+        {% include 'home/_configuracoes_sla_lista.html' %}
+    </div>
+</div>
 
-                    <form method="post" novalidate>
-                        {% csrf_token %}
-                        {% if regra_edicao %}
-                            <input type="hidden" name="regra_id" value="{{ regra_edicao.id }}">
-                        {% endif %}
-
-                        <div class="mb-3">
-                            <label class="form-label" for="{{ form.prioridade.id_for_label }}">{{ form.prioridade.label }}</label>
-                            {{ form.prioridade }}
-                            {% for error in form.prioridade.errors %}
-                                <div class="text-danger small mt-1">{{ error }}</div>
-                            {% endfor %}
-                        </div>
-
-                        <div class="mb-3">
-                            <label class="form-label" for="{{ form.minutos_limite.id_for_label }}">{{ form.minutos_limite.label }}</label>
-                            {{ form.minutos_limite }}
-                            {% for error in form.minutos_limite.errors %}
-                                <div class="text-danger small mt-1">{{ error }}</div>
-                            {% endfor %}
-                        </div>
-
-                        <div class="mb-3">
-                            <label class="form-label" for="{{ form.cor.id_for_label }}">{{ form.cor.label }}</label>
-                            <div class="d-flex align-items-center gap-3">
-                                {{ form.cor }}
-                                <span class="text-muted small">Selecione a cor usada na flag da prioridade.</span>
-                            </div>
-                            {% for error in form.cor.errors %}
-                                <div class="text-danger small mt-1">{{ error }}</div>
-                            {% endfor %}
-                        </div>
-
-                        <div class="form-check form-switch mb-4">
-                            {{ form.ativo }}
-                            <label class="form-check-label" for="{{ form.ativo.id_for_label }}">{{ form.ativo.label }}</label>
-                        </div>
-
-                        {% for error in form.non_field_errors %}
-                            <div class="alert alert-danger py-2">{{ error }}</div>
-                        {% endfor %}
-
-                        <div class="d-flex gap-2">
-                            <button type="submit" class="btn btn-primary">
-                                {% if regra_edicao %}
-                                    Salvar alteracoes
-                                {% else %}
-                                    Cadastrar regra
-                                {% endif %}
-                            </button>
-
-                            {% if regra_edicao %}
-                                <a href="{% url 'configuracoes_sla' %}" class="btn btn-outline-secondary">Cancelar</a>
-                            {% endif %}
-                        </div>
-                    </form>
-                </div>
+<div class="modal fade" id="modalRegraSla" tabindex="-1" aria-labelledby="modalRegraSlaLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3 class="modal-title fs-6 fw-bold mb-0" id="modalRegraSlaLabel">Nova regra</h3>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
             </div>
-        </div>
+            <div class="modal-body">
+                <form id="formRegraSla" novalidate>
+                    {% csrf_token %}
+                    <input type="hidden" name="regra_id" id="regraId" value="">
 
-        <div class="col-xl-8">
-            <div class="card shadow-sm border-0">
-                <div class="card-body">
-                    <div class="d-flex justify-content-between align-items-center mb-3">
-                        <h3 class="h5 mb-0">Regras cadastradas</h3>
-                        <span class="badge text-bg-light">{{ regras_sla|length }} regra{{ regras_sla|length|pluralize }}</span>
+                    <div class="row g-3">
+                        <div class="col-md-7">
+                            <label for="regraPrioridade" class="form-label small fw-semibold">Prioridade <span class="ui-obrigatorio">*</span></label>
+                            <input type="text" class="form-control form-control-sm" id="regraPrioridade" name="prioridade" maxlength="50" placeholder="Ex.: Alto, Médio, Baixo" required data-ui-mensagem="Informe a prioridade da regra.">
+                        </div>
+                        <div class="col-md-5">
+                            <label for="regraMinutos" class="form-label small fw-semibold">Tempo limite (minutos) <span class="ui-obrigatorio">*</span></label>
+                            <input type="number" class="form-control form-control-sm" id="regraMinutos" name="minutos_limite" min="1" step="1" placeholder="Ex.: 40" required data-ui-mensagem="Informe o tempo limite em minutos.">
+                        </div>
+                        <div class="col-12">
+                            <label for="regraCor" class="form-label small fw-semibold">Cor da flag <span class="ui-obrigatorio">*</span></label>
+                            <div class="d-flex align-items-center gap-3">
+                                <input type="color" class="form-control form-control-color" id="regraCor" name="cor" value="#6c757d" required data-ui-mensagem="Selecione a cor da flag.">
+                                <span class="badge" id="regraPrevia" style="background-color: #6c757d; color: #fff;">Prévia</span>
+                            </div>
+                        </div>
+                        <div class="col-12">
+                            <div class="form-check form-switch">
+                                <input class="form-check-input" type="checkbox" role="switch" id="regraAtivo" name="ativo" checked>
+                                <label class="form-check-label" for="regraAtivo">Regra ativa</label>
+                            </div>
+                        </div>
                     </div>
-
-                    <div class="table-responsive">
-                        <table class="table table-sm align-middle mb-0">
-                            <thead>
-                                <tr>
-                                    <th>Prioridade</th>
-                                    <th>Cor</th>
-                                    <th>Tempo limite</th>
-                                    <th>Status</th>
-                                    <th class="text-end">Acoes</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {% for regra in regras_sla %}
-                                    <tr>
-                                        <td class="fw-semibold">{{ regra.prioridade }}</td>
-                                        <td>
-                                            <div class="d-flex align-items-center gap-2">
-                                                <span class="badge" style="background-color: {{ regra.cor }}; color: #fff;">{{ regra.prioridade }}</span>
-                                                <span class="text-muted small">{{ regra.cor }}</span>
-                                            </div>
-                                        </td>
-                                        <td>{{ regra.minutos_limite }} minuto{{ regra.minutos_limite|pluralize }}</td>
-                                        <td>
-                                            {% if regra.ativo %}
-                                                <span class="badge text-bg-success">Ativa</span>
-                                            {% else %}
-                                                <span class="badge text-bg-secondary">Inativa</span>
-                                            {% endif %}
-                                        </td>
-                                        <td class="text-end">
-                                            <div class="d-inline-flex gap-2">
-                                                <a href="{% url 'configuracoes_sla' %}?editar={{ regra.id }}" class="btn btn-outline-primary btn-sm">Editar</a>
-                                                <form method="post" onsubmit="return confirm('Excluir a regra {{ regra.prioridade }}?');">
-                                                    {% csrf_token %}
-                                                    <input type="hidden" name="acao" value="excluir">
-                                                    <input type="hidden" name="regra_id" value="{{ regra.id }}">
-                                                    <button type="submit" class="btn btn-outline-danger btn-sm">Excluir</button>
-                                                </form>
-                                            </div>
-                                        </td>
-                                    </tr>
-                                {% empty %}
-                                    <tr>
-                                        <td colspan="5" class="text-center text-muted py-4">
-                                            Nenhuma regra de SLA cadastrada.
-                                        </td>
-                                    </tr>
-                                {% endfor %}
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
+                </form>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="ui-btn ui-btn-claro" data-bs-dismiss="modal">Cancelar</button>
+                <button type="submit" form="formRegraSla" class="ui-btn ui-btn-primario" id="btnSalvarRegraSla">Cadastrar regra</button>
             </div>
         </div>
     </div>
 </div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    var lista = document.getElementById('regrasLista');
+    var URL_LISTA = lista.dataset.url;
+
+    var modalEl = document.getElementById('modalRegraSla');
+    var modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+    var form = document.getElementById('formRegraSla');
+    var titulo = document.getElementById('modalRegraSlaLabel');
+    var idInput = document.getElementById('regraId');
+    var prioridade = document.getElementById('regraPrioridade');
+    var minutos = document.getElementById('regraMinutos');
+    var cor = document.getElementById('regraCor');
+    var previa = document.getElementById('regraPrevia');
+    var ativo = document.getElementById('regraAtivo');
+    var btnSalvar = document.getElementById('btnSalvarRegraSla');
+
+    function recarregarLista() {
+        return UI.carregarParcial(lista, URL_LISTA);
+    }
+
+    function atualizarPrevia() {
+        previa.style.backgroundColor = cor.value;
+        previa.textContent = prioridade.value.trim() || 'Prévia';
+    }
+    cor.addEventListener('input', atualizarPrevia);
+    prioridade.addEventListener('input', atualizarPrevia);
+
+    function abrirModal(d) {
+        form.reset();
+        UI.limparErros(form);
+        var editando = !!d;
+        idInput.value = editando ? d.id : '';
+        prioridade.value = editando ? d.prioridade : '';
+        minutos.value = editando ? d.minutos : '';
+        cor.value = editando ? d.cor : '#6c757d';
+        ativo.checked = editando ? d.ativo === '1' : true;
+        titulo.textContent = editando ? 'Editar regra ' + d.prioridade : 'Nova regra';
+        btnSalvar.textContent = editando ? 'Salvar alterações' : 'Cadastrar regra';
+        atualizarPrevia();
+        modal.show();
+    }
+    modalEl.addEventListener('shown.bs.modal', function () { prioridade.focus(); });
+    document.querySelector('[data-regra-nova]').addEventListener('click', function () { abrirModal(null); });
+
+    // a tabela é trocada depois de cada ação: tudo por delegação
+    lista.addEventListener('click', function (ev) {
+        var editar = ev.target.closest('[data-regra-editar]');
+        if (editar) { abrirModal(editar.dataset); return; }
+        var excluir = ev.target.closest('[data-regra-excluir]');
+        if (excluir) excluirRegra(excluir.dataset);
+    });
+
+    form.addEventListener('submit', async function (ev) {
+        ev.preventDefault();
+        if (Object.keys(UI.validarObrigatorios(form)).length) {
+            UI.toast('Preencha os campos destacados.', 'erro');
+            return;
+        }
+        try {
+            var r = await UI.enviar(URL_LISTA, new FormData(form), { botao: btnSalvar });
+            modal.hide();
+            UI.toast(r.mensagem || 'Regra salva.');
+            recarregarLista();
+        } catch (e) {
+            if (e.erros && Object.keys(e.erros).length) UI.marcarErros(form, e.erros);
+            UI.toast(e.message, 'erro');
+        }
+    });
+
+    async function excluirRegra(d) {
+        var ok = await UI.confirmar({
+            titulo: 'Excluir a regra ' + d.prioridade + '?',
+            texto: 'Essa ação não pode ser desfeita.',
+            botao: 'Excluir',
+            perigo: true,
+        });
+        if (!ok) return;
+        var corpo = new FormData();
+        corpo.append('acao', 'excluir');
+        corpo.append('regra_id', d.regraExcluir);
+        corpo.append('csrfmiddlewaretoken', UI.csrf());
+        try {
+            var r = await UI.enviar(URL_LISTA, corpo);
+            UI.toast(r.mensagem || 'Regra excluída.');
+            recarregarLista();
+        } catch (e) {
+            UI.toast(e.message, e.status === 409 ? 'aviso' : 'erro');
+        }
+    }
+});
+</script>
 {% endblock %}

@@ -1,10 +1,12 @@
-{% load static %}
+{% load static static_importmap %}
 
 <!DOCTYPE html>
 <html lang="pt-br">
     <head>
         <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    {# Imports entre modulos JS apontam para a versao com hash (ver core/templatetags/static_importmap.py) #}
+    {% importmap_static %}
     {% block title %}
     <title></title>
     {% endblock %}
@@ -37,6 +39,9 @@
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/select2-bootstrap-5-theme@1.3.0/dist/select2-bootstrap-5-theme.min.css" />
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+    <!-- Padrão de telas (docs/padrao-telas.md): estilos e funções comuns (window.UI) -->
+    <link href="{% static 'css/ui-padrao.css' %}" rel="stylesheet" />
+    <script src="{% static 'js/ui-padrao.js' %}"></script>
     <style>
         .app-loader-wrap {
             display: flex;
@@ -420,7 +425,6 @@
                                     <nav class="sb-sidenav-menu-nested nav">
                                         <a class="nav-link" href="{% url 'historico_requisicao' %}">Requisição</a>
                                         <a class="nav-link" href="{% url 'historico_transferencia' %}">Transferência</a>
-                                        <a class="nav-link" href="{% url 'home_erros' %}">Erros</a>
                                         <a class="nav-link" href="{% url 'log_robo_almox' %}">Log do robô</a>
                                     </nav>
                                 </div>
@@ -465,11 +469,11 @@
                                     <a class="nav-link" href="{% url 'cadastro:cadastro_pecas' %}">Peças</a>
                                     <a class="nav-link" href="{% url 'cadastro:cadastro_tubos' %}">Tubos</a>
                                     <a class="nav-link" href="{% url 'cadastro:cadastro_conjuntos' %}">Conjuntos</a>
-                                    <a class="nav-link" href="{% url 'inspecao:conjuntos-inspecionados-montagem' %}">Conj. inspecionados</a>
+                                    <a class="nav-link" href="{% url 'inspecao:conjuntos-inspecionados-montagem' %}">Peças inspecionadas (montagem)</a>
                                     <a class="nav-link" href="{% url 'cadastro:cadastro_itens_explodidos' %}">Itens Explodidos</a>
                                     <a class="nav-link" href="{% url 'cadastro:cadastro_carretas_explodidas' %}">Carretas Explodidas</a>
                                     <a class="nav-link" href="{% url 'cadastro:chapas_corte' %}">Chapas de corte</a>
-                                    <a class="nav-link" href="{% url 'cadastro:configuracoes' %}">Configurações</a>
+                                    <a class="nav-link" href="{% url 'cadastro:configuracoes' %}">Notificação WhatsApp</a>
                                 </nav>
                             </div>
 
@@ -665,6 +669,7 @@
                             <a class="nav-link" href="{% url 'dashboard' %}"><i class="bi bi-graph-up"></i> Dashboard</a>
                             <a class="nav-link" href="{% url 'criar_solicitacoes' %}"><i class="bi bi-plus-circle"></i> Solicitar</a>
                             <a class="nav-link" href="{% url 'configuracoes_sla' %}"><i class="bi bi-gear"></i> Configurações</a>
+                            <a class="nav-link" href="{% url 'core:leitor_nf' %}"><i class="bi bi-upc-scan"></i> Controle de entrada de NF <span class="badge bg-warning text-dark ms-2">TESTE</span></a>
                             <a class="nav-link collapsed" href="#" data-bs-toggle="collapse" data-bs-target="#collapseHistoricoSuper" aria-expanded="false" aria-controls="collapseHistoricoSuper">
                                 <i class="bi bi-clock-history"></i> Histórico
                                 <div class="sb-sidenav-collapse-arrow"><i class="bi bi-chevron-right"></i></div>
@@ -673,7 +678,6 @@
                                 <nav class="sb-sidenav-menu-nested nav">
                                     <a class="nav-link" href="{% url 'historico_requisicao' %}">Requisição</a>
                                     <a class="nav-link" href="{% url 'historico_transferencia' %}">Transferência</a>
-                                    <a class="nav-link" href="{% url 'home_erros' %}">Erros</a>
                                     <a class="nav-link" href="{% url 'log_robo_almox' %}">Log do robô</a>
                                 </nav>
                             </div>

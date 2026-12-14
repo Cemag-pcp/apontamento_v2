@@ -1,0 +1,328 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<style>
+    .produto-barras { display: block; height: 28px; width: auto; max-width: 140px; } /* sem "pulo" antes do JsBarcode desenhar */
+</style>
+
+<div class="container-fluid px-4 mt-4 ui-pagina">
+    <h2 class="ui-titulo mb-3">{{ config.titulo }}</h2>
+
+    <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3 ui-toolbar">
+        <form id="produtosFiltros" class="d-flex flex-wrap align-items-center gap-2" role="search" onsubmit="return false;">
+            <select name="status" class="form-select" aria-label="Filtro de status">
+                <option value="" {% if not status %}selected{% endif %}>Todos os produtos</option>
+                <option value="ativos" {% if status == 'ativos' %}selected{% endif %}>Apenas ativos</option>
+                <option value="inativos" {% if status == 'inativos' %}selected{% endif %}>Apenas inativos</option>
+            </select>
+            <div class="ui-busca">
+                <i class="bi bi-search"></i>
+                <input type="search" name="search" class="form-control" placeholder="Buscar código ou nome" value="{{ search }}" aria-label="Buscar por código ou nome" autocomplete="off">
+            </div>
+            <button type="button" class="ui-btn ui-btn-claro {% if not search and not status %}d-none{% endif %}" data-produtos-limpar>Limpar</button>
+        </form>
+
+        <button type="button" class="ui-btn ui-btn-primario" data-produto-novo>
+            <i class="bi bi-plus-lg"></i> Novo produto
+        </button>
+    </div>
+
+    <div id="produtosLista" data-url="{% url config.url_name %}">
+        {% include 'home/_produtos_almox_lista.html' %}
+    </div>
+</div>
+
+<div class="modal fade" id="modalProdutoAlmox" tabindex="-1" aria-labelledby="modalProdutoAlmoxLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3 class="modal-title fs-6 fw-bold mb-0" id="modalProdutoAlmoxLabel">Novo produto</h3>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <div class="alert alert-warning small d-none" role="alert" id="avisoCodigoProdutoAlmox"></div>
+
+                <form id="formProdutoAlmox" novalidate>
+                    {% csrf_token %}
+                    <input type="hidden" name="acao" id="produtoAcao" value="criar">
+                    <input type="hidden" name="item_id" id="produtoId" value="">
+
+                    <div class="row g-3">
+                        <div class="col-md-4">
+                            <label for="produtoCodigo" class="form-label small fw-semibold">Código <span class="ui-obrigatorio">*</span></label>
+                            <input type="text" class="form-control form-control-sm" id="produtoCodigo" name="codigo" maxlength="20" required data-ui-mensagem="Informe o código.">
+                        </div>
+                        <div class="col-md-6">
+                            <label for="produtoNome" class="form-label small fw-semibold">Nome <span class="ui-obrigatorio">*</span></label>
+                            <input type="text" class="form-control form-control-sm" id="produtoNome" name="nome" maxlength="{{ config.max_nome }}" required data-ui-mensagem="Informe o nome.">
+                        </div>
+                        <div class="col-md-2">
+                            <label for="produtoUnidade" class="form-label small fw-semibold">Unidade</label>
+                            <input type="text" class="form-control form-control-sm" id="produtoUnidade" name="unidade" maxlength="10">
+                        </div>
+
+                        {% if config.com_classes %}
+                        <div class="col-12">
+                            <label class="form-label small fw-semibold">Classes de requisição <span class="ui-obrigatorio">*</span></label>
+                            <div class="ui-grupo p-3" style="max-height: 220px; overflow-y: auto;" data-ui-obrigatorio="classes" data-ui-mensagem="Selecione ao menos uma classe de requisição.">
+                                <div class="row g-2">
+                                    {% for classe in classes_requisicao %}
+                                        <div class="col-md-6">
+                                            <div class="form-check">
+                                                <input class="form-check-input" type="checkbox" name="classes" value="{{ classe.id }}" id="classeProduto{{ classe.id }}">
+                                                <label class="form-check-label" for="classeProduto{{ classe.id }}">{{ classe.nome }}</label>
+                                            </div>
+                                        </div>
+                                    {% empty %}
+                                        <div class="col-12 ui-cinza">Nenhuma classe cadastrada.</div>
+                                    {% endfor %}
+                                </div>
+                            </div>
+                        </div>
+                        {% endif %}
+
+                        <div class="col-12">
+                            <div class="form-check form-switch">
+                                <input class="form-check-input" type="checkbox" role="switch" id="produtoAtivo" name="ativo" checked>
+                                <label class="form-check-label" for="produtoAtivo">{{ config.rotulo_ativo }}</label>
+                            </div>
+                        </div>
+                    </div>
+                </form>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="ui-btn ui-btn-perigo me-auto d-none" id="btnExcluirProdutoAlmox"><i class="bi bi-trash"></i> Excluir produto</button>
+                <button type="button" class="ui-btn ui-btn-claro" data-bs-dismiss="modal">Cancelar</button>
+                <button type="submit" form="formProdutoAlmox" class="ui-btn ui-btn-primario" id="btnSalvarProdutoAlmox">Adicionar produto</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    var URL_LISTA = document.getElementById('produtosLista').dataset.url;
+    var lista = document.getElementById('produtosLista');
+    var filtros = document.getElementById('produtosFiltros');
+    var campoBusca = filtros.querySelector('[name="search"]');
+    var campoStatus = filtros.querySelector('[name="status"]');
+    var btnLimpar = filtros.querySelector('[data-produtos-limpar]');
+
+    var modalEl = document.getElementById('modalProdutoAlmox');
+    var modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+    var form = document.getElementById('formProdutoAlmox');
+    var titulo = document.getElementById('modalProdutoAlmoxLabel');
+    var acao = document.getElementById('produtoAcao');
+    var idInput = document.getElementById('produtoId');
+    var codigo = document.getElementById('produtoCodigo');
+    var nome = document.getElementById('produtoNome');
+    var unidade = document.getElementById('produtoUnidade');
+    var ativo = document.getElementById('produtoAtivo');
+    var btnSalvar = document.getElementById('btnSalvarProdutoAlmox');
+    var btnExcluir = document.getElementById('btnExcluirProdutoAlmox');
+    var aviso = document.getElementById('avisoCodigoProdutoAlmox');
+    var rotuloUso = '{{ config.rotulo_uso|escapejs }}';
+
+    var codigoOriginal = '';
+    var usos = 0;
+    var paginaAtual = new URLSearchParams(location.search).get('page') || '';
+
+    // ---------------- lista: filtros, busca e paginação sem recarregar ----------------
+    function urlLista(pagina) {
+        var p = new URLSearchParams();
+        var busca = campoBusca.value.trim();
+        if (busca) p.set('search', busca);
+        if (campoStatus.value) p.set('status', campoStatus.value);
+        if (pagina && pagina !== '1') p.set('page', pagina);
+        var qs = p.toString();
+        return URL_LISTA + (qs ? '?' + qs : '');
+    }
+
+    function recarregarLista(pagina) {
+        paginaAtual = pagina || '';
+        btnLimpar.classList.toggle('d-none', !campoBusca.value.trim() && !campoStatus.value);
+        return UI.carregarParcial(lista, urlLista(paginaAtual));
+    }
+
+    var buscar = UI.debounce(function () {
+        var termo = campoBusca.value.trim();
+        if (termo.length === 1) return; // espera ao menos 2 caracteres (ou vazio para limpar)
+        recarregarLista('');
+    }, 300);
+    campoBusca.addEventListener('input', buscar);
+    campoStatus.addEventListener('change', function () { recarregarLista(''); });
+
+    function limparFiltros() {
+        campoBusca.value = '';
+        campoStatus.value = '';
+        recarregarLista('');
+    }
+    btnLimpar.addEventListener('click', limparFiltros);
+
+    lista.addEventListener('click', function (ev) {
+        var link = ev.target.closest('.ui-paginacao-item[href]');
+        if (link) {
+            ev.preventDefault();
+            if (link.classList.contains('desabilitada')) return;
+            var pagina = new URL(link.href, location.href).searchParams.get('page') || '';
+            recarregarLista(pagina).then(function () { lista.scrollIntoView({ block: 'start', behavior: 'smooth' }); });
+            return;
+        }
+        if (ev.target.closest('[data-produtos-limpar]')) limparFiltros();
+    });
+
+    // ---------------- modal de criar / editar ----------------
+    function marcarClasses(ids) {
+        form.querySelectorAll('input[name="classes"]').forEach(function (chk) {
+            chk.checked = ids.indexOf(chk.value) !== -1;
+        });
+    }
+    function textoUsos(n) {
+        return n + ' solicitaç' + (n === 1 ? 'ão' : 'ões') + ' de ' + rotuloUso;
+    }
+    function codigoMudouComUso() {
+        return acao.value === 'editar' && usos > 0 && codigo.value.trim() !== codigoOriginal;
+    }
+    function atualizarAvisoCodigo() {
+        var mudou = codigoMudouComUso();
+        aviso.classList.toggle('d-none', !mudou);
+        if (mudou) {
+            aviso.textContent = 'Este produto já tem ' + textoUsos(usos) +
+                '. Ao trocar o código de ' + codigoOriginal + ' para ' + codigo.value.trim() +
+                ', essas solicitações também passam a mostrar o código novo.';
+        }
+    }
+
+    function abrirCriar() {
+        form.reset();
+        UI.limparErros(form);
+        ativo.checked = true;
+        marcarClasses([]);
+        titulo.textContent = 'Novo produto';
+        acao.value = 'criar';
+        idInput.value = '';
+        btnSalvar.textContent = 'Adicionar produto';
+        btnExcluir.classList.add('d-none');
+        codigoOriginal = '';
+        usos = 0;
+        atualizarAvisoCodigo();
+        modal.show();
+    }
+
+    function abrirEditar(d) {
+        form.reset();
+        UI.limparErros(form);
+        codigo.value = d.codigo;
+        nome.value = d.nome;
+        unidade.value = d.unidade;
+        ativo.checked = d.ativo === '1';
+        marcarClasses(d.classes ? d.classes.split(',') : []);
+        titulo.textContent = 'Editar produto ' + d.codigo;
+        acao.value = 'editar';
+        idInput.value = d.id;
+        btnSalvar.textContent = 'Salvar alterações';
+        btnExcluir.classList.remove('d-none');
+        codigoOriginal = d.codigo;
+        usos = parseInt(d.usos || '0', 10);
+        atualizarAvisoCodigo();
+        modal.show();
+    }
+
+    document.querySelector('[data-produto-novo]').addEventListener('click', abrirCriar);
+    codigo.addEventListener('input', atualizarAvisoCodigo);
+
+    // menu "⋯" da linha (delegação: a tabela é trocada a cada filtro)
+    lista.addEventListener('click', function (ev) {
+        var editar = ev.target.closest('[data-produto-editar]');
+        if (editar) { abrirEditar(editar.dataset); return; }
+        var alternar = ev.target.closest('[data-produto-alternar]');
+        if (alternar) alternarAtivo(alternar.dataset);
+    });
+
+    function postar(dados, botao) {
+        var corpo = new FormData();
+        Object.keys(dados).forEach(function (k) {
+            [].concat(dados[k]).forEach(function (v) { corpo.append(k, v); });
+        });
+        corpo.append('csrfmiddlewaretoken', UI.csrf());
+        return UI.enviar(URL_LISTA, corpo, { botao: botao });
+    }
+
+    form.addEventListener('submit', async function (ev) {
+        ev.preventDefault();
+        if (Object.keys(UI.validarObrigatorios(form)).length) {
+            UI.toast('Preencha os campos destacados.', 'erro');
+            return;
+        }
+        if (codigoMudouComUso()) {
+            var ok = await UI.confirmar({
+                titulo: 'Trocar o código?',
+                texto: 'De ' + codigoOriginal + ' para ' + codigo.value.trim() + '. As ' + textoUsos(usos) +
+                    ' deste produto passarão a mostrar o código novo.',
+                botao: 'Trocar código',
+            });
+            if (!ok) return;
+        }
+        var criando = acao.value === 'criar';
+        try {
+            var r = await UI.enviar(URL_LISTA, new FormData(form), { botao: btnSalvar });
+            modal.hide();
+            UI.toast(r.mensagem || 'Produto salvo.');
+            if (criando) {
+                // como antes: mostra o produto recém-criado
+                campoBusca.value = r.item ? r.item.codigo : codigo.value.trim();
+                campoStatus.value = '';
+                recarregarLista('');
+            } else {
+                recarregarLista(paginaAtual);
+            }
+        } catch (e) {
+            if (e.erros && Object.keys(e.erros).length) UI.marcarErros(form, e.erros);
+            UI.toast(e.message, 'erro');
+        }
+    });
+
+    btnExcluir.addEventListener('click', async function () {
+        if (usos > 0) {
+            UI.toast('Este produto não pode ser excluído: tem ' + textoUsos(usos) +
+                ' no histórico. Desative o produto para tirá-lo de uso.', 'aviso');
+            return;
+        }
+        var ok = await UI.confirmar({
+            titulo: 'Excluir o produto ' + codigoOriginal + '?',
+            texto: 'Essa ação não pode ser desfeita.',
+            botao: 'Excluir',
+            perigo: true,
+        });
+        if (!ok) return;
+        try {
+            var r = await postar({ acao: 'excluir', item_id: idInput.value }, btnExcluir);
+            modal.hide();
+            UI.toast(r.mensagem || 'Produto excluído.');
+            recarregarLista(paginaAtual);
+        } catch (e) {
+            UI.toast(e.message, 'erro');
+        }
+    });
+
+    async function alternarAtivo(d) {
+        var desativar = d.ativo === '1';
+        var ok = await UI.confirmar({
+            titulo: (desativar ? 'Desativar' : 'Ativar') + ' o produto ' + d.codigo + '?',
+            texto: d.nome + (desativar ? ' deixa de aparecer para solicitação.' : ' volta a aparecer para solicitação.'),
+            botao: desativar ? 'Desativar' : 'Ativar',
+            perigo: desativar,
+        });
+        if (!ok) return;
+        try {
+            var r = await postar({ acao: 'alternar', item_id: d.produtoAlternar });
+            UI.toast(r.mensagem || 'Produto atualizado.');
+            recarregarLista(paginaAtual);
+        } catch (e) {
+            UI.toast(e.message, 'erro');
+        }
+    }
+});
+</script>
+{% include 'home/_etiqueta_almox.html' with tipo=config.tipo %}
+{% endblock %}

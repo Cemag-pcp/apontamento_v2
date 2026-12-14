@@ -12,6 +12,8 @@ from django.utils.timesince import timesince
 from django.db import transaction, IntegrityError
 from django.db.models import Prefetch, Count, Q
 from django.contrib.auth.models import User
+
+from core.respostas import resposta_erro, resposta_ok
 from django.contrib import messages
 from django.views.decorators.http import require_GET, require_POST
 from django.core.paginator import Paginator
@@ -27,6 +29,7 @@ from apontamento_usinagem.models import PecasOrdem as PecasOrdemUsinagem
 from apontamento_estamparia.models import PecasOrdem as PecasOrdemEstamparia
 
 import json
+import re
 import time
 
 @login_required  # Garante que apenas usuários autenticados possam acessar a view
@@ -938,9 +941,12 @@ def get_maquinas_disponiveis(request):
 
 @login_required
 def acessos(request):
-    if not hasattr(request.user, 'profile') or request.user.profile.tipo_acesso != 'admin':
+    if not _usuario_e_admin(request.user):
         return render(request, 'home/erro-acesso.html', status=403)
-    return render(request, 'acessos/acessos.html')
+    return render(request, 'acessos/acessos.html', {
+        'tipos': Profile.ACESSO_CHOICES,
+        'setores': list(Setor.objects.order_by('nome').values('id', 'nome')),
+    })
 
 
 def _usuario_e_admin(user):
@@ -968,30 +974,79 @@ def _setores_por_ids(setor_ids):
     return setores
 
 
+def _usuario_json(user, profile, setores=None):
+    setores = profile.setores.all() if setores is None else setores
+    return {
+        "id": user.id,
+        "username": user.username,
+        "ativo": user.is_active,
+        "tipo_acesso": profile.tipo_acesso,
+        "tipo_rotulo": profile.get_tipo_acesso_display(),
+        "setores": [{"id": setor.id, "nome": setor.nome} for setor in setores],
+    }
+
+
+_USERNAME_VALIDO = re.compile(r'^[\w.@+-]+$')
+
+
+def _validar_usuario(data, user_id=None, criando=False):
+    """Valida nome, senha, tipo e setores; devolve (campos, setores, erros por campo)."""
+    username = str(data.get("username") or "").strip()
+    password = str(data.get("password") or "").strip()
+    tipo_acesso = str(data.get("tipo_acesso") or "").strip()
+    erros = {}
+
+    if not username:
+        erros["username"] = "Informe o nome de usuário."
+    elif len(username) > 150:
+        erros["username"] = "Use no máximo 150 caracteres."
+    elif not _USERNAME_VALIDO.match(username):
+        erros["username"] = "Use só letras, números e . @ + - _ (sem espaços)."
+    elif User.objects.filter(username__iexact=username).exclude(pk=user_id).exists():
+        erros["username"] = "Já existe um usuário com esse nome."
+
+    if criando and not password:
+        erros["password"] = "Informe a senha."
+
+    if criando:
+        if not tipo_acesso:
+            erros["tipo_acesso"] = "Selecione o tipo de acesso."
+        elif tipo_acesso not in dict(Profile.ACESSO_CHOICES):
+            erros["tipo_acesso"] = "Tipo de acesso inválido."
+
+    setores = []
+    try:
+        setores = _setores_por_ids(data.get("setor_ids", []))
+    except ValueError as e:
+        erros["setor_ids"] = str(e)
+
+    return {"username": username, "password": password, "tipo_acesso": tipo_acesso}, setores, erros
+
+
+def _ler_json_corpo(request):
+    try:
+        data = json.loads(request.body or b"{}")
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
 @login_required
 def api_listar_usuarios(request):
     if not _usuario_e_admin(request.user):
-        return JsonResponse({"error": "Acesso negado."}, status=403)
+        return resposta_erro("Acesso negado.", status=403)
 
-    users = (
+    profiles = (
         Profile.objects
         .select_related("user")
-        .prefetch_related("permissoes", "setores")
-        .all()
+        .prefetch_related("setores")
+        .annotate(total_permissoes=Count("permissoes", distinct=True))
+        .order_by("user__username")
     )
 
     usuarios_json = [
-        {
-            "id": user.user.id,
-            "username": user.user.username,
-            "tipo_acesso": user.tipo_acesso,
-            "permissoes": list(user.permissoes.values_list("nome", flat=True)),
-            "setores": [
-                {"id": setor.id, "nome": setor.nome}
-                for setor in user.setores.all()
-            ],
-        }
-        for user in users
+        {**_usuario_json(p.user, p), "total_permissoes": p.total_permissoes}
+        for p in profiles
     ]
     return JsonResponse(usuarios_json, safe=False)
 
@@ -999,36 +1054,25 @@ def api_listar_usuarios(request):
 @login_required
 def api_listar_acessos(request, user_id):
     if not _usuario_e_admin(request.user):
-        return JsonResponse({"error": "Acesso negado."}, status=403)
+        return resposta_erro("Acesso negado.", status=403)
 
-    try:
-        # Obtém todas as permissões cadastradas no sistema
-        todas_as_rotas = RotaAcesso.objects.all()
+    profile = Profile.objects.filter(user_id=user_id).first()
+    if profile is None:
+        return resposta_erro("Usuário não encontrado.", status=404)
 
-        # Obtém o perfil do usuário
-        profile = Profile.objects.get(user_id=user_id)
+    permissoes_usuario = set(profile.permissoes.values_list("id", flat=True))
+    acessos = [
+        {
+            "id": rota.id,
+            "nome": rota.nome,
+            "descricao": rota.descricao,
+            "ativo": rota.id in permissoes_usuario,
+            "app": rota.get_app_display(),
+        }
+        for rota in RotaAcesso.objects.all()
+    ]
+    return JsonResponse(acessos, safe=False)
 
-        # Obtém os IDs das permissões que o usuário já possui
-        permissoes_usuario = set(profile.permissoes.all().values_list("id", flat=True))
-
-        # Estrutura a resposta JSON
-        acessos = [
-            {
-                "id": rota.id, 
-                "nome": rota.nome, 
-                "descricao": rota.descricao, 
-                "ativo": rota.id in permissoes_usuario,  # Verifica se o usuário tem essa permissão
-                "app": rota.get_app_display()
-            }
-            for rota in todas_as_rotas
-        ]
-
-        return JsonResponse(acessos, safe=False)
-
-    except Profile.DoesNotExist:
-        return JsonResponse({"error": "Perfil não encontrado!"}, status=404)
-    except Exception as e:
-        return JsonResponse({"error": str(e)}, status=500)
 
 def api_usuario_acessos(request, user_id):
     user = get_object_or_404(User, id=user_id)
@@ -1040,150 +1084,131 @@ def api_usuario_acessos(request, user_id):
 
     return JsonResponse({"acessos": acessos})
 
-@csrf_exempt
 @login_required
 def api_criar_usuario(request):
     if request.method != "POST":
-        return JsonResponse({"error": "Método não permitido!"}, status=405)
+        return resposta_erro("Método não permitido.", status=405)
+    if not _usuario_e_admin(request.user):
+        return resposta_erro("Acesso negado.", status=403)
 
-    if not hasattr(request.user, 'profile') or request.user.profile.tipo_acesso != 'admin':
-        return JsonResponse({"error": "Acesso negado."}, status=403)
+    data = _ler_json_corpo(request)
+    if data is None:
+        return resposta_erro("Dados inválidos.")
 
-    try:
-        data = json.loads(request.body)
-        username = data.get("username", "").strip()
-        password = data.get("password", "").strip()
-        tipo_acesso = data.get("tipo_acesso", "").strip()
-        setores = _setores_por_ids(data.get("setor_ids", []))
+    campos, setores, erros = _validar_usuario(data, criando=True)
+    if erros:
+        return resposta_erro("Corrija os campos destacados.", erros=erros)
 
-        if not username or not password or not tipo_acesso:
-            return JsonResponse({"error": "Usuário, senha e tipo de acesso são obrigatórios."}, status=400)
+    with transaction.atomic():
+        user = User.objects.create_user(username=campos["username"], password=campos["password"])
+        profile = Profile.objects.create(user=user, tipo_acesso=campos["tipo_acesso"])
+        profile.setores.set(setores)
 
-        tipos_validos = [c[0] for c in Profile.ACESSO_CHOICES]
-        if tipo_acesso not in tipos_validos:
-            return JsonResponse({"error": "Tipo de acesso inválido."}, status=400)
-
-        if User.objects.filter(username=username).exists():
-            return JsonResponse({"error": "Já existe um usuário com esse nome."}, status=400)
-
-        with transaction.atomic():
-            user = User.objects.create_user(username=username, password=password)
-            profile = Profile.objects.create(user=user, tipo_acesso=tipo_acesso)
-            profile.setores.set(setores)
-
-        return JsonResponse({
-            "message": "Usuário criado com sucesso!",
-            "user": {
-                "id": user.id,
-                "username": user.username,
-                "tipo_acesso": tipo_acesso,
-                "setores": [
-                    {"id": setor.id, "nome": setor.nome}
-                    for setor in setores
-                ],
-            }
-        }, status=201)
-
-    except ValueError as e:
-        return JsonResponse({"error": str(e)}, status=400)
-    except Exception as e:
-        return JsonResponse({"error": str(e)}, status=500)
+    return resposta_ok(
+        f'Usuário "{user.username}" cadastrado.',
+        status=201,
+        user=_usuario_json(user, profile, setores),
+    )
 
 
-@csrf_exempt
 @login_required
 def api_editar_usuario(request, user_id):
     if request.method != "POST":
-        return JsonResponse({"error": "Método não permitido!"}, status=405)
-
+        return resposta_erro("Método não permitido.", status=405)
     if not _usuario_e_admin(request.user):
-        return JsonResponse({"error": "Acesso negado."}, status=403)
+        return resposta_erro("Acesso negado.", status=403)
 
-    try:
-        data = json.loads(request.body)
-        username = data.get("username", "").strip()
-        password = data.get("password", "").strip()
-        setores = _setores_por_ids(data.get("setor_ids", []))
+    user = User.objects.filter(pk=user_id).first()
+    profile = Profile.objects.filter(user_id=user_id).first()
+    if user is None or profile is None:
+        return resposta_erro("Usuário não encontrado.", status=404)
 
-        if not username:
-            return JsonResponse({"error": "Nome de usuário é obrigatório."}, status=400)
+    data = _ler_json_corpo(request)
+    if data is None:
+        return resposta_erro("Dados inválidos.")
 
-        user = get_object_or_404(User, id=user_id)
-        profile = get_object_or_404(Profile, user=user)
+    campos, setores, erros = _validar_usuario(data, user_id=user.id)
+    if erros:
+        return resposta_erro("Corrija os campos destacados.", erros=erros)
 
-        if User.objects.filter(username=username).exclude(pk=user.id).exists():
-            return JsonResponse(
-                {"error": "Já existe um usuário com esse nome."},
-                status=400,
-            )
+    senha_alterada = bool(campos["password"])
+    with transaction.atomic():
+        user.username = campos["username"]
+        if senha_alterada:
+            user.set_password(campos["password"])
+        user.save()
+        profile.setores.set(setores)
 
-        senha_alterada = bool(password)
-        with transaction.atomic():
-            user.username = username
-            if senha_alterada:
-                user.set_password(password)
-            user.save()
-            profile.setores.set(setores)
+    if senha_alterada and request.user.id == user.id:
+        update_session_auth_hash(request, user)
 
-        if senha_alterada and request.user.id == user.id:
-            update_session_auth_hash(request, user)
-
-        return JsonResponse({
-            "message": "Usuário atualizado com sucesso!",
-            "user": {
-                "id": user.id,
-                "username": user.username,
-                "tipo_acesso": profile.tipo_acesso,
-                "setores": [
-                    {"id": setor.id, "nome": setor.nome}
-                    for setor in setores
-                ],
-            },
-        })
-
-    except Http404:
-        return JsonResponse({"error": "Usuário não encontrado."}, status=404)
-    except json.JSONDecodeError:
-        return JsonResponse({"error": "JSON inválido."}, status=400)
-    except ValueError as e:
-        return JsonResponse({"error": str(e)}, status=400)
-    except Exception as e:
-        return JsonResponse({"error": str(e)}, status=500)
+    return resposta_ok(
+        f'Usuário "{user.username}" atualizado.',
+        user=_usuario_json(user, profile, setores),
+    )
 
 
-@csrf_exempt
+@login_required
+def api_ativar_usuario(request, user_id):
+    """Ativa/desativa o usuário. Inativo não entra no sistema nem no app (sessão e token deixam de valer)."""
+    if request.method != "POST":
+        return resposta_erro("Método não permitido.", status=405)
+    if not _usuario_e_admin(request.user):
+        return resposta_erro("Acesso negado.", status=403)
+
+    user = User.objects.filter(pk=user_id).first()
+    if user is None:
+        return resposta_erro("Usuário não encontrado.", status=404)
+
+    data = _ler_json_corpo(request)
+    if data is None or not isinstance(data.get("ativo"), bool):
+        return resposta_erro("Dados inválidos.")
+    ativo = data["ativo"]
+
+    # quem desativa é sempre um admin ativo, então nunca fica sem admin
+    if not ativo and user.pk == request.user.pk:
+        return resposta_erro("Você não pode desativar o seu próprio usuário.")
+
+    if user.is_active != ativo:
+        user.is_active = ativo
+        user.save(update_fields=["is_active"])
+
+    return resposta_ok(
+        f'Usuário "{user.username}" {"ativado" if ativo else "desativado"}.',
+        ativo=user.is_active,
+    )
+
+
 @login_required
 def api_atualizar_acessos(request, user_id):
     if request.method != "POST":
-        return JsonResponse({"error": "Método não permitido!"}, status=405)
-
+        return resposta_erro("Método não permitido.", status=405)
     if not _usuario_e_admin(request.user):
-        return JsonResponse({"error": "Acesso negado."}, status=403)
+        return resposta_erro("Acesso negado.", status=403)
+
+    profile = Profile.objects.select_related("user").filter(user_id=user_id).first()
+    if profile is None:
+        return resposta_erro("Usuário não encontrado.", status=404)
+
+    data = _ler_json_corpo(request)
+    if data is None:
+        return resposta_erro("Dados inválidos.")
 
     try:
-        data = json.loads(request.body)
-        profile = Profile.objects.get(user_id=user_id)
+        permissoes_ids = {int(i) for i in (data.get("permissoes") or [])}
+    except (TypeError, ValueError):
+        return resposta_erro("Uma ou mais permissões são inválidas.")
 
-        # Converte os IDs para inteiros
-        permissoes_ids = list(map(int, data.get("permissoes", [])))
-        # Busca as permissões pelo ID corretamente
-        permissoes_novas = RotaAcesso.objects.filter(id__in=permissoes_ids)
-        if permissoes_novas.count() != len(set(permissoes_ids)):
-            return JsonResponse({"error": "Uma ou mais permissões são inválidas."}, status=400)
+    permissoes_novas = list(RotaAcesso.objects.filter(id__in=permissoes_ids))
+    if len(permissoes_novas) != len(permissoes_ids):
+        return resposta_erro("Uma ou mais permissões são inválidas.")
 
-        # Atualiza as permissões do perfil
-        profile.permissoes.set(permissoes_novas)
+    profile.permissoes.set(permissoes_novas)
+    return resposta_ok(
+        f'Permissões de "{profile.user.username}" atualizadas.',
+        total_permissoes=len(permissoes_novas),
+    )
 
-        return JsonResponse({
-            "message": "Acessos atualizados com sucesso!",
-        })
-
-    except Profile.DoesNotExist:
-        return JsonResponse({"error": "Perfil não encontrado!"}, status=404)
-    except (TypeError, ValueError) as e:
-        return JsonResponse({"error": str(e)}, status=400)
-    except Exception as e:
-        return JsonResponse({"error": str(e)}, status=500)
 
 def retornar_processo(request):
     if request.method != 'POST':
@@ -1242,6 +1267,166 @@ def retornar_processo(request):
             {'status': 'error', 'message': str(e)}, 
             status=500
         )
+
+@login_required
+def leitor_nf(request):
+    """Controle de entrada de NF (teste de viabilidade): lê a chave de acesso do
+    DANFE (câmera ou leitor USB) e preenche o formulário. Ainda não grava nada."""
+    return render(request, 'home/leitor-nf.html', {
+        'tipos_material': LEITOR_NF_TIPOS_MATERIAL,
+        'recebedores': LEITOR_NF_RECEBEDORES,
+    })
+
+
+# Valores usados hoje na planilha "AL-005-000 (Controle de Entrada de notas)".
+LEITOR_NF_TIPOS_MATERIAL = [
+    'Mat. Almoxarifado', 'Mat. Manutenção', 'Mat. Adm Geral', 'Mat. Projetos', 'SESMT',
+    'Mat. Devolução', 'Mat. Manu. Predial', 'Mat. Adm. Industrial', 'Mat. Qualidade', 'Mat. Marketing',
+]
+LEITOR_NF_RECEBEDORES = ['Emanuel', 'Evandro', 'Eric', 'Vinicius', 'Metusael', 'SESMT', 'Outro']
+_CACHE_ENTRADAS_NF = 'leitor_nf:entradas_planilha'
+
+
+def _so_digitos(valor):
+    return re.sub(r'\D', '', str(valor or ''))
+
+
+def _entradas_nf_da_planilha():
+    """Lê (só leitura) o espelho da planilha de controle de entrada que a
+    inspeção de recebimento já usa e resume por CNPJ: fornecedor, tipo de
+    material mais usado e as NFs já lançadas. Fica 30 min em cache."""
+    from collections import Counter, defaultdict
+    import gspread
+    from core.utils import get_google_credentials
+    from inspecao.views.recebimento import SHEET_ID, SHEET_TAB
+
+    resumo = cache.get(_CACHE_ENTRADAS_NF)
+    if resumo is not None:
+        return resumo, None
+
+    credenciais = get_google_credentials()
+    if credenciais is None:
+        return None, 'Credenciais do Google Sheets não encontradas.'
+    try:
+        gc = gspread.service_account_from_dict(credenciais)
+        gc.set_timeout((5, 25))
+        # só as colunas A:F (Data, NF, pedido, CNPJ, fornecedor, tipo): a aba
+        # inteira tem ~25 mil linhas x 50 colunas e levava ~30 s
+        intervalo = f"'{SHEET_TAB}'!A1:F"
+        valores = gc.open_by_key(SHEET_ID).values_get(intervalo).get('values', [])
+    except Exception as exc:
+        return None, str(exc)
+    if not valores:
+        return None, 'Planilha vazia.'
+
+    # o cabeçalho é a linha que começa com "Data" (hoje é a 5ª)
+    idx_cab = next((i for i, linha in enumerate(valores[:20]) if linha and linha[0].strip() == 'Data'), None)
+    if idx_cab is None:
+        return None, 'Cabeçalho da planilha não encontrado.'
+    cab = [c.strip() for c in valores[idx_cab]]
+    col = {nome: cab.index(nome) for nome in ('Data', 'Nº Nota fiscal', 'Ch. de Pedido', 'CNPJ', 'Fornecedor', 'Tipo de material') if nome in cab}
+
+    def campo(linha, nome):
+        i = col.get(nome)
+        return linha[i].strip() if i is not None and i < len(linha) else ''
+
+    fornecedor = {}
+    tipos = defaultdict(Counter)
+    nfs = defaultdict(list)  # nº da NF (só dígitos, sem zeros à esquerda) -> lançamentos
+    for linha in valores[idx_cab + 1:]:
+        nf = _so_digitos(campo(linha, 'Nº Nota fiscal')).lstrip('0')
+        if not nf:
+            continue
+        cnpj = _so_digitos(campo(linha, 'CNPJ'))
+        nome = campo(linha, 'Fornecedor')
+        if cnpj and nome:
+            fornecedor[cnpj] = nome  # a linha mais nova vence
+        if cnpj and campo(linha, 'Tipo de material'):
+            tipos[cnpj][campo(linha, 'Tipo de material')] += 1
+        nfs[nf].append({
+            'data': campo(linha, 'Data'), 'cnpj': cnpj, 'fornecedor': nome,
+            'pedido': campo(linha, 'Ch. de Pedido'),
+        })
+
+    resumo = {
+        'fornecedor': fornecedor,
+        'tipo': {cnpj: c.most_common(1)[0][0] for cnpj, c in tipos.items()},
+        'nfs': dict(nfs),
+        'total': sum(len(v) for v in nfs.values()),
+    }
+    cache.set(_CACHE_ENTRADAS_NF, resumo, 60 * 30)
+    return resumo, None
+
+
+def _fornecedor_brasilapi(cnpj):
+    """Razão social e nome fantasia do CNPJ na BrasilAPI (dados abertos da
+    Receita). Devolve {} se não achar ou se a API falhar. Cache de 30 dias
+    para o que achou e de 1 h para o que não achou."""
+    import requests
+
+    if len(cnpj) != 14:
+        return {}
+    chave = f'leitor_nf:brasilapi:{cnpj}'
+    dados = cache.get(chave)
+    if dados is not None:
+        return dados
+    try:
+        resp = requests.get(f'https://brasilapi.com.br/api/cnpj/v1/{cnpj}', timeout=(4, 8))
+    except requests.RequestException:
+        return {}  # fora do ar: não guarda, tenta de novo na próxima
+    if resp.status_code == 200:
+        j = resp.json()
+        dados = {
+            'razao_social': (j.get('razao_social') or '').strip(),
+            'nome_fantasia': (j.get('nome_fantasia') or '').strip(),
+            'situacao': (j.get('descricao_situacao_cadastral') or '').strip(),
+        }
+        cache.set(chave, dados, 60 * 60 * 24 * 30)
+        return dados
+    if resp.status_code in (400, 404):
+        cache.set(chave, {}, 60 * 60)
+    return {}
+
+
+@login_required
+def api_leitor_nf_consulta(request):
+    """Fornecedor do CNPJ e lançamentos anteriores da mesma NF (só leitura).
+    O fornecedor vem do histórico da planilha; se o CNPJ nunca apareceu lá,
+    da BrasilAPI (Receita Federal)."""
+    cnpj = _so_digitos(request.GET.get('cnpj'))
+    nf = _so_digitos(request.GET.get('nf')).lstrip('0')
+    resumo, erro = _entradas_nf_da_planilha()
+    if erro and len(cnpj) != 14:
+        return resposta_erro(f'Não foi possível consultar a planilha: {erro}', status=502)
+
+    nome, origem, receita = '', '', {}
+    duplicadas, tipo = [], ''
+    if resumo:
+        nome = resumo['fornecedor'].get(cnpj, '')
+        origem = 'planilha' if nome else ''
+        tipo = resumo['tipo'].get(cnpj, '')
+        lancamentos = resumo['nfs'].get(nf, []) if nf else []
+        # mesma NF do mesmo emitente; sem CNPJ na planilha, compara pelo fornecedor
+        duplicadas = [
+            l for l in lancamentos
+            if (l['cnpj'] and l['cnpj'] == cnpj) or (not l['cnpj'] and nome and l['fornecedor'] == nome)
+        ]
+    if not nome:
+        receita = _fornecedor_brasilapi(cnpj)
+        if receita.get('razao_social'):
+            nome, origem = receita['razao_social'], 'receita'
+
+    return resposta_ok(
+        '',
+        fornecedor=nome,
+        fornecedor_origem=origem,
+        nome_fantasia=receita.get('nome_fantasia', ''),
+        situacao_receita=receita.get('situacao', ''),
+        tipo_sugerido=tipo,
+        ja_lancada=duplicadas,
+        total_planilha=resumo['total'] if resumo else 0,
+        erro_planilha=f'Não foi possível consultar a planilha: {erro}' if erro else '',
+    )
 
 #Consultas de peças
 

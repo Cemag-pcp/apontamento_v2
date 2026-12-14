@@ -1,5 +1,5 @@
 from django.shortcuts import render, get_object_or_404
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
 from django.core.paginator import Paginator
 from django.db.models import Q, Max, F
 from django.db import transaction
@@ -31,6 +31,7 @@ from core.models import Profile
 from datetime import datetime, timedelta
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+import csv
 import json
 
 from storages.backends.s3boto3 import S3Boto3Storage
@@ -587,6 +588,7 @@ def listar_analises_banho_ezinger(request):
             "tanque_display": registro.get_tanque_display() if registro.tanque else None,
             "pressao_bicos": _decimal_to_float(registro.pressao_bicos),
             "temperatura": _decimal_to_float(registro.temperatura),
+            "ph": _decimal_to_float(registro.ph),
             "registrado_em": (registro.registrado_em - timedelta(hours=3)).strftime(
                 "%d/%m/%Y %H:%M:%S"
             ),
@@ -637,6 +639,64 @@ def listar_analises_banho_ezinger(request):
     ]
 
     return JsonResponse({"dados": dados}, status=200)
+
+
+def exportar_analises_banho_ezinger(request):
+    """CSV com todos os registros da tela de banhos EZINGER (análises e medições)."""
+    if request.method != "GET":
+        return JsonResponse({"error": "Método não permitido"}, status=405)
+
+    registros = AnaliseBanhoEzinger.objects.select_related(
+        "registrado_por__user", "adicao_registrada_por__user"
+    ).order_by("-registrado_em")
+
+    def num(valor):
+        return "" if valor is None else f"{Decimal(valor):f}".replace(".", ",")
+
+    def data_hora(valor):
+        return (valor - timedelta(hours=3)).strftime("%d/%m/%Y %H:%M:%S") if valor else ""
+
+    def usuario(profile):
+        return profile.user.username if profile and profile.user else ""
+
+    resposta = HttpResponse(content_type="text/csv; charset=utf-8")
+    resposta["Content-Disposition"] = (
+        f'attachment; filename="banhos_ezinger_{timezone.localdate():%Y%m%d}.csv"'
+    )
+    resposta.write("﻿")
+    writer = csv.writer(resposta, delimiter=";")
+    writer.writerow([
+        "Data", "Tipo", "Tanque", "Pressao bicos (bar/kgf)", "Temp. (C)", "pH", "Registrado por", "Obs.",
+        "HCl amostra 1", "HCl amostra 2", "HCl amostra 3", "HCl (ml)", "Acum. Desengraxante", "% AK L95",
+        "NaOH amostra 1", "NaOH amostra 2", "NaOH amostra 3", "NaOH (mL)", "Acum. Fosfatizante", "% M FE 212",
+        "AK L95 adic.", "Aditivo", "M FE 212 adic.", "Adicao registrada em", "Adicao registrada por",
+    ])
+    for r in registros:
+        medicao = r.tipo == AnaliseBanhoEzinger.TIPO_MEDICAO
+        writer.writerow([
+            data_hora(r.registrado_em),
+            r.get_tipo_display(),
+            (r.get_tanque_display() if r.tanque else "") if medicao else "",
+            num(r.pressao_bicos) if medicao else "",
+            num(r.temperatura) if medicao else "",
+            num(r.ph) if medicao else "",
+            usuario(r.registrado_por),
+            "" if medicao else " ".join((r.observacao or "").split()),
+            *([""] * 6 if medicao else [
+                num(r.desengraxante_amostra_1), num(r.desengraxante_amostra_2), num(r.desengraxante_amostra_3),
+                num(r.desengraxante_media), num(r.desengraxante_acumulado), num(r.ak_l95_atual),
+            ]),
+            *([""] * 6 if medicao else [
+                num(r.fosfatizante_amostra_1), num(r.fosfatizante_amostra_2), num(r.fosfatizante_amostra_3),
+                num(r.fosfatizante_media), num(r.fosfatizante_acumulado), num(r.m_fe_212_atual),
+            ]),
+            *([""] * 3 if medicao else [
+                num(r.ak_l95_adicionar), num(r.aditivo_adicionar), num(r.m_fe_212_adicionar),
+            ]),
+            data_hora(r.adicao_registrada_em),
+            usuario(r.adicao_registrada_por),
+        ])
+    return resposta
 
 
 def salvar_analise_banho_ezinger(request):
@@ -716,8 +776,9 @@ def salvar_analise_banho_ezinger(request):
 
 
 def salvar_medicao_banho_ezinger(request):
-    """Nova medição (coleta operacional) de um tanque: pressão dos bicos e
-    temperatura. Fica na mesma tabela das análises, com tipo="medicao" e os
+    """Nova medição (coleta operacional) de um tanque. Todos os tanques têm a
+    pressão dos bicos; a temperatura só é medida no desengraxante e o pH nos
+    demais tanques. Fica na mesma tabela das análises, com tipo="medicao" e os
     campos da análise vazios."""
     if request.method != "POST":
         return JsonResponse({"error": "Método não permitido"}, status=405)
@@ -738,16 +799,29 @@ def salvar_medicao_banho_ezinger(request):
     except ValueError:
         return JsonResponse({"error": "Data ou horário da coleta inválido."}, status=400)
 
+    mede_temperatura = tanque == "desengraxante"
     try:
         pressao_bicos = _parse_decimal(request.POST.get("pressao_bicos"))
-        temperatura = _parse_decimal(request.POST.get("temperatura"))
     except InvalidOperation:
-        return JsonResponse(
-            {"error": "Informe a pressão dos bicos e a temperatura com valores numéricos."},
-            status=400,
-        )
-    if abs(pressao_bicos) >= 10000 or abs(temperatura) >= 10000:
-        return JsonResponse({"error": "Pressão ou temperatura fora do intervalo permitido."}, status=400)
+        return JsonResponse({"error": "Informe a pressão dos bicos com valor numérico."}, status=400)
+    if abs(pressao_bicos) >= 10000:
+        return JsonResponse({"error": "Pressão fora do intervalo permitido."}, status=400)
+
+    temperatura = ph = None
+    if mede_temperatura:
+        try:
+            temperatura = _parse_decimal(request.POST.get("temperatura"))
+        except InvalidOperation:
+            return JsonResponse({"error": "Informe a temperatura com valor numérico."}, status=400)
+        if abs(temperatura) >= 10000:
+            return JsonResponse({"error": "Temperatura fora do intervalo permitido."}, status=400)
+    else:
+        try:
+            ph = _parse_decimal(request.POST.get("ph"))
+        except InvalidOperation:
+            return JsonResponse({"error": "Informe o pH com valor numérico."}, status=400)
+        if ph < 0 or ph > 14:
+            return JsonResponse({"error": "O pH deve estar entre 0 e 14."}, status=400)
 
     perfil = Profile.objects.filter(user=request.user).first() if request.user.is_authenticated else None
     dados = {
@@ -755,7 +829,8 @@ def salvar_medicao_banho_ezinger(request):
         "registrado_em": data_registro,
         "tanque": tanque,
         "pressao_bicos": _round_decimal(pressao_bicos),
-        "temperatura": _round_decimal(temperatura),
+        "temperatura": _round_decimal(temperatura) if temperatura is not None else None,
+        "ph": _round_decimal(ph) if ph is not None else None,
     }
 
     if registro_id:

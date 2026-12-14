@@ -68,6 +68,8 @@ os.makedirs(TEMP_DIR, exist_ok=True)
 from core.erp_apontamento import (
     MENSAGEM_AGUARDANDO_ERP,
     MENSAGEM_ITEM_BLOQUEADO,
+    MENSAGEM_TRANSFERENCIA_AGUARDANDO_ERP,
+    MENSAGEM_TRANSFERENCIA_BLOQUEADA,
     TIMEOUT_ERP_APONTAMENTO,
     marcar_aguardando_confirmacao_erp,
     resolver_aguardando_erp,
@@ -638,6 +640,57 @@ def _calcular_peso_chapas_corte(propriedade, qtd_chapas):
         'peso_total': round(peso_total, 3),
     }
 
+# Uma transferência "pendente" com payload é gravada logo antes de chamar o
+# ERP. Se ela continua pendente depois desse tempo, o processo morreu no meio
+# da chamada (ex.: worker do gunicorn encerrado) e não dá para saber se o ERP
+# gravou: vira "aguardando confirmação".
+SEGUNDOS_TRANSFERENCIA_EM_ANDAMENTO = 90
+
+
+def _retorno_transferencia_aguardando(registro, mensagem, payload=None):
+    return {
+        'enviado': False,
+        'registro_id': registro.id,
+        'status': registro.status,
+        'aguardando_confirmacao_erp': True,
+        'erro': mensagem,
+        'payload': payload if payload is not None else registro.payload,
+    }
+
+
+def _marcar_transferencia_aguardando(registro, exc=None):
+    detalhe = f' Detalhe técnico: {exc}' if exc else ''
+    registro.status = 'aguardando'
+    registro.erro = (MENSAGEM_TRANSFERENCIA_AGUARDANDO_ERP + detalhe)[:2000]
+    registro.save(update_fields=['status', 'erro', 'atualizado_em'])
+
+
+def _bloqueio_transferencia_chapa_corte(ordem):
+    """Retorno de bloqueio quando a transferência da ordem não pode ser
+    reenviada agora (aguardando conferência no ERP ou ainda em andamento)."""
+    registro = TransferenciaChapaCorte.objects.filter(ordem=ordem).first()
+    if not registro:
+        return None
+    if registro.status == 'aguardando':
+        return _retorno_transferencia_aguardando(registro, MENSAGEM_TRANSFERENCIA_BLOQUEADA)
+    if registro.status == 'pendente' and registro.payload:
+        idade = (now() - registro.atualizado_em).total_seconds() if registro.atualizado_em else None
+        if idade is not None and idade < SEGUNDOS_TRANSFERENCIA_EM_ANDAMENTO:
+            return {
+                'enviado': False,
+                'registro_id': registro.id,
+                'status': registro.status,
+                'em_andamento': True,
+                'erro': 'A transferência desta ordem já está sendo enviada ao ERP. Aguarde e atualize a tela.',
+            }
+        _marcar_transferencia_aguardando(
+            registro,
+            'a tentativa anterior foi interrompida antes da resposta do ERP.',
+        )
+        return _retorno_transferencia_aguardando(registro, MENSAGEM_TRANSFERENCIA_BLOQUEADA)
+    return None
+
+
 def _chamar_innovaro_transferir_chapa_corte(ordem, dados_chapa):
     registro_existente = TransferenciaChapaCorte.objects.filter(ordem=ordem, status='sucesso').first()
     if registro_existente:
@@ -649,6 +702,10 @@ def _chamar_innovaro_transferir_chapa_corte(ordem, dados_chapa):
             'transferido_em': localtime(registro_existente.transferido_em).strftime('%d/%m/%Y %H:%M') if registro_existente.transferido_em else '',
             'chave_transferencia': registro_existente.chave_transferencia,
         }
+
+    bloqueio = _bloqueio_transferencia_chapa_corte(ordem)
+    if bloqueio:
+        return bloqueio
 
     propriedade = getattr(ordem, 'propriedade', None)
 
@@ -801,9 +858,16 @@ def _chamar_innovaro_transferir_chapa_corte(ordem, dados_chapa):
             url,
             json=payload,
             auth=(settings.ERP_USER, settings.ERP_PASSWORD),
-            timeout=(5, 20),
+            timeout=TIMEOUT_ERP_APONTAMENTO,
         )
     except requests.RequestException as exc:
+        if resposta_incerta(exc):
+            # pode ter entrado no ERP: bloqueia até alguém conferir
+            print(f"[CHAPAS_CORTE][INNOVARO] resposta incerta, aguardando confirmacao: {exc}")
+            _marcar_transferencia_aguardando(registro, exc)
+            return _retorno_transferencia_aguardando(
+                registro, MENSAGEM_TRANSFERENCIA_AGUARDANDO_ERP, payload,
+            )
         erro = f"Erro de conexao com o Innovaro: {exc}"
         print(f"[CHAPAS_CORTE][INNOVARO] {erro}")
         registro.status = 'erro'
@@ -874,6 +938,13 @@ def _chamar_innovaro_transferir_chapa_corte(ordem, dados_chapa):
     }
 
 def _registrar_transferencia_chapa_corte_manual(ordem, dados_chapa, user):
+    if TransferenciaChapaCorte.objects.filter(ordem=ordem, status='aguardando').exists():
+        return {
+            'enviado': False,
+            'manual': True,
+            'aguardando_confirmacao_erp': True,
+            'erro': MENSAGEM_TRANSFERENCIA_BLOQUEADA,
+        }
     registro_existente = TransferenciaChapaCorte.objects.filter(ordem=ordem, status='sucesso').first()
     if registro_existente:
         return {
@@ -2695,7 +2766,10 @@ def api_erp_apontamentos_corte(request):
             Q(chave_apontamento__isnull=True) | Q(chave_apontamento='')
         )
     elif filtros['apontado'] == 'aguardando':
-        queryset = queryset.filter(aguardando_confirmacao_erp=True)
+        queryset = queryset.filter(
+            Q(aguardando_confirmacao_erp=True)
+            | Q(ordem__transferencias_chapa_corte__status='aguardando')
+        ).distinct()
 
     paginator = Paginator(queryset, limit)
     pagina = paginator.get_page(page)
@@ -2808,6 +2882,18 @@ def api_erp_transferir_chapa_corte(request, pk):
         transferencia = _registrar_transferencia_chapa_corte_manual(ordem, dados_chapa, request.user)
     else:
         transferencia = _chamar_innovaro_transferir_chapa_corte(ordem, dados_chapa)
+
+    if transferencia.get('aguardando_confirmacao_erp') or transferencia.get('em_andamento'):
+        return JsonResponse(
+            {
+                'status': 'error',
+                'aguardando_confirmacao_erp': bool(transferencia.get('aguardando_confirmacao_erp')),
+                'message': transferencia.get('erro'),
+                'description': transferencia.get('erro'),
+                'transferencia': transferencia,
+            },
+            status=409,
+        )
 
     if transferencia.get('erro'):
         return JsonResponse(
@@ -3796,3 +3882,59 @@ def api_erp_resolver_aguardando_corte(request, pk):
         PecasOrdem.objects.filter(ordem__grupo_maquina__in=['plasma', 'laser_1', 'laser_2', 'laser_3']),
         pk,
     )
+
+
+@login_required
+@require_POST
+def api_erp_resolver_transferencia_corte(request, pk):
+    """Resolve a transferência de chapa que ficou aguardando confirmação no ERP.
+
+    pk é o id do item (PecasOrdem) da linha; a transferência é da ordem.
+    POST {"acao": "confirmar", "chave_apontamento": "..."} -> entrou no ERP: sucesso.
+    POST {"acao": "liberar"} -> não entrou: libera para transferir de novo.
+    """
+    try:
+        dados = json.loads(request.body or '{}')
+    except json.JSONDecodeError:
+        dados = {}
+    acao = str(dados.get('acao') or '').strip().lower()
+    if acao not in ('confirmar', 'liberar'):
+        return JsonResponse({'status': 'error', 'message': 'Ação inválida.'}, status=400)
+
+    item = get_object_or_404(
+        PecasOrdem.objects.select_related('ordem'),
+        pk=pk,
+        ordem__grupo_maquina__in=['plasma', 'laser_1', 'laser_2', 'laser_3'],
+    )
+    with transaction.atomic():
+        registro = (
+            TransferenciaChapaCorte.objects
+            .select_for_update()
+            .filter(ordem_id=item.ordem_id)
+            .first()
+        )
+        if not registro or registro.status != 'aguardando':
+            return JsonResponse(
+                {'status': 'error', 'message': 'Esta transferência não está aguardando confirmação no ERP.'},
+                status=409,
+            )
+
+        quem = request.user.get_full_name() or request.user.username
+        if acao == 'confirmar':
+            chave = str(dados.get('chave_apontamento') or '').strip()[:255]
+            registro.status = 'sucesso'
+            registro.chave_transferencia = chave or 'CONFIRMADA NO ERP'
+            registro.transferido_em = item.ordem.ultima_atualizacao or now()
+            registro.erro = (
+                f'Confirmado por {quem} que a transferência entrou no ERP '
+                '(o ERP tinha demorado a responder).'
+            )
+            registro.save(update_fields=[
+                'status', 'chave_transferencia', 'transferido_em', 'erro', 'atualizado_em',
+            ])
+        else:
+            registro.status = 'erro'
+            registro.erro = f'Liberado para reenviar por {quem}: a transferência não estava no ERP.'
+            registro.save(update_fields=['status', 'erro', 'atualizado_em'])
+
+    return JsonResponse({'status': 'success', 'acao': acao})

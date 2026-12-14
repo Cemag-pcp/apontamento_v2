@@ -1,461 +1,253 @@
+// Cadastro de tubos (matéria-prima da serra) — segue docs/padrao-telas.md (usa window.UI de static/js/ui-padrao.js).
 document.addEventListener('DOMContentLoaded', () => {
     const app = document.getElementById('cadastro-tubos-app');
     if (!app) return;
 
-    const API_URL = app.dataset.apiUrl;
-    const csrftoken = (() => {
-        const value = `; ${document.cookie}`;
-        const parts = value.split(`; csrftoken=`);
-        if (parts.length === 2) return parts.pop().split(';').shift();
-        return '';
-    })();
+    const API = app.dataset.apiUrl;
 
-    const state = {
-        page: 1,
-        pageSize: 10,
-        filters: {
-            search: '',
-            ativo: 'true',
-        },
+    const campoAtivo = document.getElementById('f-ativo');
+    const campoBusca = document.getElementById('f-search');
+    const btnLimpar = document.querySelector('#tubosFiltros [data-tubos-limpar]');
+    const campoPorPagina = document.getElementById('page-size-cadastro');
+    const lista = document.getElementById('tubosLista');
+    const tbody = document.getElementById('tubos-cadastro-body');
+
+    const modalEl = document.getElementById('cadastro-tubo-modal');
+    const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+    const form = document.getElementById('tubo-form');
+    const titulo = document.getElementById('cadastro-tubo-modal-label');
+    const btnSalvar = document.getElementById('create-tubo-btn');
+    const c = {
+        id: document.getElementById('c-id'),
+        codigo: document.getElementById('c-codigo'),
+        descricao: document.getElementById('c-descricao'),
     };
 
-    const tbody = document.getElementById('tubos-cadastro-body');
-    const summaryEl = document.getElementById('pagination-summary-cadastro');
-    const pageSizeSelect = document.getElementById('page-size-cadastro');
-    const paginationEl = document.getElementById('cadastro-pagination');
-    const searchInput = document.getElementById('f-search');
-    const ativoFilter = document.getElementById('f-ativo');
-    const applyFiltersBtn = document.getElementById('apply-filters-cadastro');
-    const clearFiltersBtn = document.getElementById('clear-filters-cadastro');
+    const inicial = new URLSearchParams(location.search);
+    const state = {
+        page: Number(inicial.get('page')) || 1,
+        pageSize: Number(inicial.get('page_size')) || 25,
+        itens: new Map(),
+    };
+    campoAtivo.value = inicial.get('ativo') || 'true';
+    campoBusca.value = inicial.get('search') || '';
+    campoPorPagina.value = String(state.pageSize);
 
-    const createBtn = document.getElementById('create-tubo-btn');
-    const clearFormBtn = document.getElementById('clear-form-btn');
-    const cCodigo = document.getElementById('c-codigo');
-    const cDescricao = document.getElementById('c-descricao');
-    const modalEl = document.getElementById('cadastro-tubo-modal');
-    const modal = window.bootstrap && modalEl ? new bootstrap.Modal(modalEl) : null;
+    let controlador = null;
 
-    function setLoading(isLoading) {
-        if (!isLoading) return;
+    const escapeHtml = valor => String(valor ?? '')
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    const traco = '<span class="ui-cinza">-</span>';
 
-        tbody.innerHTML = `
-            <tr>
-                <td colspan="5">
-                    <div class="loading-ghost w-100"></div>
-                </td>
-            </tr>
-        `;
+    function temFiltro() {
+        return !!(campoAtivo.value !== 'true' || campoBusca.value.trim());
     }
 
-    function showAlert(type, message) {
-        if (window.Swal) {
-            Swal.fire({
-                icon: type,
-                title: type === 'success' ? 'Sucesso' : 'Erro',
-                text: message,
-                timer: type === 'success' ? 2400 : undefined,
-                showConfirmButton: type !== 'success',
-            });
-        } else {
-            alert(message);
-        }
+    function parametrosUrl() {
+        const p = new URLSearchParams();
+        if (campoAtivo.value !== 'true') p.set('ativo', campoAtivo.value);
+        const busca = campoBusca.value.trim();
+        if (busca) p.set('search', busca);
+        if (state.page > 1) p.set('page', state.page);
+        if (state.pageSize !== 25) p.set('page_size', state.pageSize);
+        return p;
     }
 
-    function renderRows(items) {
-        if (!items.length) {
-            tbody.innerHTML = `
-                <tr>
-                    <td colspan="5">
-                        <div class="operators-empty-state">Nenhum tubo encontrado.</div>
-                    </td>
-                </tr>
-            `;
-            return;
-        }
-
-        tbody.innerHTML = '';
-        items.forEach(item => tbody.appendChild(buildRow(item)));
-    }
-
-    function buildRow(item) {
-        const tr = document.createElement('tr');
-        tr.dataset.id = item.id;
-
-        tr.appendChild(textCell(item.id));
-        tr.appendChild(editCell('codigo', item.codigo));
-        tr.appendChild(editCell('descricao', item.descricao));
-
-        const statusTd = document.createElement('td');
-        statusTd.innerHTML = buildStatusMarkup(item.ativo);
-        tr.appendChild(statusTd);
-
-        const actionTd = document.createElement('td');
-        const actionsWrapper = document.createElement('div');
-        actionsWrapper.className = 'row-actions';
-
-        const saveBtn = document.createElement('button');
-        saveBtn.type = 'button';
-        saveBtn.className = 'icon-action-button';
-        saveBtn.title = 'Salvar';
-        saveBtn.setAttribute('aria-label', `Salvar tubo ${item.codigo || item.id}`);
-        saveBtn.innerHTML = '<i class="bi bi-save"></i>';
-        saveBtn.addEventListener('click', () => handleSave(tr, saveBtn));
-
-        const toggleBtn = document.createElement('button');
-        toggleBtn.type = 'button';
-        toggleBtn.className = `icon-action-button${item.ativo ? ' danger' : ''}`;
-        toggleBtn.title = item.ativo ? 'Desabilitar' : 'Ativar';
-        toggleBtn.setAttribute('aria-label', `${item.ativo ? 'Desabilitar' : 'Ativar'} tubo ${item.codigo || item.id}`);
-        toggleBtn.innerHTML = item.ativo
-            ? '<i class="bi bi-slash-circle"></i>'
-            : '<i class="bi bi-check-circle"></i>';
-        toggleBtn.addEventListener('click', () => handleToggleAtivo(item.id, toggleBtn, statusTd));
-
-        const deleteBtn = document.createElement('button');
-        deleteBtn.type = 'button';
-        deleteBtn.className = 'icon-action-button danger';
-        deleteBtn.title = 'Excluir';
-        deleteBtn.setAttribute('aria-label', `Excluir tubo ${item.codigo || item.id}`);
-        deleteBtn.innerHTML = '<i class="bi bi-trash"></i>';
-        deleteBtn.addEventListener('click', () => handleDelete(item, deleteBtn));
-
-        actionsWrapper.appendChild(saveBtn);
-        actionsWrapper.appendChild(toggleBtn);
-        actionsWrapper.appendChild(deleteBtn);
-        actionTd.appendChild(actionsWrapper);
-        tr.appendChild(actionTd);
-
-        return tr;
-    }
-
-    function buildStatusMarkup(isActive) {
+    // ---------------- tabela ----------------
+    function linha(item) {
+        const ativo = item.ativo;
         return `
-            <span class="status-pill ${isActive ? 'is-active' : 'is-inactive'}">
-                <span class="status-dot"></span>
-                ${isActive ? 'Ativo' : 'Inativo'}
-            </span>
-        `;
+        <tr>
+            <td class="ui-destaque">${escapeHtml(item.codigo)}</td>
+            <td>${item.descricao ? escapeHtml(item.descricao) : traco}</td>
+            <td>${ativo ? '<span class="ui-pill ui-pill-verde">Ativo</span>' : '<span class="ui-pill ui-pill-cinza">Inativo</span>'}</td>
+            <td class="text-end">
+                <div class="dropdown">
+                    <button type="button" class="ui-acoes" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false" aria-label="Ações de ${escapeHtml(item.codigo)}">
+                        <i class="bi bi-three-dots"></i>
+                    </button>
+                    <ul class="dropdown-menu dropdown-menu-end ui-menu">
+                        <li><button type="button" class="dropdown-item" data-tubo-editar="${item.id}"><i class="bi bi-pencil"></i> Editar</button></li>
+                        <li><button type="button" class="dropdown-item ${ativo ? '' : 'text-success'}" data-tubo-alternar="${item.id}">
+                            <i class="bi ${ativo ? 'bi-slash-circle' : 'bi-check-circle'}"></i> ${ativo ? 'Desativar' : 'Ativar'}
+                        </button></li>
+                        <li><hr class="dropdown-divider"></li>
+                        <li><button type="button" class="dropdown-item text-danger" data-tubo-excluir="${item.id}"><i class="bi bi-trash"></i> Excluir</button></li>
+                    </ul>
+                </div>
+            </td>
+        </tr>`;
     }
 
-    function textCell(content) {
-        const td = document.createElement('td');
-        td.textContent = content ?? '-';
-        return td;
+    function renderRodape(page, pageSize, total, totalPages) {
+        const inicio = total === 0 ? 0 : (page - 1) * pageSize + 1;
+        const fim = Math.min(page * pageSize, total);
+        document.getElementById('pagination-summary-cadastro').textContent = total ? `Resultados: ${inicio} - ${fim} de ${total}` : 'Resultados: 0';
+
+        const item = (pagina, rotulo, extra = '') => `<a href="#" class="ui-paginacao-item ${extra}" data-page="${pagina}">${rotulo}</a>`;
+        const partes = [item(page - 1, '<i class="bi bi-chevron-left"></i>', page <= 1 ? 'desabilitada' : '')];
+        for (let n = 1; n <= totalPages; n++) {
+            if (n === page) partes.push(`<span class="ui-paginacao-item ativa" aria-current="page">${n}</span>`);
+            else if (n === 1 || n === totalPages || Math.abs(n - page) <= 2) partes.push(item(n, n));
+            else if (Math.abs(n - page) === 3) partes.push('<span class="ui-paginacao-item desabilitada">…</span>');
+        }
+        partes.push(item(page + 1, '<i class="bi bi-chevron-right"></i>', page >= totalPages ? 'desabilitada' : ''));
+        document.getElementById('cadastro-pagination').innerHTML = partes.join('');
     }
 
-    function editCell(name, value) {
-        const td = document.createElement('td');
-        const input = document.createElement('input');
-        input.className = 'form-control form-control-sm';
-        input.name = name;
-        input.type = 'text';
-        input.value = value ?? '';
-        td.appendChild(input);
-        return td;
-    }
+    async function carregarTabela() {
+        btnLimpar.classList.toggle('d-none', !temFiltro());
+        const p = parametrosUrl();
+        history.replaceState(null, '', location.pathname + (p.toString() ? `?${p}` : ''));
 
-    function collectRowPayload(row) {
-        const payload = { id: Number(row.dataset.id) };
-        ['codigo', 'descricao'].forEach(field => {
-            const input = row.querySelector(`[name="${field}"]`);
-            if (!input) return;
-            payload[field] = input.value;
-        });
-        return payload;
-    }
+        const consulta = new URLSearchParams();
+        consulta.set('ativo', campoAtivo.value);
+        const busca = campoBusca.value.trim();
+        if (busca) consulta.set('search', busca);
+        consulta.set('page', state.page);
+        consulta.set('page_size', state.pageSize);
 
-    async function handleSave(row, button) {
-        const payload = collectRowPayload(row);
-        button.disabled = true;
-        button.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>';
-
+        if (controlador) controlador.abort();
+        controlador = new AbortController();
+        lista.classList.add('ui-carregando');
         try {
-            const response = await fetch(API_URL, {
-                method: 'PATCH',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRFToken': csrftoken,
-                },
-                body: JSON.stringify(payload),
-            });
-
-            if (!response.ok) {
-                const err = await response.json().catch(() => ({}));
-                throw new Error(err.error || 'Nao foi possivel salvar.');
-            }
-
-            const data = await response.json();
-            showAlert('success', data.success || 'Salvo com sucesso.');
-        } catch (error) {
-            showAlert('error', error.message);
+            const resp = await fetch(`${API}?${consulta}`, { signal: controlador.signal, credentials: 'same-origin' });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.mensagem || data.error || 'Não foi possível carregar os tubos.');
+            state.page = data.page;
+            const results = data.results || [];
+            state.itens = new Map(results.map(i => [String(i.id), i]));
+            tbody.innerHTML = results.length ? results.map(linha).join('') :
+                `<tr><td colspan="4" class="ui-vazio">Nenhum tubo encontrado.${
+                    temFiltro() ? '<div class="mt-2"><button type="button" class="ui-btn ui-btn-claro" data-tubos-limpar>Limpar filtros</button></div>' : ''
+                }</td></tr>`;
+            renderRodape(data.page, data.page_size, data.total_items, data.total_pages || 1);
+        } catch (e) {
+            if (e.name === 'AbortError') return;
+            UI.toast(e.message, 'erro');
         } finally {
-            button.disabled = false;
-            button.innerHTML = '<i class="bi bi-save"></i>';
+            lista.classList.remove('ui-carregando');
         }
     }
 
-    async function handleToggleAtivo(id, button, statusTd) {
-        button.disabled = true;
-        const originalHtml = button.innerHTML;
-        button.innerHTML = '<span class="spinner-border spinner-border-sm" role="status"></span>';
-
-        try {
-            const response = await fetch(API_URL, {
-                method: 'PUT',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRFToken': csrftoken,
-                },
-                body: JSON.stringify({ id }),
-            });
-
-            if (!response.ok) {
-                const err = await response.json().catch(() => ({}));
-                throw new Error(err.error || 'Nao foi possivel alterar o status.');
-            }
-
-            const data = await response.json();
-            const ativo = data.ativo;
-
-            statusTd.innerHTML = buildStatusMarkup(ativo);
-            button.className = `icon-action-button${ativo ? ' danger' : ''}`;
-            button.title = ativo ? 'Desabilitar' : 'Ativar';
-            button.setAttribute('aria-label', `${ativo ? 'Desabilitar' : 'Ativar'} tubo ${id}`);
-            button.innerHTML = ativo
-                ? '<i class="bi bi-slash-circle"></i>'
-                : '<i class="bi bi-check-circle"></i>';
-
-            showAlert('success', data.success || 'Status atualizado.');
-        } catch (error) {
-            showAlert('error', error.message);
-            button.innerHTML = originalHtml;
-        } finally {
-            button.disabled = false;
-        }
+    function recarregar(voltarPrimeira = true) {
+        if (voltarPrimeira) state.page = 1;
+        return carregarTabela();
     }
 
-    async function handleDelete(item, button) {
-        let confirmado = true;
-        if (window.Swal) {
-            const resultado = await Swal.fire({
-                title: 'Excluir tubo?',
-                text: `Codigo: ${item.codigo}`,
-                icon: 'warning',
-                showCancelButton: true,
-                confirmButtonText: 'Excluir',
-                cancelButtonText: 'Cancelar',
-                confirmButtonColor: '#dc3545',
-            });
-            confirmado = resultado.isConfirmed;
-        } else {
-            confirmado = confirm(`Excluir o tubo ${item.codigo}?`);
-        }
-
-        if (!confirmado) return;
-
-        button.disabled = true;
-        const originalHtml = button.innerHTML;
-        button.innerHTML = '<span class="spinner-border spinner-border-sm" role="status"></span>';
-
-        try {
-            const response = await fetch(API_URL, {
-                method: 'DELETE',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRFToken': csrftoken,
-                },
-                body: JSON.stringify({ id: item.id }),
-            });
-
-            if (!response.ok) {
-                const err = await response.json().catch(() => ({}));
-                throw new Error(err.error || 'Nao foi possivel excluir.');
-            }
-
-            const data = await response.json();
-            showAlert('success', data.success || 'Tubo removido com sucesso.');
-            loadPage();
-        } catch (error) {
-            showAlert('error', error.message);
-            button.disabled = false;
-            button.innerHTML = originalHtml;
-        }
+    function limparFiltros() {
+        campoAtivo.value = 'true';
+        campoBusca.value = '';
+        recarregar();
     }
 
-    async function handleCreate() {
-        const payload = {
-            codigo: cCodigo.value.trim(),
-            descricao: cDescricao.value.trim(),
-        };
+    // ---------------- modal ----------------
+    function abrirModal(item) {
+        form.reset();
+        UI.limparErros(form);
+        const editando = !!item;
+        c.id.value = editando ? item.id : '';
+        c.codigo.value = editando ? item.codigo : '';
+        c.descricao.value = editando ? (item.descricao || '') : '';
+        titulo.textContent = editando ? `Editar tubo ${item.codigo}` : 'Novo tubo';
+        btnSalvar.textContent = editando ? 'Salvar alterações' : 'Cadastrar tubo';
+        modal.show();
+    }
 
-        if (!payload.codigo) {
-            showAlert('error', 'Codigo e obrigatorio.');
+    async function salvar(ev) {
+        ev.preventDefault();
+        if (Object.keys(UI.validarObrigatorios(form)).length) {
+            UI.toast('Preencha os campos destacados.', 'erro');
             return;
         }
-
-        createBtn.disabled = true;
-        createBtn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>';
-
+        const id = c.id.value;
+        const dados = { codigo: c.codigo.value.trim(), descricao: c.descricao.value.trim() };
+        if (id) dados.id = Number(id);
         try {
-            const response = await fetch(API_URL, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRFToken': csrftoken,
-                },
-                body: JSON.stringify(payload),
-            });
-
-            if (!response.ok) {
-                const err = await response.json().catch(() => ({}));
-                throw new Error(err.error || 'Nao foi possivel criar.');
+            const r = await UI.enviar(API, dados, { metodo: id ? 'PATCH' : 'POST', botao: btnSalvar });
+            modal.hide();
+            UI.toast(r.mensagem || 'Tubo salvo.');
+            if (!id) {
+                // mostra o tubo recém-criado
+                campoBusca.value = dados.codigo;
+                campoAtivo.value = 'true';
+                recarregar();
+            } else {
+                recarregar(false);
             }
-
-            showAlert('success', 'Tubo criado com sucesso.');
-            clearForm();
-            if (modal) {
-                modal.hide();
-            }
-            loadPage();
-        } catch (error) {
-            showAlert('error', error.message);
-        } finally {
-            createBtn.disabled = false;
-            createBtn.innerHTML = '<i class="bi bi-plus-lg me-1"></i>Criar tubo';
+        } catch (e) {
+            if (e.erros && Object.keys(e.erros).length) UI.marcarErros(form, e.erros);
+            UI.toast(e.message, 'erro');
         }
     }
 
-    function clearForm() {
-        cCodigo.value = '';
-        cDescricao.value = '';
-    }
-
-    async function loadPage() {
-        setLoading(true);
-
-        try {
-            const params = new URLSearchParams({
-                page: state.page,
-                page_size: state.pageSize,
-                ativo: state.filters.ativo,
-            });
-
-            if (state.filters.search) {
-                params.append('search', state.filters.search);
-            }
-
-            const response = await fetch(`${API_URL}?${params.toString()}`);
-            if (!response.ok) {
-                const err = await response.json().catch(() => ({}));
-                throw new Error(err.error || 'Nao foi possivel carregar os dados.');
-            }
-
-            const data = await response.json();
-
-            renderRows(data.results || []);
-            updateMeta(data);
-        } catch (error) {
-            tbody.innerHTML = `
-                <tr>
-                    <td colspan="5">
-                        <div class="operators-empty-state text-danger">${error.message}</div>
-                    </td>
-                </tr>
-            `;
-        }
-    }
-
-    function updateMeta(meta) {
-        const total = Number(meta.total_items || 0);
-        const currentPage = Number(meta.page || 1);
-        const pageSize = Number(meta.page_size || state.pageSize || 10);
-        const totalPages = Math.max(1, Number(meta.total_pages || 1));
-        const start = total === 0 ? 0 : ((currentPage - 1) * pageSize) + 1;
-        const end = total === 0 ? 0 : Math.min(currentPage * pageSize, total);
-
-        summaryEl.textContent = `${start}-${end} of ${total}`;
-        renderPagination(currentPage, totalPages);
-    }
-
-    function renderPagination(currentPage, totalPages) {
-        if (!paginationEl) return;
-
-        const pages = [1];
-        for (let page = currentPage - 1; page <= currentPage + 1; page += 1) {
-            if (page > 1 && page < totalPages) {
-                pages.push(page);
-            }
-        }
-        if (totalPages > 1) {
-            pages.push(totalPages);
-        }
-
-        const dedupedPages = [...new Set(pages)].sort((a, b) => a - b);
-        const items = [];
-
-        items.push(`
-            <button class="pagination-button" data-page="${Math.max(1, currentPage - 1)}" ${currentPage === 1 ? 'disabled' : ''} aria-label="Pagina anterior">
-                <i class="bi bi-chevron-left"></i>
-            </button>
-        `);
-
-        dedupedPages.forEach((page, index) => {
-            const previous = dedupedPages[index - 1];
-            if (previous && page - previous > 1) {
-                items.push('<span class="pagination-button" aria-hidden="true">...</span>');
-            }
-
-            items.push(`
-                <button class="pagination-button ${page === currentPage ? 'is-active' : ''}" data-page="${page}">
-                    ${page}
-                </button>
-            `);
+    async function alternar(item) {
+        const desativar = item.ativo;
+        const ok = await UI.confirmar({
+            titulo: `${desativar ? 'Desativar' : 'Ativar'} o tubo ${item.codigo}?`,
+            texto: item.descricao || '',
+            botao: desativar ? 'Desativar' : 'Ativar',
+            perigo: desativar,
         });
-
-        items.push(`
-            <button class="pagination-button" data-page="${Math.min(totalPages, currentPage + 1)}" ${currentPage === totalPages ? 'disabled' : ''} aria-label="Proxima pagina">
-                <i class="bi bi-chevron-right"></i>
-            </button>
-        `);
-
-        paginationEl.innerHTML = items.join('');
+        if (!ok) return;
+        try {
+            const r = await UI.enviar(API, { id: item.id }, { metodo: 'PUT' });
+            UI.toast(r.mensagem || 'Tubo atualizado.');
+            recarregar(false);
+        } catch (e) {
+            UI.toast(e.message, 'erro');
+        }
     }
 
-    pageSizeSelect.addEventListener('change', () => {
-        state.pageSize = Number(pageSizeSelect.value);
-        state.page = 1;
-        loadPage();
-    });
-
-    paginationEl?.addEventListener('click', event => {
-        const button = event.target.closest('[data-page]');
-        if (!button || button.disabled) return;
-        state.page = Number(button.dataset.page);
-        loadPage();
-    });
-
-    applyFiltersBtn.addEventListener('click', () => {
-        state.page = 1;
-        state.filters.search = searchInput.value.trim();
-        state.filters.ativo = ativoFilter.value;
-        loadPage();
-    });
-
-    clearFiltersBtn.addEventListener('click', () => {
-        searchInput.value = '';
-        ativoFilter.value = 'true';
-        state.page = 1;
-        state.filters.search = '';
-        state.filters.ativo = 'true';
-        loadPage();
-    });
-
-    createBtn.addEventListener('click', handleCreate);
-    clearFormBtn.addEventListener('click', clearForm);
-
-    if (modalEl) {
-        modalEl.addEventListener('hidden.bs.modal', clearForm);
+    async function excluir(item) {
+        const ok = await UI.confirmar({
+            titulo: `Excluir o tubo ${item.codigo}?`,
+            texto: 'Esta ação não pode ser desfeita. Tubos já usados em ordens não podem ser excluídos.',
+            botao: 'Excluir',
+            perigo: true,
+        });
+        if (!ok) return;
+        try {
+            const r = await UI.enviar(API, { id: item.id }, { metodo: 'DELETE' });
+            UI.toast(r.mensagem || 'Tubo excluído.');
+            recarregar(false);
+        } catch (e) {
+            UI.toast(e.message, 'erro');
+        }
     }
 
-    loadPage();
+    // ---------------- eventos ----------------
+    document.getElementById('btn-novo-tubo').addEventListener('click', () => abrirModal(null));
+    modalEl.addEventListener('shown.bs.modal', () => c.codigo.focus());
+    form.addEventListener('submit', salvar);
+
+    campoAtivo.addEventListener('change', () => recarregar());
+    campoBusca.addEventListener('input', UI.debounce(() => {
+        if (campoBusca.value.trim().length === 1) return; // espera ao menos 2 caracteres (ou vazio para limpar)
+        recarregar();
+    }, 300));
+    campoPorPagina.addEventListener('change', () => { state.pageSize = Number(campoPorPagina.value); recarregar(); });
+    btnLimpar.addEventListener('click', limparFiltros);
+
+    lista.addEventListener('click', ev => {
+        const pag = ev.target.closest('.ui-paginacao-item[data-page]');
+        if (pag) {
+            ev.preventDefault();
+            if (pag.classList.contains('desabilitada')) return;
+            state.page = Number(pag.dataset.page);
+            carregarTabela().then(() => lista.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+            return;
+        }
+        if (ev.target.closest('[data-tubos-limpar]')) { limparFiltros(); return; }
+        const pegar = (sel, chave) => { const b = ev.target.closest(sel); return b ? state.itens.get(b.dataset[chave]) : null; };
+        const editar = pegar('[data-tubo-editar]', 'tuboEditar');
+        if (editar) { abrirModal(editar); return; }
+        const alt = pegar('[data-tubo-alternar]', 'tuboAlternar');
+        if (alt) { alternar(alt); return; }
+        const exc = pegar('[data-tubo-excluir]', 'tuboExcluir');
+        if (exc) excluir(exc);
+    });
+
+    carregarTabela();
 });

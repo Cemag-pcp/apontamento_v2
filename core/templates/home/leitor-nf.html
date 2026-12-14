@@ -1,0 +1,550 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}
+    <title>Controle de entrada de NF</title>
+{% endblock %}
+
+{% block links %}
+<style>
+    .leitor-nf { max-width: 980px; margin-left: auto; margin-right: auto; }
+    #nf-reader { position: relative; width: 100%; border-radius: .5rem; overflow: hidden; background: #000; }
+    #nf-reader video { display: block; width: 100%; }
+    /* faixa guia = área recortada para a leitura (40% central da altura) */
+    .nf-faixa { position: absolute; left: 3%; right: 3%; top: 30%; height: 40%; border: 3px solid rgba(34,197,94,.9);
+                border-radius: .4rem; box-shadow: 0 0 0 9999px rgba(0,0,0,.35); pointer-events: none; }
+    .nf-chave { font-family: monospace; font-size: .95rem; word-break: break-all; }
+    .nf-dados th { width: 40%; font-weight: 600; color: #475569; }
+    /* campo preenchido pela leitura: destaque leve até a pessoa mexer */
+    .nf-auto { background: #f0f9ff; }
+    /* pisca por 5 s os campos preenchidos pela leitura (para antes se o usuário mexer) */
+    @keyframes nf-piscar {
+        0%, 50%, 100% { background-color: #f0f9ff; box-shadow: none; }
+        25%, 75% { background-color: #bae6fd; box-shadow: 0 0 0 .2rem rgba(14, 165, 233, .45); border-color: #0ea5e9; }
+    }
+    .nf-piscar { animation: nf-piscar 1.25s ease-in-out 4; } /* 4 x 1,25 s = 5 s */
+    .nf-calculado { border: 1px dashed var(--ui-borda-campo); border-radius: 8px; padding: 8px 12px; background: var(--ui-cabecalho); }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="container-fluid px-3 px-md-4 mt-4 mb-5 ui-pagina leitor-nf" id="leitor-nf-app"
+     data-url-consulta="{% url 'core:api_leitor_nf_consulta' %}">
+    <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+        <h2 class="ui-titulo mb-0">Controle de entrada de NF</h2>
+        <span class="ui-pill ui-pill-laranja">Teste · não grava</span>
+    </div>
+    <p class="ui-cinza mb-3">Bipe o código de barras do DANFE (chave de 44 posições) pelo leitor USB ou pela câmera: o nº da nota, o CNPJ e o fornecedor são preenchidos sozinhos.</p>
+
+    <!-- Leitura da chave -->
+    <div class="ui-card p-3 mb-3">
+        <label for="nf-input" class="form-label small fw-semibold">Chave de acesso (leitor USB ou digitada)</label>
+        <div class="input-group mb-2">
+            <input id="nf-input" type="text" class="form-control nf-chave" inputmode="numeric"
+                   autocomplete="off" placeholder="Clique aqui e bipe o DANFE">
+            <button id="nf-btn-decodificar" class="ui-btn ui-btn-claro" type="button">Ler chave</button>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            <button id="nf-btn-camera" class="ui-btn ui-btn-claro" type="button"><i class="bi bi-camera"></i> Ler com a câmera</button>
+            <button id="nf-btn-parar" class="ui-btn ui-btn-claro d-none" type="button"><i class="bi bi-stop-circle"></i> Parar</button>
+            <label class="ui-btn ui-btn-claro mb-0">
+                <i class="bi bi-image"></i> Ler de uma foto
+                <input id="nf-foto" type="file" accept="image/*" capture="environment" hidden>
+            </label>
+        </div>
+        <div id="nf-reader" class="d-none mt-2">
+            <video id="nf-video" playsinline muted autoplay></video>
+            <div class="nf-faixa"></div>
+        </div>
+        <div id="nf-zoom-box" class="d-none mt-2">
+            <label for="nf-zoom" class="form-label small mb-0">Zoom</label>
+            <input id="nf-zoom" type="range" class="form-range">
+        </div>
+        <div id="nf-camera-msg" class="small ui-cinza mt-2"></div>
+
+        <div id="nf-resultado" class="d-none mt-3 pt-3 border-top">
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <span id="nf-status" class="ui-pill"></span>
+                <span id="nf-chave-lida" class="nf-chave small"></span>
+                <button type="button" class="btn btn-link btn-sm p-0 ms-auto" data-bs-toggle="collapse" data-bs-target="#nf-detalhes">Detalhes da chave</button>
+            </div>
+            <div id="nf-erro" class="small text-danger mt-1"></div>
+            <div class="collapse" id="nf-detalhes">
+                <table class="table table-sm nf-dados mt-2 mb-0"><tbody id="nf-dados"></tbody></table>
+            </div>
+        </div>
+    </div>
+
+    <!-- Formulário da entrada (mesmas colunas da planilha AL-005) -->
+    <div class="ui-card p-3 p-md-4 mb-3">
+        <form id="form-entrada-nf" novalidate autocomplete="off">
+            <div class="row g-3">
+                <div class="col-6 col-md-3">
+                    <label for="ent-data" class="form-label small fw-semibold">Data <span class="ui-obrigatorio">*</span></label>
+                    <input type="date" class="form-control" id="ent-data" name="data" required data-ui-mensagem="Informe a data.">
+                </div>
+                <div class="col-6 col-md-3">
+                    <label for="ent-nf" class="form-label small fw-semibold">Nº Nota fiscal <span class="ui-obrigatorio">*</span></label>
+                    <input type="text" class="form-control" id="ent-nf" name="nf" inputmode="numeric" required data-ui-mensagem="Informe o nº da nota." data-auto>
+                </div>
+                <div class="col-6 col-md-3">
+                    <label for="ent-pedido" class="form-label small fw-semibold">Ch. de Pedido</label>
+                    <input type="text" class="form-control" id="ent-pedido" name="pedido" inputmode="numeric">
+                </div>
+                <div class="col-6 col-md-3">
+                    <label for="ent-cnpj" class="form-label small fw-semibold">CNPJ</label>
+                    <input type="text" class="form-control" id="ent-cnpj" name="cnpj" data-auto>
+                </div>
+                <div class="col-12 col-md-6">
+                    <label for="ent-fornecedor" class="form-label small fw-semibold">Fornecedor</label>
+                    <input type="text" class="form-control" id="ent-fornecedor" name="fornecedor" data-auto>
+                    <div class="form-text" id="ent-fornecedor-info"></div>
+                </div>
+                <div class="col-12 col-md-6">
+                    <label for="ent-tipo" class="form-label small fw-semibold">Tipo de material <span class="ui-obrigatorio">*</span></label>
+                    <select class="form-select" id="ent-tipo" name="tipo" required data-ui-mensagem="Selecione o tipo de material.">
+                        <option value="">Selecione...</option>
+                        {% for tipo in tipos_material %}<option value="{{ tipo }}">{{ tipo }}</option>{% endfor %}
+                    </select>
+                    <div class="form-text" id="ent-tipo-info"></div>
+                </div>
+
+                <div class="col-12 col-md-4">
+                    <label for="ent-mat" class="form-label small fw-semibold">Mat. Conforme? <span class="ui-obrigatorio">*</span></label>
+                    <select class="form-select" id="ent-mat" name="mat_conforme" required data-ui-mensagem="Informe se o material está conforme.">
+                        <option value="" selected>Selecione...</option><option value="SIM">SIM</option><option value="NÃO">NÃO</option>
+                    </select>
+                </div>
+                <div class="col-12 col-md-4">
+                    <label for="ent-emb" class="form-label small fw-semibold">Emb. Conforme? <span class="ui-obrigatorio">*</span></label>
+                    <select class="form-select" id="ent-emb" name="emb_conforme" required data-ui-mensagem="Informe se a embalagem está conforme.">
+                        <option value="" selected>Selecione...</option><option value="SIM">SIM</option><option value="NÃO">NÃO</option>
+                    </select>
+                </div>
+                <div class="col-12 col-md-4">
+                    <label for="ent-ped" class="form-label small fw-semibold">Pedido Conforme? <span class="ui-obrigatorio">*</span></label>
+                    <select class="form-select" id="ent-ped" name="pedido_conforme" required data-ui-mensagem="Informe se o pedido está conforme.">
+                        <option value="" selected>Selecione...</option><option value="SIM">SIM</option><option value="NÃO">NÃO</option><option value="NÃO TEM">NÃO TEM</option>
+                    </select>
+                </div>
+
+                <div class="col-12 col-md-8">
+                    <label for="ent-obs" class="form-label small fw-semibold">Observação</label>
+                    <input type="text" class="form-control" id="ent-obs" name="obs">
+                </div>
+                <div class="col-8 col-md-3">
+                    <label for="ent-recebedor" class="form-label small fw-semibold">Recebedor <span class="ui-obrigatorio">*</span></label>
+                    <select class="form-select" id="ent-recebedor" name="recebedor" required data-ui-mensagem="Selecione o recebedor.">
+                        <option value="">Selecione...</option>
+                        {% for nome in recebedores %}<option value="{{ nome }}">{{ nome }}</option>{% endfor %}
+                    </select>
+                </div>
+                <div class="col-4 col-md-1 d-flex align-items-end">
+                    <div class="form-check mb-2">
+                        <input class="form-check-input" type="checkbox" id="ent-visto" name="visto">
+                        <label class="form-check-label small fw-semibold" for="ent-visto">Visto?</label>
+                    </div>
+                </div>
+            </div>
+
+            <div class="nf-calculado mt-3">
+                <div class="small fw-semibold mb-1">Calculado pela planilha ao lançar</div>
+                <div class="small ui-cinza">Situação do frete · Mat. Inspeção? · Classe de Inspeção · GCF · Inspeção · Responsável
+                    <span id="ent-classe-devolucao" class="d-none"> — como o tipo é <strong>Mat. Devolução</strong>, a classe fica <strong>Devolução</strong>.</span>
+                </div>
+            </div>
+        </form>
+
+        <div class="d-flex flex-wrap justify-content-end gap-2 mt-3">
+            <button type="button" class="ui-btn ui-btn-claro" id="btn-limpar-entrada">Limpar</button>
+            <button type="submit" class="ui-btn ui-btn-primario" form="form-entrada-nf" id="btn-conferir-entrada"><i class="bi bi-check2-square"></i> Conferir</button>
+        </div>
+    </div>
+
+    <!-- Prévia: como a linha ficaria na planilha -->
+    <div id="nf-previa" class="ui-card d-none">
+        <div class="px-3 pt-3 small fw-semibold">Linha que seria lançada na planilha <span class="ui-cinza fw-normal">(nada foi gravado)</span></div>
+        <div class="table-responsive">
+            <table class="table ui-tabela mb-0">
+                <thead><tr id="nf-previa-cab"></tr></thead>
+                <tbody><tr id="nf-previa-linha"></tr></tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script type="module">
+import { BarcodeDetector } from 'https://cdn.jsdelivr.net/npm/barcode-detector@3.2.5/dist/es/ponyfill.js/+esm';
+
+(() => {
+    const UF = {
+        11: 'RO', 12: 'AC', 13: 'AM', 14: 'RR', 15: 'PA', 16: 'AP', 17: 'TO', 21: 'MA', 22: 'PI',
+        23: 'CE', 24: 'RN', 25: 'PB', 26: 'PE', 27: 'AL', 28: 'SE', 29: 'BA', 31: 'MG', 32: 'ES',
+        33: 'RJ', 35: 'SP', 41: 'PR', 42: 'SC', 43: 'RS', 50: 'MS', 51: 'MT', 52: 'GO', 53: 'DF',
+    };
+    const MODELO = { '55': 'NF-e', '65': 'NFC-e', '57': 'CT-e', '58': 'MDF-e', '67': 'CT-e OS' };
+    const TP_EMIS = {
+        '1': 'Normal', '2': 'Contingência FS-IA', '3': 'Contingência SCAN', '4': 'Contingência EPEC',
+        '5': 'Contingência FS-DA', '6': 'Contingência SVC-AN', '7': 'Contingência SVC-RS', '9': 'Contingência off-line NFC-e',
+    };
+
+    // DV da chave: módulo 11, pesos 2..9 da direita para a esquerda. Valor de cada
+    // posição = código ASCII - 48 (vale para dígitos e para o CNPJ alfanumérico).
+    function dvChave(base43) {
+        let soma = 0, peso = 2;
+        for (let i = base43.length - 1; i >= 0; i--) {
+            soma += (base43.charCodeAt(i) - 48) * peso;
+            peso = peso === 9 ? 2 : peso + 1;
+        }
+        const resto = soma % 11;
+        return resto < 2 ? 0 : 11 - resto;
+    }
+
+    function formatarDoc(doc) {
+        if (/^000\d{11}$/.test(doc)) { // CPF (emitente pessoa física)
+            const c = doc.slice(3);
+            return { tipo: 'CPF', valor: `${c.slice(0,3)}.${c.slice(3,6)}.${c.slice(6,9)}-${c.slice(9)}` };
+        }
+        return { tipo: 'CNPJ', valor: `${doc.slice(0,2)}.${doc.slice(2,5)}.${doc.slice(5,8)}/${doc.slice(8,12)}-${doc.slice(12)}` };
+    }
+
+    function decodificar(bruto) {
+        const chave = String(bruto || '').toUpperCase().replace(/^NFE/, '').replace(/[^0-9A-Z]/g, '');
+        if (chave.length !== 44) {
+            return { ok: false, chave, erro: `A chave tem ${chave.length} posições (esperado 44).` };
+        }
+        if (!/^\d{6}[0-9A-Z]{12}\d{26}$/.test(chave)) {
+            return { ok: false, chave, erro: 'Formato inválido para chave de acesso.' };
+        }
+        const dvCalc = dvChave(chave.slice(0, 43));
+        const dvLido = Number(chave[43]);
+        const doc = formatarDoc(chave.slice(6, 20));
+        const ano = 2000 + Number(chave.slice(2, 4));
+        const mes = chave.slice(4, 6);
+        return {
+            ok: dvCalc === dvLido,
+            chave,
+            nf: String(Number(chave.slice(25, 34))),
+            doc,
+            erro: dvCalc === dvLido ? '' : `Dígito verificador não confere (lido ${dvLido}, calculado ${dvCalc}). Leitura provavelmente errada.`,
+            dados: [
+                ['UF do emitente', `${UF[Number(chave.slice(0, 2))] || '?'} (${chave.slice(0, 2)})`],
+                ['Emissão (mês/ano)', `${mes}/${ano}`],
+                [`${doc.tipo} do emitente`, doc.valor],
+                ['Modelo', `${MODELO[chave.slice(20, 22)] || 'Desconhecido'} (${chave.slice(20, 22)})`],
+                ['Série', String(Number(chave.slice(22, 25)))],
+                ['Número da nota', Number(chave.slice(25, 34)).toLocaleString('pt-BR')],
+                ['Tipo de emissão', `${TP_EMIS[chave[34]] || 'Desconhecido'} (${chave[34]})`],
+                ['Código numérico', chave.slice(35, 43)],
+                ['Dígito verificador', `${dvLido} ${dvCalc === dvLido ? '✔' : '✘ (calculado ' + dvCalc + ')'}`],
+            ],
+        };
+    }
+
+    const el = (id) => document.getElementById(id);
+    const app = el('leitor-nf-app');
+    const URL_CONSULTA = app.dataset.urlConsulta;
+    const form = el('form-entrada-nf');
+    const f = {
+        data: el('ent-data'), nf: el('ent-nf'), pedido: el('ent-pedido'), cnpj: el('ent-cnpj'),
+        fornecedor: el('ent-fornecedor'), tipo: el('ent-tipo'), mat: el('ent-mat'), emb: el('ent-emb'),
+        ped: el('ent-ped'), obs: el('ent-obs'), recebedor: el('ent-recebedor'), visto: el('ent-visto'),
+    };
+
+    // ---------- leitura -> formulário ----------
+    function piscar(campo) {
+        campo.classList.remove('nf-piscar');
+        void campo.offsetWidth; // reinicia a animação se bipar de novo
+        campo.classList.add('nf-piscar');
+    }
+    function marcarAuto(campo, valor) {
+        campo.value = valor;
+        campo.classList.toggle('nf-auto', !!valor);
+        if (valor) piscar(campo); else campo.classList.remove('nf-piscar');
+    }
+    const pararPiscar = (e) => e.target.classList && e.target.classList.remove('nf-piscar');
+    form.addEventListener('input', pararPiscar);
+    form.addEventListener('change', pararPiscar);
+    form.addEventListener('animationend', pararPiscar);
+    form.addEventListener('input', (e) => e.target.classList && e.target.classList.remove('nf-auto'));
+
+    let consultaAtual = 0;
+    async function consultarPlanilha(cnpj, nf) {
+        const minha = ++consultaAtual;
+        const info = el('ent-fornecedor-info');
+        info.className = 'form-text';
+        info.textContent = 'Buscando o fornecedor no histórico da planilha...';
+        el('ent-tipo-info').textContent = '';
+        try {
+            const p = new URLSearchParams({ cnpj, nf });
+            const resp = await fetch(`${URL_CONSULTA}?${p}`, { credentials: 'same-origin' });
+            const d = await resp.json().catch(() => ({}));
+            if (minha !== consultaAtual) return; // chegou outra leitura no meio
+            if (!resp.ok) throw new Error(d.mensagem || 'Não foi possível consultar a planilha.');
+            if (d.fornecedor) {
+                if (!f.fornecedor.value || f.fornecedor.classList.contains('nf-auto')) marcarAuto(f.fornecedor, d.fornecedor);
+                if (d.fornecedor_origem === 'receita') {
+                    const extras = [];
+                    if (d.nome_fantasia) extras.push(`fantasia: ${d.nome_fantasia}`);
+                    if (d.situacao_receita && d.situacao_receita.toUpperCase() !== 'ATIVA') extras.push(`situação: ${d.situacao_receita}`);
+                    info.textContent = 'Primeira entrada deste CNPJ: nome da Receita Federal' + (extras.length ? ` (${extras.join(' · ')})` : '') + '.';
+                } else {
+                    info.textContent = 'Encontrado no histórico da planilha.';
+                }
+            } else {
+                info.textContent = 'CNPJ não encontrado na planilha nem na Receita: digite o fornecedor.';
+            }
+            if (d.erro_planilha) UI.toast(d.erro_planilha, 'aviso');
+            if (d.tipo_sugerido && !f.tipo.value) {
+                f.tipo.value = d.tipo_sugerido;
+                f.tipo.classList.add('nf-auto');
+                piscar(f.tipo);
+                atualizarDevolucao();
+                el('ent-tipo-info').textContent = 'Sugestão: o tipo mais usado com este fornecedor.';
+            }
+            if ((d.ja_lancada || []).length) {
+                const l = d.ja_lancada[0];
+                const txt = `Esta NF já está na planilha: lançada em ${l.data}${l.pedido ? `, pedido ${l.pedido}` : ''}.`;
+                UI.toast(txt, 'aviso');
+                info.className = 'form-text text-warning-emphasis fw-semibold';
+                info.textContent = txt;
+            }
+        } catch (e) {
+            if (minha !== consultaAtual) return;
+            info.textContent = e.message;
+        }
+    }
+
+    function preencher(r) {
+        marcarAuto(f.nf, r.nf);
+        marcarAuto(f.cnpj, r.doc.valor);
+        marcarAuto(f.fornecedor, '');
+        if (f.tipo.classList.contains('nf-auto')) { f.tipo.value = ''; f.tipo.classList.remove('nf-auto', 'nf-piscar'); }
+        el('ent-tipo-info').textContent = '';
+        el('nf-previa').classList.add('d-none');
+        UI.limparErros(form);
+        consultarPlanilha(r.chave.slice(6, 20), r.nf);
+        f.pedido.focus();
+    }
+
+    function mostrar(bruto, origem) {
+        const r = decodificar(bruto);
+        el('nf-resultado').classList.remove('d-none');
+        el('nf-chave-lida').textContent = r.chave.replace(/(.{4})/g, '$1 ').trim();
+        const status = el('nf-status');
+        status.className = 'ui-pill ' + (r.ok ? 'ui-pill-verde' : 'ui-pill-vermelho');
+        status.textContent = r.ok ? `Chave válida · ${origem}` : 'Chave inválida';
+        el('nf-erro').textContent = r.erro || '';
+        const tbody = el('nf-dados');
+        tbody.innerHTML = '';
+        (r.dados || []).forEach(([k, v]) => {
+            const tr = document.createElement('tr');
+            const th = document.createElement('th'); th.textContent = k;
+            const td = document.createElement('td'); td.textContent = v;
+            tr.append(th, td); tbody.appendChild(tr);
+        });
+        if (navigator.vibrate) navigator.vibrate(r.ok ? 120 : [80, 60, 80]);
+        if (r.ok) preencher(r);
+        else UI.toast(r.erro || 'Chave inválida.', 'erro');
+        return r;
+    }
+
+    // ---------- formulário ----------
+    function atualizarDevolucao() {
+        el('ent-classe-devolucao').classList.toggle('d-none', f.tipo.value !== 'Mat. Devolução');
+    }
+    f.tipo.addEventListener('change', () => { f.tipo.classList.remove('nf-auto'); el('ent-tipo-info').textContent = ''; atualizarDevolucao(); });
+
+    // o recebedor costuma ser o mesmo o dia todo
+    const RECEBEDOR_KEY = 'leitor-nf:recebedor';
+    f.recebedor.value = localStorage.getItem(RECEBEDOR_KEY) || '';
+    if (f.recebedor.selectedIndex < 0) f.recebedor.value = '';
+    f.recebedor.addEventListener('change', () => localStorage.setItem(RECEBEDOR_KEY, f.recebedor.value));
+
+    const COLUNAS = ['Data', 'Nº Nota fiscal', 'Ch. de Pedido', 'CNPJ', 'Fornecedor', 'Tipo de material', 'Situação do frete',
+        'Mat. Inspeção?', 'Classe de Inspeção', 'Mat. Conforme?', 'Emb. Conforme?', 'Pedido Conforme?', 'GCF',
+        'Observação', 'Recebedor', 'Inspeção', 'Visto?'];
+    const CALC = '<span class="ui-cinza fst-italic">planilha</span>';
+
+    form.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        if (Object.keys(UI.validarObrigatorios(form)).length) {
+            UI.toast('Preencha os campos destacados.', 'erro');
+            return;
+        }
+        const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        const [a, m, d] = f.data.value.split('-');
+        const valores = [
+            `${d}/${m}/${a}`, esc(f.nf.value.trim()), esc(f.pedido.value.trim()), esc(f.cnpj.value.trim()),
+            f.fornecedor.value.trim() ? esc(f.fornecedor.value.trim()) : CALC, esc(f.tipo.value), CALC, CALC,
+            f.tipo.value === 'Mat. Devolução' ? 'Devolução' : CALC, esc(f.mat.value), esc(f.emb.value), esc(f.ped.value), CALC,
+            esc(f.obs.value.trim()), esc(f.recebedor.value), CALC, f.visto.checked ? 'SIM' : 'NÃO',
+        ];
+        el('nf-previa-cab').innerHTML = COLUNAS.map((c) => `<th>${c}</th>`).join('');
+        el('nf-previa-linha').innerHTML = valores.map((v) => `<td class="text-nowrap">${v || '<span class="ui-cinza">-</span>'}</td>`).join('');
+        el('nf-previa').classList.remove('d-none');
+        el('nf-previa').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        UI.toast('Tudo certo. Em teste: nada foi gravado.', 'info');
+    });
+
+    el('btn-limpar-entrada').addEventListener('click', () => {
+        const recebedor = f.recebedor.value;
+        form.reset();
+        UI.limparErros(form);
+        form.querySelectorAll('.nf-auto, .nf-piscar').forEach((c) => c.classList.remove('nf-auto', 'nf-piscar'));
+        f.recebedor.value = recebedor;
+        el('ent-fornecedor-info').textContent = '';
+        el('ent-tipo-info').textContent = '';
+        atualizarDevolucao();
+        el('nf-previa').classList.add('d-none');
+        el('nf-resultado').classList.add('d-none');
+        el('nf-input').value = '';
+        el('nf-input').focus();
+    });
+
+    // já deixa o histórico da planilha em cache enquanto a pessoa pega a nota
+    fetch(`${URL_CONSULTA}?cnpj=0&nf=0`, { credentials: 'same-origin' }).catch(() => {});
+
+    // Leitor USB: funciona como teclado e manda Enter no fim
+    const input = el('nf-input');
+    input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); if (input.value.trim()) mostrar(input.value, 'leitor'); }
+    });
+    el('nf-btn-decodificar').addEventListener('click', () => input.value.trim() && mostrar(input.value, 'digitado'));
+
+    // Câmera: motor ZXing (WebAssembly) via BarcodeDetector ponyfill; no iPhone
+    // não existe leitor nativo e o html5-qrcode não lia o código longo do DANFE.
+    const msg = el('nf-camera-msg');
+    const leitorEl = el('nf-reader');
+    const video = el('nf-video');
+    const zoomBox = el('nf-zoom-box');
+    const zoomInput = el('nf-zoom');
+    const detector = new BarcodeDetector({ formats: ['code_128', 'itf', 'qr_code', 'data_matrix'] });
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    let stream = null;
+    let rodando = false;
+    let ultimoInvalido = '';
+    let quadro = 0;
+
+    async function lerDe(fonte) {
+        const codigos = await detector.detect(fonte);
+        // prefere o que tem cara de chave (44 posições)
+        codigos.sort((a, b) => (b.rawValue.replace(/\D/g, '').length === 44) - (a.rawValue.replace(/\D/g, '').length === 44));
+        return codigos.map((c) => c.rawValue);
+    }
+
+    function recorteFaixa() {
+        // faixa central (largura total, ~40% da altura), na resolução real do vídeo
+        const w = video.videoWidth, h = video.videoHeight;
+        if (!w || !h) return null;
+        const alt = Math.floor(h * 0.4);
+        canvas.width = w; canvas.height = alt;
+        ctx.drawImage(video, 0, Math.floor((h - alt) / 2), w, alt, 0, 0, w, alt);
+        return canvas;
+    }
+
+    async function loop() {
+        if (!rodando) return;
+        try {
+            quadro++;
+            // alterna: faixa central (mais rápido/preciso) e quadro inteiro
+            const fonte = quadro % 3 === 0 ? video : recorteFaixa();
+            if (fonte) {
+                for (const texto of await lerDe(fonte)) {
+                    const r = decodificar(texto);
+                    if (r.ok) {
+                        mostrar(texto, 'câmera');
+                        msg.textContent = 'Chave lida.';
+                        await pararCamera();
+                        return;
+                    }
+                    if (texto !== ultimoInvalido) {
+                        ultimoInvalido = texto;
+                        msg.textContent = `Li "${texto.slice(0, 50)}", mas não é uma chave válida. Continue apontando...`;
+                    }
+                }
+            }
+        } catch (e) {
+            console.warn('[leitor-nf]', e);
+        }
+        setTimeout(loop, 120);
+    }
+
+    async function pararCamera() {
+        rodando = false;
+        if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; }
+        video.srcObject = null;
+        leitorEl.classList.add('d-none');
+        zoomBox.classList.add('d-none');
+        el('nf-btn-parar').classList.add('d-none');
+        el('nf-btn-camera').classList.remove('d-none');
+    }
+
+    el('nf-btn-camera').addEventListener('click', async () => {
+        if (!window.isSecureContext || !navigator.mediaDevices) {
+            msg.textContent = 'A câmera só funciona em HTTPS. Abra esta página pelo endereço https.';
+            return;
+        }
+        msg.textContent = 'Carregando o leitor...';
+        try {
+            stream = await navigator.mediaDevices.getUserMedia({
+                audio: false,
+                video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+            });
+        } catch (e) {
+            msg.textContent = 'Não foi possível abrir a câmera: ' + (e && e.message ? e.message : e);
+            return;
+        }
+        video.srcObject = stream;
+        await video.play().catch(() => {});
+        leitorEl.classList.remove('d-none');
+        el('nf-btn-camera').classList.add('d-none');
+        el('nf-btn-parar').classList.remove('d-none');
+
+        // zoom, quando o aparelho permite: ajuda a focar sem encostar no papel
+        const track = stream.getVideoTracks()[0];
+        const cap = track && track.getCapabilities ? track.getCapabilities() : {};
+        if (cap.zoom) {
+            zoomInput.min = cap.zoom.min; zoomInput.max = cap.zoom.max; zoomInput.step = cap.zoom.step || 0.1;
+            const inicial = Math.min(cap.zoom.max, Math.max(cap.zoom.min, 2));
+            zoomInput.value = inicial;
+            track.applyConstraints({ advanced: [{ zoom: inicial }] }).catch(() => {});
+            zoomInput.oninput = () => track.applyConstraints({ advanced: [{ zoom: Number(zoomInput.value) }] }).catch(() => {});
+            zoomBox.classList.remove('d-none');
+        }
+        msg.textContent = 'Encaixe o código de barras na faixa, com a nota na horizontal, a uns 15–20 cm.';
+        ultimoInvalido = '';
+        rodando = true;
+        loop();
+    });
+    el('nf-btn-parar').addEventListener('click', pararCamera);
+
+    // Foto: lê da imagem em resolução cheia; tenta também girada 90°
+    el('nf-foto').addEventListener('change', async (e) => {
+        const arquivo = e.target.files && e.target.files[0];
+        if (!arquivo) return;
+        await pararCamera();
+        msg.textContent = 'Lendo a foto...';
+        try {
+            const img = await createImageBitmap(arquivo);
+            let textos = await lerDe(img);
+            if (!textos.length) {
+                canvas.width = img.height; canvas.height = img.width;
+                ctx.save(); ctx.translate(img.height, 0); ctx.rotate(Math.PI / 2); ctx.drawImage(img, 0, 0); ctx.restore();
+                textos = await lerDe(canvas);
+            }
+            if (!textos.length) throw new Error('nada');
+            mostrar(textos[0], 'foto');
+            msg.textContent = '';
+        } catch (_) {
+            msg.textContent = 'Não encontrei o código de barras na foto. Tire mais perto, com o código nítido e inteiro na imagem.';
+        } finally {
+            e.target.value = '';
+        }
+    });
+})();
+</script>
+{% endblock %}

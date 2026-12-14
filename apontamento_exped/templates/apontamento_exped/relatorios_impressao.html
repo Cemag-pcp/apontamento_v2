@@ -81,6 +81,14 @@
                         {% endif %}
                     </div> -->
                     <div class="card-body">
+                        {% with origens=carga.agrupados.all %}
+                        {% if origens %}
+                        <div class="small mb-2">
+                            <strong>Carregamento agrupado:</strong>
+                            {% for origem in origens %}{{ origem.carga }}{% if origem.data_carga %} ({{ origem.data_carga|date:"d/m/Y" }}){% endif %}{% if not forloop.last %} · {% endif %}{% endfor %}
+                        </div>
+                        {% endif %}
+                        {% endwith %}
                         {% if carga.pacotes.all|length == 0 %}
                             <p class="text-muted">Nenhum pacote nesta carga.</p>
                         {% else %}
