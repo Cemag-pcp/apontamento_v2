@@ -10,6 +10,7 @@ app_name = 'core'
 urlpatterns = [
     path('', views.home, name='home'),
     path('leitor-nf/', views.leitor_nf, name='leitor_nf'),
+    path('api/leitor-nf/consulta/', views.api_leitor_nf_consulta, name='api_leitor_nf_consulta'),
 
     path('api/excluir-ordem/', views.excluir_ordem, name='excluir_ordem'),
     path('propriedades-ordem/', views.propriedades_ordem, name='propriedades_ordem'),

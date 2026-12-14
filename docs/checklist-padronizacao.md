@@ -152,6 +152,6 @@ Acompanhamento da aplicação do [padrão de telas](padrao-telas.md) em todo o s
 
 ## Resumo
 
-- Telas no checklist: **93** (fora login, home, página de erro, versão e o leitor de NF de teste).
+- Telas no checklist: **93** (fora login, home, página de erro, versão e o controle de entrada de NF, em teste).
 - Fora do escopo: telas do Django Admin e o app mobile.
 - Ao fim de cada onda, revisar este documento e atualizar a coluna **Hoje** das telas que faltam, se algo mudou.
