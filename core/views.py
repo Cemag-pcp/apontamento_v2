@@ -1270,8 +1270,163 @@ def retornar_processo(request):
 
 @login_required
 def leitor_nf(request):
-    """Página de teste: lê a chave de acesso do DANFE (câmera ou leitor USB) e decodifica."""
-    return render(request, 'home/leitor-nf.html')
+    """Controle de entrada de NF (teste de viabilidade): lê a chave de acesso do
+    DANFE (câmera ou leitor USB) e preenche o formulário. Ainda não grava nada."""
+    return render(request, 'home/leitor-nf.html', {
+        'tipos_material': LEITOR_NF_TIPOS_MATERIAL,
+        'recebedores': LEITOR_NF_RECEBEDORES,
+    })
+
+
+# Valores usados hoje na planilha "AL-005-000 (Controle de Entrada de notas)".
+LEITOR_NF_TIPOS_MATERIAL = [
+    'Mat. Almoxarifado', 'Mat. Manutenção', 'Mat. Adm Geral', 'Mat. Projetos', 'SESMT',
+    'Mat. Devolução', 'Mat. Manu. Predial', 'Mat. Adm. Industrial', 'Mat. Qualidade', 'Mat. Marketing',
+]
+LEITOR_NF_RECEBEDORES = ['Emanuel', 'Evandro', 'Eric', 'Vinicius', 'Metusael', 'SESMT', 'Outro']
+_CACHE_ENTRADAS_NF = 'leitor_nf:entradas_planilha'
+
+
+def _so_digitos(valor):
+    return re.sub(r'\D', '', str(valor or ''))
+
+
+def _entradas_nf_da_planilha():
+    """Lê (só leitura) o espelho da planilha de controle de entrada que a
+    inspeção de recebimento já usa e resume por CNPJ: fornecedor, tipo de
+    material mais usado e as NFs já lançadas. Fica 30 min em cache."""
+    from collections import Counter, defaultdict
+    import gspread
+    from core.utils import get_google_credentials
+    from inspecao.views.recebimento import SHEET_ID, SHEET_TAB
+
+    resumo = cache.get(_CACHE_ENTRADAS_NF)
+    if resumo is not None:
+        return resumo, None
+
+    credenciais = get_google_credentials()
+    if credenciais is None:
+        return None, 'Credenciais do Google Sheets não encontradas.'
+    try:
+        gc = gspread.service_account_from_dict(credenciais)
+        gc.set_timeout((5, 25))
+        # só as colunas A:F (Data, NF, pedido, CNPJ, fornecedor, tipo): a aba
+        # inteira tem ~25 mil linhas x 50 colunas e levava ~30 s
+        intervalo = f"'{SHEET_TAB}'!A1:F"
+        valores = gc.open_by_key(SHEET_ID).values_get(intervalo).get('values', [])
+    except Exception as exc:
+        return None, str(exc)
+    if not valores:
+        return None, 'Planilha vazia.'
+
+    # o cabeçalho é a linha que começa com "Data" (hoje é a 5ª)
+    idx_cab = next((i for i, linha in enumerate(valores[:20]) if linha and linha[0].strip() == 'Data'), None)
+    if idx_cab is None:
+        return None, 'Cabeçalho da planilha não encontrado.'
+    cab = [c.strip() for c in valores[idx_cab]]
+    col = {nome: cab.index(nome) for nome in ('Data', 'Nº Nota fiscal', 'Ch. de Pedido', 'CNPJ', 'Fornecedor', 'Tipo de material') if nome in cab}
+
+    def campo(linha, nome):
+        i = col.get(nome)
+        return linha[i].strip() if i is not None and i < len(linha) else ''
+
+    fornecedor = {}
+    tipos = defaultdict(Counter)
+    nfs = defaultdict(list)  # nº da NF (só dígitos, sem zeros à esquerda) -> lançamentos
+    for linha in valores[idx_cab + 1:]:
+        nf = _so_digitos(campo(linha, 'Nº Nota fiscal')).lstrip('0')
+        if not nf:
+            continue
+        cnpj = _so_digitos(campo(linha, 'CNPJ'))
+        nome = campo(linha, 'Fornecedor')
+        if cnpj and nome:
+            fornecedor[cnpj] = nome  # a linha mais nova vence
+        if cnpj and campo(linha, 'Tipo de material'):
+            tipos[cnpj][campo(linha, 'Tipo de material')] += 1
+        nfs[nf].append({
+            'data': campo(linha, 'Data'), 'cnpj': cnpj, 'fornecedor': nome,
+            'pedido': campo(linha, 'Ch. de Pedido'),
+        })
+
+    resumo = {
+        'fornecedor': fornecedor,
+        'tipo': {cnpj: c.most_common(1)[0][0] for cnpj, c in tipos.items()},
+        'nfs': dict(nfs),
+        'total': sum(len(v) for v in nfs.values()),
+    }
+    cache.set(_CACHE_ENTRADAS_NF, resumo, 60 * 30)
+    return resumo, None
+
+
+def _fornecedor_brasilapi(cnpj):
+    """Razão social e nome fantasia do CNPJ na BrasilAPI (dados abertos da
+    Receita). Devolve {} se não achar ou se a API falhar. Cache de 30 dias
+    para o que achou e de 1 h para o que não achou."""
+    import requests
+
+    if len(cnpj) != 14:
+        return {}
+    chave = f'leitor_nf:brasilapi:{cnpj}'
+    dados = cache.get(chave)
+    if dados is not None:
+        return dados
+    try:
+        resp = requests.get(f'https://brasilapi.com.br/api/cnpj/v1/{cnpj}', timeout=(4, 8))
+    except requests.RequestException:
+        return {}  # fora do ar: não guarda, tenta de novo na próxima
+    if resp.status_code == 200:
+        j = resp.json()
+        dados = {
+            'razao_social': (j.get('razao_social') or '').strip(),
+            'nome_fantasia': (j.get('nome_fantasia') or '').strip(),
+            'situacao': (j.get('descricao_situacao_cadastral') or '').strip(),
+        }
+        cache.set(chave, dados, 60 * 60 * 24 * 30)
+        return dados
+    if resp.status_code in (400, 404):
+        cache.set(chave, {}, 60 * 60)
+    return {}
+
+
+@login_required
+def api_leitor_nf_consulta(request):
+    """Fornecedor do CNPJ e lançamentos anteriores da mesma NF (só leitura).
+    O fornecedor vem do histórico da planilha; se o CNPJ nunca apareceu lá,
+    da BrasilAPI (Receita Federal)."""
+    cnpj = _so_digitos(request.GET.get('cnpj'))
+    nf = _so_digitos(request.GET.get('nf')).lstrip('0')
+    resumo, erro = _entradas_nf_da_planilha()
+    if erro and len(cnpj) != 14:
+        return resposta_erro(f'Não foi possível consultar a planilha: {erro}', status=502)
+
+    nome, origem, receita = '', '', {}
+    duplicadas, tipo = [], ''
+    if resumo:
+        nome = resumo['fornecedor'].get(cnpj, '')
+        origem = 'planilha' if nome else ''
+        tipo = resumo['tipo'].get(cnpj, '')
+        lancamentos = resumo['nfs'].get(nf, []) if nf else []
+        # mesma NF do mesmo emitente; sem CNPJ na planilha, compara pelo fornecedor
+        duplicadas = [
+            l for l in lancamentos
+            if (l['cnpj'] and l['cnpj'] == cnpj) or (not l['cnpj'] and nome and l['fornecedor'] == nome)
+        ]
+    if not nome:
+        receita = _fornecedor_brasilapi(cnpj)
+        if receita.get('razao_social'):
+            nome, origem = receita['razao_social'], 'receita'
+
+    return resposta_ok(
+        '',
+        fornecedor=nome,
+        fornecedor_origem=origem,
+        nome_fantasia=receita.get('nome_fantasia', ''),
+        situacao_receita=receita.get('situacao', ''),
+        tipo_sugerido=tipo,
+        ja_lancada=duplicadas,
+        total_planilha=resumo['total'] if resumo else 0,
+        erro_planilha=f'Não foi possível consultar a planilha: {erro}' if erro else '',
+    )
 
 #Consultas de peças
 
