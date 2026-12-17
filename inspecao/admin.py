@@ -1,5 +1,6 @@
 from django.contrib import admin
 from .models import (
+    CotaNominal,
     Inspecao,
     DadosExecucaoInspecao,
     Reinspecao,
@@ -138,3 +139,12 @@ admin.site.register(DetalhesPressaoTanque, DetalhesPressaoTanqueAdmin)
 admin.site.register(InspecaoRecebimento, InspecaoRecebimentoAdmin)
 admin.site.register(InspecaoRecebimentoItem, InspecaoRecebimentoItemAdmin)
 admin.site.register(AnaliseBanhoEzinger, AnaliseBanhoEzingerAdmin)
+
+
+@admin.register(CotaNominal)
+class CotaNominalAdmin(admin.ModelAdmin):
+    list_display = ("peca", "processo", "ordem", "nome", "nominal", "tolerancia_inferior", "tolerancia_superior")
+    list_filter = ("processo",)
+    search_fields = ("peca__codigo", "peca__descricao", "nome")
+    autocomplete_fields = ("peca",)
+    readonly_fields = ("criado_por", "criado_em", "atualizado_em")

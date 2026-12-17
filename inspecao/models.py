@@ -691,3 +691,108 @@ class SincronizacaoGarantia(models.Model):
     def __str__(self):
         from django.utils import timezone
         return f"{timezone.localtime(self.data):%d/%m/%Y %H:%M} ({self.get_origem_display()})"
+
+
+def formatar_numero_cota(valor):
+    """Decimal em pt-BR, sem zeros à direita: 20.500 -> "20,5"; 20 -> "20"."""
+    if valor is None:
+        return ""
+    texto = format(Decimal(valor).normalize(), "f")
+    if "." in texto:
+        texto = texto.rstrip("0").rstrip(".")
+    return texto.replace(".", ",")
+
+
+class CotaNominal(models.Model):
+    """Cota nominal de uma peça, por processo. Na inspeção, as cotas da peça
+    preenchem (e travam) os cabeçalhos da tabela de medições, na ordem
+    cadastrada; sem cotas, a tabela vem vazia como antes."""
+
+    PROCESSO_CHOICES = [
+        ("serra", "Serra"),
+        ("usinagem", "Usinagem"),
+        ("furacao", "Furação"),
+        ("estamparia", "Estamparia"),
+    ]
+    # colunas de medida que cada tabela de inspeção tem
+    LIMITE_POR_PROCESSO = {"serra": 8, "usinagem": 8, "furacao": 8, "estamparia": 4}
+    # o cabeçalho vai para DetalheMedidaSerraUsinagem / MedidasInspecaoEstamparia (max_length=30)
+    MAX_CABECALHO = 30
+
+    peca = models.ForeignKey(
+        "cadastro.Pecas", on_delete=models.CASCADE, related_name="cotas_nominais"
+    )
+    processo = models.CharField(max_length=12, choices=PROCESSO_CHOICES)
+    nome = models.CharField(max_length=20)
+    nominal = models.DecimalField(max_digits=10, decimal_places=3)
+    tolerancia_inferior = models.DecimalField(
+        max_digits=10, decimal_places=3, default=Decimal("0"),
+        help_text="Quanto a medida pode ficar abaixo do nominal.",
+    )
+    tolerancia_superior = models.DecimalField(
+        max_digits=10, decimal_places=3, default=Decimal("0"),
+        help_text="Quanto a medida pode ficar acima do nominal.",
+    )
+    ordem = models.PositiveSmallIntegerField(default=1)
+    criado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="cotas_nominais_criadas",
+    )
+    criado_em = models.DateTimeField(auto_now_add=True)
+    atualizado_em = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["peca__codigo", "processo", "ordem", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["peca", "processo", "nome"], name="unique_cota_nominal_peca_processo_nome"
+            ),
+        ]
+        verbose_name = "Cota nominal"
+        verbose_name_plural = "Cotas nominais"
+
+    @property
+    def minimo(self):
+        return self.nominal - self.tolerancia_inferior
+
+    @property
+    def maximo(self):
+        return self.nominal + self.tolerancia_superior
+
+    @property
+    def nominal_fmt(self):
+        return formatar_numero_cota(self.nominal)
+
+    @property
+    def tolerancia_inferior_fmt(self):
+        return formatar_numero_cota(self.tolerancia_inferior)
+
+    @property
+    def tolerancia_superior_fmt(self):
+        return formatar_numero_cota(self.tolerancia_superior)
+
+    @property
+    def faixa(self):
+        return f"{formatar_numero_cota(self.minimo)} a {formatar_numero_cota(self.maximo)}"
+
+    @property
+    def cabecalho(self):
+        return f"{self.nome} \u00b7 {formatar_numero_cota(self.nominal)}"
+
+    def como_dict(self):
+        return {
+            "id": self.id,
+            "processo": self.processo,
+            "nome": self.nome,
+            "nominal": float(self.nominal),
+            "tolerancia_inferior": float(self.tolerancia_inferior),
+            "tolerancia_superior": float(self.tolerancia_superior),
+            "minimo": float(self.minimo),
+            "maximo": float(self.maximo),
+            "cabecalho": self.cabecalho,
+            "faixa": self.faixa,
+            "ordem": self.ordem,
+        }
+
+    def __str__(self):
+        return f"{self.peca.codigo} - {self.get_processo_display()} - {self.cabecalho}"

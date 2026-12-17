@@ -1,0 +1,491 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<div class="container-fluid px-4 mt-4 ui-pagina">
+    <h2 class="ui-titulo mb-3">Cotas nominais</h2>
+
+    <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3 ui-toolbar">
+        <form id="cotasFiltros" class="d-flex flex-wrap align-items-center gap-2" role="search" onsubmit="return false;">
+            <select name="processo" class="form-select" aria-label="Filtro de processo">
+                <option value="" {% if not processo %}selected{% endif %}>Todos os processos</option>
+                {% for valor, rotulo in processos %}
+                    <option value="{{ valor }}" {% if processo == valor %}selected{% endif %}>{{ rotulo }}</option>
+                {% endfor %}
+            </select>
+            <div class="ui-busca">
+                <i class="bi bi-search"></i>
+                <input type="search" name="search" class="form-control" placeholder="Buscar peça ou cota" value="{{ search }}" aria-label="Buscar por peça ou cota" autocomplete="off">
+            </div>
+            <button type="button" class="ui-btn ui-btn-claro {% if not search and not processo %}d-none{% endif %}" data-cotas-limpar>Limpar</button>
+        </form>
+
+        <button type="button" class="ui-btn ui-btn-primario" data-cota-nova>
+            <i class="bi bi-plus-lg"></i> Nova cota
+        </button>
+    </div>
+
+    <div id="cotasLista" data-url="{% url 'inspecao:cotas-nominais' %}">
+        {% include 'cotas_nominais/_lista.html' %}
+    </div>
+</div>
+
+<div class="modal fade" id="modalCotaNominal" tabindex="-1" aria-labelledby="modalCotaNominalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3 class="modal-title fs-6 fw-bold mb-0" id="modalCotaNominalLabel">Nova cota</h3>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <form id="formCotaNominal" novalidate>
+                    {% csrf_token %}
+                    <input type="hidden" name="acao" id="cotaAcao" value="criar">
+                    <input type="hidden" name="item_id" id="cotaId" value="">
+
+                    <div class="row g-3">
+                        <div class="col-md-8">
+                            <label for="cotaPeca" class="form-label small fw-semibold">Peça <span class="ui-obrigatorio">*</span></label>
+                            <select class="form-select form-select-sm" id="cotaPeca" name="peca" required data-ui-mensagem="Escolha a peça." data-url="{% url 'core:pecas_options_api' %}"></select>
+                        </div>
+                        <div class="col-md-4">
+                            <label for="cotaProcesso" class="form-label small fw-semibold">Processo <span class="ui-obrigatorio">*</span></label>
+                            <select class="form-select form-select-sm" id="cotaProcesso" name="processo" required data-ui-mensagem="Escolha o processo.">
+                                <option value="">Selecione</option>
+                                {% for valor, rotulo in processos %}
+                                    <option value="{{ valor }}">{{ rotulo }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+
+                        <div class="col-12 d-none" id="cotaExistentes">
+                            <div class="alert alert-warning py-2 px-3 mb-0 small" role="alert">
+                                <strong class="d-block mb-1"><i class="bi bi-exclamation-triangle-fill me-1"></i>Atenção!!</strong>
+                                <div>Já cadastradas nesta peça em <span data-existentes-processo></span> <span class="ui-cinza" data-existentes-total></span>:</div>
+                                <ul class="mb-0 mt-1 ps-3" data-existentes-lista></ul>
+                            </div>
+                        </div>
+
+                        <div class="col-12">
+                            <div class="table-responsive">
+                                <table class="table table-sm align-top mb-2 cota-linhas">
+                                    <thead>
+                                        <tr class="small">
+                                            <th class="cota-col-num" title="Coluna na tabela de inspeção">Col.</th>
+                                            <th>Nome da cota <span class="ui-obrigatorio">*</span></th>
+                                            <th class="cota-col-num-campo">Nominal <span class="ui-obrigatorio">*</span></th>
+                                            <th class="cota-col-num-campo">Tol. &minus; <span class="ui-obrigatorio">*</span></th>
+                                            <th class="cota-col-num-campo">Tol. + <span class="ui-obrigatorio">*</span></th>
+                                            <th>Na inspeção</th>
+                                            <th class="cota-col-acao"></th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="cotaLinhas"></tbody>
+                                </table>
+                            </div>
+                            <div class="d-flex flex-wrap align-items-center gap-2">
+                                <button type="button" class="ui-btn ui-btn-claro" id="btnAdicionarLinha"><i class="bi bi-plus-lg"></i> Adicionar cota</button>
+                                <span class="ui-cinza small" id="cotaDicaLinhas">Enter na última linha cria outra. Linhas vazias são ignoradas.</span>
+                            </div>
+                        </div>
+
+                        <div class="col-md-4 d-none" id="cotaOrdemGrupo">
+                            <label for="cotaOrdem" class="form-label small fw-semibold">Coluna na tabela</label>
+                            <input type="number" min="1" step="1" class="form-control form-control-sm" id="cotaOrdem" name="ordem" placeholder="Próxima livre">
+                        </div>
+
+                        <div class="col-12 ui-cinza small">
+                            Tolerância: use 0 se não houver. Estamparia mostra até 4 cotas por peça; serra, usinagem e furação, até 8 por processo.
+                        </div>
+                    </div>
+                </form>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="ui-btn ui-btn-perigo me-auto d-none" id="btnExcluirCota"><i class="bi bi-trash"></i> Excluir cota</button>
+                <button type="button" class="ui-btn ui-btn-claro" data-bs-dismiss="modal">Cancelar</button>
+                <button type="submit" form="formCotaNominal" class="ui-btn ui-btn-primario" id="btnSalvarCota">Adicionar cota</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<style>
+    .cota-linhas th { white-space: nowrap; font-weight: 600; color: var(--bs-secondary-color); }
+    .cota-linhas .cota-col-num { width: 3rem; }
+    .cota-linhas .cota-col-num-campo { width: 7rem; }
+    .cota-linhas .cota-col-acao { width: 2.5rem; }
+    .cota-linhas td { vertical-align: top; }
+    .cota-linhas .cota-num { padding-top: .45rem; font-weight: 600; color: var(--bs-secondary-color); }
+    .cota-linhas .cota-previa { padding-top: .4rem; font-size: .8rem; line-height: 1.25; min-width: 9rem; }
+</style>
+
+<template id="cotaLinhaModelo">
+    <tr data-linha>
+        <td class="cota-num" data-coluna></td>
+        <td><input type="text" class="form-control form-control-sm" data-campo="nome" maxlength="20" required data-ui-mensagem="Informe o nome da cota." placeholder="Ex.: Ø Furo"></td>
+        <td><input type="text" inputmode="decimal" class="form-control form-control-sm" data-campo="nominal" required data-ui-mensagem="Informe o valor nominal." placeholder="20,5"></td>
+        <td><input type="text" inputmode="decimal" class="form-control form-control-sm" data-campo="tolerancia_inferior" required data-ui-mensagem="Informe a tolerância (0 se não houver)." placeholder="0,1"></td>
+        <td><input type="text" inputmode="decimal" class="form-control form-control-sm" data-campo="tolerancia_superior" required data-ui-mensagem="Informe a tolerância (0 se não houver)." placeholder="0,1"></td>
+        <td class="cota-previa"><div><strong data-previa-cabecalho>—</strong> <span class="ui-cinza" data-previa-tamanho></span></div><div class="ui-cinza" data-previa-faixa></div></td>
+        <td><button type="button" class="btn btn-sm btn-link text-secondary px-1" data-remover-linha title="Remover linha" aria-label="Remover linha"><i class="bi bi-x-lg"></i></button></td>
+    </tr>
+</template>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    var lista = document.getElementById('cotasLista');
+    var URL_LISTA = lista.dataset.url;
+    var filtros = document.getElementById('cotasFiltros');
+    var campoBusca = filtros.querySelector('[name="search"]');
+    var campoProcesso = filtros.querySelector('[name="processo"]');
+    var btnLimpar = filtros.querySelector('[data-cotas-limpar]');
+
+    var modalEl = document.getElementById('modalCotaNominal');
+    var modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+    var form = document.getElementById('formCotaNominal');
+    var titulo = document.getElementById('modalCotaNominalLabel');
+    var acao = document.getElementById('cotaAcao');
+    var idInput = document.getElementById('cotaId');
+    var peca = document.getElementById('cotaPeca');
+    var processo = document.getElementById('cotaProcesso');
+    var ordem = document.getElementById('cotaOrdem');
+    var ordemGrupo = document.getElementById('cotaOrdemGrupo');
+    var corpoLinhas = document.getElementById('cotaLinhas');
+    var modeloLinha = document.getElementById('cotaLinhaModelo');
+    var btnAdicionar = document.getElementById('btnAdicionarLinha');
+    var dicaLinhas = document.getElementById('cotaDicaLinhas');
+    var caixaExistentes = document.getElementById('cotaExistentes');
+    var URL_COTAS_PECA = '{% url "inspecao:api-cotas-nominais-peca" 0 %}';
+    var LIMITES = { serra: 8, usinagem: 8, furacao: 8, estamparia: 4 };
+    var existentes = []; // cotas já cadastradas da peça/processo escolhidos
+    var proximoIndice = 0;
+    var btnSalvar = document.getElementById('btnSalvarCota');
+    var btnExcluir = document.getElementById('btnExcluirCota');
+    var MAX_CABECALHO = 30;
+
+    var paginaAtual = new URLSearchParams(location.search).get('page') || '';
+
+    // ---------------- lista: filtros, busca e paginação sem recarregar ----------------
+    function urlLista(pagina) {
+        var p = new URLSearchParams();
+        var busca = campoBusca.value.trim();
+        if (busca) p.set('search', busca);
+        if (campoProcesso.value) p.set('processo', campoProcesso.value);
+        if (pagina && pagina !== '1') p.set('page', pagina);
+        var qs = p.toString();
+        return URL_LISTA + (qs ? '?' + qs : '');
+    }
+
+    function recarregarLista(pagina) {
+        paginaAtual = pagina || '';
+        btnLimpar.classList.toggle('d-none', !campoBusca.value.trim() && !campoProcesso.value);
+        return UI.carregarParcial(lista, urlLista(paginaAtual));
+    }
+
+    var buscar = UI.debounce(function () {
+        if (campoBusca.value.trim().length === 1) return; // ao menos 2 caracteres, ou vazio para limpar
+        recarregarLista('');
+    }, 300);
+    campoBusca.addEventListener('input', buscar);
+    campoProcesso.addEventListener('change', function () { recarregarLista(''); });
+
+    function limparFiltros() {
+        campoBusca.value = '';
+        campoProcesso.value = '';
+        recarregarLista('');
+    }
+    btnLimpar.addEventListener('click', limparFiltros);
+
+    lista.addEventListener('click', function (ev) {
+        var link = ev.target.closest('.ui-paginacao-item[href]');
+        if (link) {
+            ev.preventDefault();
+            if (link.classList.contains('desabilitada')) return;
+            var pagina = new URL(link.href, location.href).searchParams.get('page') || '';
+            recarregarLista(pagina).then(function () { lista.scrollIntoView({ block: 'start', behavior: 'smooth' }); });
+            return;
+        }
+        if (ev.target.closest('[data-cotas-limpar]')) { limparFiltros(); return; }
+        var editar = ev.target.closest('[data-cota-editar]');
+        if (editar) { abrirEditar(editar.dataset); return; }
+        var excluir = ev.target.closest('[data-cota-excluir]');
+        if (excluir) excluirCota(excluir.dataset.cotaExcluir, excluir.dataset.descricao, null);
+    });
+
+    // ---------------- peça: Select2 com busca no servidor ----------------
+    $(peca).select2({
+        theme: 'bootstrap-5',
+        dropdownParent: $(modalEl),
+        width: '100%',
+        placeholder: 'Buscar código ou descrição',
+        minimumInputLength: 2,
+        language: {
+            inputTooShort: function () { return 'Digite ao menos 2 caracteres'; },
+            noResults: function () { return 'Nenhuma peça encontrada'; },
+            searching: function () { return 'Buscando…'; },
+        },
+        ajax: {
+            url: peca.dataset.url,
+            dataType: 'json',
+            delay: 300,
+            data: function (params) { return { q: params.term }; },
+            processResults: function (data) { return { results: data.results || [] }; },
+        },
+    });
+
+    function definirPeca(id, texto) {
+        $(peca).empty();
+        if (id) $(peca).append(new Option(texto, id, true, true));
+        $(peca).trigger('change');
+    }
+
+    // ---------------- linhas: prévia do cabeçalho e da faixa ----------------
+    function numero(texto) {
+        texto = String(texto || '').trim().replace(/\s/g, '');
+        if (!texto) return null;
+        if (texto.indexOf(',') !== -1) texto = texto.replace(/\./g, '').replace(',', '.');
+        var n = Number(texto);
+        return isFinite(n) ? n : null;
+    }
+    function formatar(n) {
+        return Number(n.toFixed(3)).toString().replace('.', ',');
+    }
+    function campo(tr, nomeCampo) { return tr.querySelector('[data-campo="' + nomeCampo + '"]'); }
+    function linhas() { return Array.prototype.slice.call(corpoLinhas.querySelectorAll('tr[data-linha]')); }
+    function linhaVazia(tr) {
+        // só tolerância (copiada da linha anterior) não conta como cota
+        return !campo(tr, 'nome').value.trim() && !campo(tr, 'nominal').value.trim();
+    }
+
+    function atualizarPrevia(tr) {
+        var vNominal = numero(campo(tr, 'nominal').value);
+        var nomeLimpo = campo(tr, 'nome').value.trim().replace(/\s+/g, ' ');
+        var cabecalho = nomeLimpo && vNominal !== null ? nomeLimpo + ' · ' + formatar(vNominal) : '';
+        tr.querySelector('[data-previa-cabecalho]').textContent = cabecalho || '—';
+        var tamanho = tr.querySelector('[data-previa-tamanho]');
+        tamanho.textContent = cabecalho ? '(' + cabecalho.length + '/' + MAX_CABECALHO + ')' : '';
+        tamanho.classList.toggle('text-danger', cabecalho.length > MAX_CABECALHO);
+        var vInf = numero(campo(tr, 'tolerancia_inferior').value);
+        var vSup = numero(campo(tr, 'tolerancia_superior').value);
+        tr.querySelector('[data-previa-faixa]').textContent =
+            vNominal !== null && vInf !== null && vSup !== null
+                ? formatar(vNominal - vInf) + ' a ' + formatar(vNominal + vSup)
+                : '';
+    }
+
+    function numerarColunas() {
+        var editando = acao.value === 'editar';
+        var proxima = existentes.reduce(function (m, c) { return Math.max(m, c.ordem); }, 0) + 1;
+        linhas().forEach(function (tr) {
+            var col = tr.querySelector('[data-coluna]');
+            if (editando) { col.textContent = ordem.value || ''; return; }
+            col.textContent = linhaVazia(tr) && linhas().length > 1 ? '' : proxima++;
+        });
+        var limite = LIMITES[processo.value];
+        var aCadastrar = linhas().filter(function (tr) { return !linhaVazia(tr); }).length;
+        var passou = !editando && limite && existentes.length + aCadastrar > limite;
+        btnAdicionar.disabled = editando || (limite && existentes.length + linhas().length >= limite);
+        dicaLinhas.classList.toggle('text-danger', !!passou);
+        dicaLinhas.textContent = passou
+            ? 'Passou do limite: ' + (processo.options[processo.selectedIndex].text) + ' aceita ' + limite + ' cotas por peça.'
+            : 'Enter na última linha cria outra. Linhas vazias são ignoradas.';
+    }
+
+    function adicionarLinha(valores, focar) {
+        var tr = modeloLinha.content.firstElementChild.cloneNode(true);
+        var i = proximoIndice++;
+        tr.querySelectorAll('[data-campo]').forEach(function (c) { c.name = 'linha-' + i + '-' + c.dataset.campo; });
+        // repete as tolerâncias da linha anterior: costumam ser as mesmas na peça
+        var anterior = linhas().slice(-1)[0];
+        valores = valores || (anterior ? {
+            tolerancia_inferior: campo(anterior, 'tolerancia_inferior').value,
+            tolerancia_superior: campo(anterior, 'tolerancia_superior').value,
+        } : {});
+        Object.keys(valores).forEach(function (k) { if (campo(tr, k)) campo(tr, k).value = valores[k] || ''; });
+        if (acao.value === 'editar') tr.querySelector('[data-remover-linha]').classList.add('invisible');
+        corpoLinhas.appendChild(tr);
+        atualizarPrevia(tr);
+        numerarColunas();
+        if (focar) campo(tr, 'nome').focus();
+        return tr;
+    }
+
+    corpoLinhas.addEventListener('input', function (ev) {
+        var tr = ev.target.closest('tr[data-linha]');
+        if (tr) { atualizarPrevia(tr); numerarColunas(); }
+    });
+    corpoLinhas.addEventListener('click', function (ev) {
+        var btn = ev.target.closest('[data-remover-linha]');
+        if (!btn) return;
+        var tr = btn.closest('tr[data-linha]');
+        if (linhas().length === 1) {
+            tr.querySelectorAll('[data-campo]').forEach(function (c) { c.value = ''; c.classList.remove('is-invalid'); });
+            atualizarPrevia(tr);
+        } else {
+            tr.remove();
+        }
+        numerarColunas();
+    });
+    corpoLinhas.addEventListener('keydown', function (ev) {
+        if (ev.key !== 'Enter' || acao.value !== 'criar') return;
+        var tr = ev.target.closest('tr[data-linha]');
+        if (!tr) return;
+        ev.preventDefault();
+        var ultima = linhas().slice(-1)[0];
+        if (tr === ultima && !linhaVazia(tr) && !btnAdicionar.disabled) {
+            adicionarLinha(null, true);
+        } else {
+            // Enter avança para o próximo campo
+            var todos = Array.prototype.slice.call(corpoLinhas.querySelectorAll('[data-campo]'));
+            var prox = todos[todos.indexOf(ev.target) + 1];
+            if (prox) prox.focus();
+        }
+    });
+    btnAdicionar.addEventListener('click', function () { adicionarLinha(null, true); });
+    ordem.addEventListener('input', numerarColunas);
+
+    // ---------------- cotas já cadastradas da peça/processo ----------------
+    var pedidoExistentes = 0;
+    async function carregarExistentes() {
+        var meu = ++pedidoExistentes;
+        existentes = [];
+        caixaExistentes.classList.add('d-none');
+        var pecaId = $(peca).val();
+        if (!pecaId || !processo.value) { numerarColunas(); return; }
+        try {
+            var resp = await fetch(URL_COTAS_PECA.replace('/0/', '/' + pecaId + '/'), { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+            var dados = await resp.json();
+            if (meu !== pedidoExistentes) return;
+            existentes = ((dados.processos || {})[processo.value] || []).filter(function (c) {
+                return String(c.id) !== idInput.value;
+            });
+        } catch (e) {
+            existentes = [];
+        }
+        if (existentes.length) {
+            caixaExistentes.querySelector('[data-existentes-processo]').textContent = processo.options[processo.selectedIndex].text;
+            var ul = caixaExistentes.querySelector('[data-existentes-lista]');
+            ul.innerHTML = '';
+            existentes.forEach(function (c) {
+                var li = document.createElement('li');
+                li.textContent = 'Col. ' + c.ordem + ' — ' + c.cabecalho + ' (' + c.faixa + ')';
+                ul.appendChild(li);
+            });
+            var limite = LIMITES[processo.value];
+            caixaExistentes.querySelector('[data-existentes-total]').textContent = '(' + existentes.length + ' de ' + limite + ')';
+            caixaExistentes.classList.remove('d-none');
+        }
+        numerarColunas();
+    }
+    $(peca).on('change', carregarExistentes);
+    processo.addEventListener('change', carregarExistentes);
+
+    // ---------------- modal de criar / editar ----------------
+    function prepararModal() {
+        form.reset();
+        UI.limparErros(form);
+        corpoLinhas.innerHTML = '';
+        proximoIndice = 0;
+        existentes = [];
+        caixaExistentes.classList.add('d-none');
+    }
+
+    function abrirCriar() {
+        prepararModal();
+        titulo.textContent = 'Novas cotas';
+        acao.value = 'criar';
+        idInput.value = '';
+        btnSalvar.textContent = 'Salvar cotas';
+        btnExcluir.classList.add('d-none');
+        ordemGrupo.classList.add('d-none');
+        btnAdicionar.classList.remove('d-none');
+        dicaLinhas.classList.remove('d-none');
+        if (campoProcesso.value) processo.value = campoProcesso.value;
+        definirPeca('', '');
+        adicionarLinha({}, false);
+        modal.show();
+    }
+
+    function abrirEditar(d) {
+        prepararModal();
+        titulo.textContent = 'Editar cota ' + d.nome;
+        acao.value = 'editar';
+        idInput.value = d.id;
+        processo.value = d.processo;
+        ordem.value = d.ordem;
+        btnSalvar.textContent = 'Salvar alterações';
+        btnExcluir.classList.remove('d-none');
+        btnExcluir.dataset.descricao = d.nome + ' da peça ' + d.pecaTexto.split(' - ')[0];
+        ordemGrupo.classList.remove('d-none');
+        btnAdicionar.classList.add('d-none');
+        dicaLinhas.classList.add('d-none');
+        adicionarLinha({
+            nome: d.nome, nominal: d.nominal,
+            tolerancia_inferior: d.toleranciaInferior, tolerancia_superior: d.toleranciaSuperior,
+        }, false);
+        definirPeca(d.peca, d.pecaTexto);
+        modal.show();
+    }
+
+    modalEl.addEventListener('shown.bs.modal', function () {
+        if (acao.value === 'editar') { var c = linhas()[0] && campo(linhas()[0], 'nome'); if (c) c.focus(); }
+    });
+
+    document.querySelector('[data-cota-nova]').addEventListener('click', abrirCriar);
+
+    form.addEventListener('submit', async function (ev) {
+        ev.preventDefault();
+        // linhas totalmente vazias não contam (mantém ao menos uma para mostrar o erro)
+        if (acao.value === 'criar') {
+            linhas().forEach(function (tr) { if (linhas().length > 1 && linhaVazia(tr)) tr.remove(); });
+            numerarColunas();
+        }
+        if (Object.keys(UI.validarObrigatorios(form)).length) {
+            UI.toast('Preencha os campos destacados.', 'erro');
+            return;
+        }
+        var criando = acao.value === 'criar';
+        try {
+            var r = await UI.enviar(URL_LISTA, new FormData(form), { botao: btnSalvar });
+            modal.hide();
+            UI.toast(r.mensagem || 'Cota salva.');
+            if (criando && r.item) {
+                // mostra as cotas da peça recém-cadastrada
+                campoBusca.value = r.item.peca;
+                recarregarLista('');
+            } else {
+                recarregarLista(paginaAtual);
+            }
+        } catch (e) {
+            if (e.erros && Object.keys(e.erros).length) UI.marcarErros(form, e.erros);
+            UI.toast(e.message, 'erro');
+        }
+    });
+
+    async function excluirCota(id, descricao, botao) {
+        var ok = await UI.confirmar({
+            titulo: 'Excluir a cota?',
+            texto: 'A cota ' + descricao + ' deixa de aparecer nas próximas inspeções. As inspeções já feitas não mudam.',
+            botao: 'Excluir',
+            perigo: true,
+        });
+        if (!ok) return;
+        var corpo = new FormData();
+        corpo.append('acao', 'excluir');
+        corpo.append('item_id', id);
+        corpo.append('csrfmiddlewaretoken', UI.csrf());
+        try {
+            var r = await UI.enviar(URL_LISTA, corpo, { botao: botao });
+            if (modalEl.classList.contains('show')) modal.hide();
+            UI.toast(r.mensagem || 'Cota excluída.');
+            recarregarLista(paginaAtual);
+        } catch (e) {
+            UI.toast(e.message, 'erro');
+        }
+    }
+
+    btnExcluir.addEventListener('click', function () {
+        excluirCota(idInput.value, btnExcluir.dataset.descricao || 'selecionada', btnExcluir);
+    });
+});
+</script>
+{% endblock %}
