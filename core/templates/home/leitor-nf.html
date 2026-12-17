@@ -29,11 +29,9 @@
 
 {% block content %}
 <div class="container-fluid px-3 px-md-4 mt-4 mb-5 ui-pagina leitor-nf" id="leitor-nf-app"
-     data-url-consulta="{% url 'core:api_leitor_nf_consulta' %}">
-    <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
-        <h2 class="ui-titulo mb-0">Controle de entrada de NF</h2>
-        <span class="ui-pill ui-pill-laranja">Teste · não grava</span>
-    </div>
+     data-url-consulta="{% url 'core:api_leitor_nf_consulta' %}"
+     data-url-salvar="{% url 'core:api_criar_entrada_nf' %}">
+    <h2 class="ui-titulo mb-1">Controle de entrada de NF</h2>
     <p class="ui-cinza mb-3">Bipe o código de barras do DANFE (chave de 44 posições) pelo leitor USB ou pela câmera: o nº da nota, o CNPJ e o fornecedor são preenchidos sozinhos.</p>
 
     <!-- Leitura da chave -->
@@ -78,6 +76,7 @@
     <!-- Formulário da entrada (mesmas colunas da planilha AL-005) -->
     <div class="ui-card p-3 p-md-4 mb-3">
         <form id="form-entrada-nf" novalidate autocomplete="off">
+            {% csrf_token %}
             <div class="row g-3">
                 <div class="col-6 col-md-3">
                     <label for="ent-data" class="form-label small fw-semibold">Data <span class="ui-obrigatorio">*</span></label>
@@ -85,19 +84,19 @@
                 </div>
                 <div class="col-6 col-md-3">
                     <label for="ent-nf" class="form-label small fw-semibold">Nº Nota fiscal <span class="ui-obrigatorio">*</span></label>
-                    <input type="text" class="form-control" id="ent-nf" name="nf" inputmode="numeric" required data-ui-mensagem="Informe o nº da nota." data-auto>
+                    <input type="text" class="form-control" id="ent-nf" name="nf" maxlength="20" inputmode="numeric" required data-ui-mensagem="Informe o nº da nota." data-auto>
                 </div>
                 <div class="col-6 col-md-3">
                     <label for="ent-pedido" class="form-label small fw-semibold">Ch. de Pedido</label>
-                    <input type="text" class="form-control" id="ent-pedido" name="pedido" inputmode="numeric">
+                    <input type="text" class="form-control" id="ent-pedido" name="pedido" maxlength="50" inputmode="numeric">
                 </div>
                 <div class="col-6 col-md-3">
                     <label for="ent-cnpj" class="form-label small fw-semibold">CNPJ</label>
-                    <input type="text" class="form-control" id="ent-cnpj" name="cnpj" data-auto>
+                    <input type="text" class="form-control" id="ent-cnpj" name="cnpj" maxlength="18" data-auto>
                 </div>
                 <div class="col-12 col-md-6">
                     <label for="ent-fornecedor" class="form-label small fw-semibold">Fornecedor</label>
-                    <input type="text" class="form-control" id="ent-fornecedor" name="fornecedor" data-auto>
+                    <input type="text" class="form-control" id="ent-fornecedor" name="fornecedor" maxlength="255" data-auto>
                     <div class="form-text" id="ent-fornecedor-info"></div>
                 </div>
                 <div class="col-12 col-md-6">
@@ -130,7 +129,7 @@
 
                 <div class="col-12 col-md-8">
                     <label for="ent-obs" class="form-label small fw-semibold">Observação</label>
-                    <input type="text" class="form-control" id="ent-obs" name="obs">
+                    <input type="text" class="form-control" id="ent-obs" name="obs" maxlength="500">
                 </div>
                 <div class="col-8 col-md-3">
                     <label for="ent-recebedor" class="form-label small fw-semibold">Recebedor <span class="ui-obrigatorio">*</span></label>
@@ -148,7 +147,7 @@
             </div>
 
             <div class="nf-calculado mt-3">
-                <div class="small fw-semibold mb-1">Calculado pela planilha ao lançar</div>
+                <div class="small fw-semibold mb-1">Calculado pela planilha depois de salvar</div>
                 <div class="small ui-cinza">Situação do frete · Mat. Inspeção? · Classe de Inspeção · GCF · Inspeção · Responsável
                     <span id="ent-classe-devolucao" class="d-none"> — como o tipo é <strong>Mat. Devolução</strong>, a classe fica <strong>Devolução</strong>.</span>
                 </div>
@@ -157,20 +156,24 @@
 
         <div class="d-flex flex-wrap justify-content-end gap-2 mt-3">
             <button type="button" class="ui-btn ui-btn-claro" id="btn-limpar-entrada">Limpar</button>
-            <button type="submit" class="ui-btn ui-btn-primario" form="form-entrada-nf" id="btn-conferir-entrada"><i class="bi bi-check2-square"></i> Conferir</button>
+            <button type="submit" class="ui-btn ui-btn-primario" form="form-entrada-nf" id="btn-salvar-entrada"><i class="bi bi-check2"></i> Salvar entrada</button>
         </div>
     </div>
 
-    <!-- Prévia: como a linha ficaria na planilha -->
-    <div id="nf-previa" class="ui-card d-none">
-        <div class="px-3 pt-3 small fw-semibold">Linha que seria lançada na planilha <span class="ui-cinza fw-normal">(nada foi gravado)</span></div>
-        <div class="table-responsive">
-            <table class="table ui-tabela mb-0">
-                <thead><tr id="nf-previa-cab"></tr></thead>
-                <tbody><tr id="nf-previa-linha"></tr></tbody>
-            </table>
+    <!-- Entradas lançadas pelo sistema -->
+    <h3 class="fs-6 fw-bold mt-4 mb-2">Entradas lançadas</h3>
+    <div id="entradas-filtros" class="d-flex flex-wrap align-items-center gap-2 mb-3 ui-toolbar" role="search">
+        <select name="situacao" class="form-select" aria-label="Filtro de situação na planilha">
+            <option value="">Todas</option>
+            <option value="pendente" {% if situacao == 'pendente' %}selected{% endif %}>Pendentes na planilha</option>
+            <option value="gravada" {% if situacao == 'gravada' %}selected{% endif %}>Gravadas na planilha</option>
+        </select>
+        <div class="ui-busca">
+            <i class="bi bi-search"></i>
+            <input type="search" name="search" class="form-control" placeholder="Buscar NF, pedido, fornecedor" value="{{ search }}" aria-label="Buscar entradas" autocomplete="off">
         </div>
     </div>
+    <div id="entradas-lista">{% include 'home/_leitor_nf_lista.html' %}</div>
 </div>
 {% endblock %}
 
@@ -246,6 +249,8 @@ import { BarcodeDetector } from 'https://cdn.jsdelivr.net/npm/barcode-detector@3
     const el = (id) => document.getElementById(id);
     const app = el('leitor-nf-app');
     const URL_CONSULTA = app.dataset.urlConsulta;
+    const URL_SALVAR = app.dataset.urlSalvar;
+    let chaveLida = ''; // vai junto com a entrada, se a nota do formulário ainda for a da chave
     const form = el('form-entrada-nf');
     const f = {
         data: el('ent-data'), nf: el('ent-nf'), pedido: el('ent-pedido'), cnpj: el('ent-cnpj'),
@@ -306,7 +311,7 @@ import { BarcodeDetector } from 'https://cdn.jsdelivr.net/npm/barcode-detector@3
             }
             if ((d.ja_lancada || []).length) {
                 const l = d.ja_lancada[0];
-                const txt = `Esta NF já está na planilha: lançada em ${l.data}${l.pedido ? `, pedido ${l.pedido}` : ''}.`;
+                const txt = `Esta NF já foi lançada em ${l.data}${l.pedido ? `, pedido ${l.pedido}` : ''}.`;
                 UI.toast(txt, 'aviso');
                 info.className = 'form-text text-warning-emphasis fw-semibold';
                 info.textContent = txt;
@@ -323,8 +328,8 @@ import { BarcodeDetector } from 'https://cdn.jsdelivr.net/npm/barcode-detector@3
         marcarAuto(f.fornecedor, '');
         if (f.tipo.classList.contains('nf-auto')) { f.tipo.value = ''; f.tipo.classList.remove('nf-auto', 'nf-piscar'); }
         el('ent-tipo-info').textContent = '';
-        el('nf-previa').classList.add('d-none');
         UI.limparErros(form);
+        chaveLida = r.chave;
         consultarPlanilha(r.chave.slice(6, 20), r.nf);
         f.pedido.focus();
     }
@@ -363,33 +368,90 @@ import { BarcodeDetector } from 'https://cdn.jsdelivr.net/npm/barcode-detector@3
     if (f.recebedor.selectedIndex < 0) f.recebedor.value = '';
     f.recebedor.addEventListener('change', () => localStorage.setItem(RECEBEDOR_KEY, f.recebedor.value));
 
-    const COLUNAS = ['Data', 'Nº Nota fiscal', 'Ch. de Pedido', 'CNPJ', 'Fornecedor', 'Tipo de material', 'Situação do frete',
-        'Mat. Inspeção?', 'Classe de Inspeção', 'Mat. Conforme?', 'Emb. Conforme?', 'Pedido Conforme?', 'GCF',
-        'Observação', 'Recebedor', 'Inspeção', 'Visto?'];
-    const CALC = '<span class="ui-cinza fst-italic">planilha</span>';
-
-    form.addEventListener('submit', (ev) => {
+    // ---------- salvar ----------
+    const btnSalvar = el('btn-salvar-entrada');
+    let salvando = false;
+    async function salvar(confirmarRepetida) {
+        const nf = f.nf.value.trim();
+        const daChave = chaveLida && String(Number(chaveLida.slice(25, 34))) === nf.replace(/^0+/, '');
+        const r = await UI.enviar(URL_SALVAR, {
+            data: f.data.value, nf, pedido: f.pedido.value, cnpj: f.cnpj.value, fornecedor: f.fornecedor.value,
+            tipo: f.tipo.value, mat_conforme: f.mat.value, emb_conforme: f.emb.value, pedido_conforme: f.ped.value,
+            obs: f.obs.value, recebedor: f.recebedor.value, visto: f.visto.checked,
+            chave: daChave ? chaveLida : '', confirmar_repetida: confirmarRepetida,
+        }, { botao: btnSalvar });
+        UI.toast(r.mensagem, r.planilha_ok ? 'sucesso' : 'aviso');
+        limparFormulario();
+        carregarEntradas(1);
+    }
+    form.addEventListener('submit', async (ev) => {
         ev.preventDefault();
+        if (salvando) return;
         if (Object.keys(UI.validarObrigatorios(form)).length) {
             UI.toast('Preencha os campos destacados.', 'erro');
             return;
         }
-        const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-        const [a, m, d] = f.data.value.split('-');
-        const valores = [
-            `${d}/${m}/${a}`, esc(f.nf.value.trim()), esc(f.pedido.value.trim()), esc(f.cnpj.value.trim()),
-            f.fornecedor.value.trim() ? esc(f.fornecedor.value.trim()) : CALC, esc(f.tipo.value), CALC, CALC,
-            f.tipo.value === 'Mat. Devolução' ? 'Devolução' : CALC, esc(f.mat.value), esc(f.emb.value), esc(f.ped.value), CALC,
-            esc(f.obs.value.trim()), esc(f.recebedor.value), CALC, f.visto.checked ? 'SIM' : 'NÃO',
-        ];
-        el('nf-previa-cab').innerHTML = COLUNAS.map((c) => `<th>${c}</th>`).join('');
-        el('nf-previa-linha').innerHTML = valores.map((v) => `<td class="text-nowrap">${v || '<span class="ui-cinza">-</span>'}</td>`).join('');
-        el('nf-previa').classList.remove('d-none');
-        el('nf-previa').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        UI.toast('Tudo certo. Em teste: nada foi gravado.', 'info');
+        salvando = true;
+        try {
+            try {
+                await salvar(false);
+            } catch (e) {
+                if (!(e.dados && e.dados.repetida)) throw e;
+                if (await UI.confirmar({ titulo: 'NF já lançada', texto: `${e.message} Lançar mesmo assim?`, botao: 'Lançar mesmo assim', perigo: true })) {
+                    await salvar(true);
+                }
+            }
+        } catch (e) {
+            UI.marcarErros(form, e.erros);
+            UI.toast(e.message, 'erro');
+        } finally {
+            salvando = false;
+        }
     });
 
-    el('btn-limpar-entrada').addEventListener('click', () => {
+    // ---------- entradas lançadas ----------
+    const lista = el('entradas-lista');
+    const filtros = el('entradas-filtros');
+    const campoBusca = filtros.querySelector('[name="search"]');
+    const campoSituacao = filtros.querySelector('[name="situacao"]');
+    function carregarEntradas(pagina) {
+        const p = new URLSearchParams();
+        if (campoBusca.value.trim()) p.set('search', campoBusca.value.trim());
+        if (campoSituacao.value) p.set('situacao', campoSituacao.value);
+        if (pagina > 1) p.set('page', pagina);
+        const qs = p.toString();
+        return UI.carregarParcial(lista, location.pathname + (qs ? `?${qs}` : ''));
+    }
+    const paginaAtual = () => Number(new URLSearchParams(location.search).get('page')) || 1;
+    campoBusca.addEventListener('input', UI.debounce(() => carregarEntradas(1), 300));
+    campoSituacao.addEventListener('change', () => carregarEntradas(1));
+    lista.addEventListener('click', async (ev) => {
+        const pagina = ev.target.closest('a.ui-paginacao-item');
+        if (pagina) {
+            ev.preventDefault();
+            if (!pagina.classList.contains('desabilitada')) UI.carregarParcial(lista, new URL(pagina.href).href);
+            return;
+        }
+        if (ev.target.closest('[data-entradas-limpar]')) {
+            campoBusca.value = ''; campoSituacao.value = '';
+            carregarEntradas(1);
+            return;
+        }
+        const reenviar = ev.target.closest('[data-entrada-reenviar]');
+        if (!reenviar) return;
+        UI.toast('Enviando para a planilha...', 'info');
+        try {
+            const r = await UI.enviar(reenviar.dataset.entradaReenviar, {}, { botao: reenviar });
+            UI.toast(r.mensagem);
+        } catch (e) {
+            UI.toast(e.message, 'erro');
+        }
+        carregarEntradas(paginaAtual());
+    });
+
+    function limparFormulario() {
+        consultaAtual++; // descarta consulta ainda em andamento
+        chaveLida = '';
         const recebedor = f.recebedor.value;
         form.reset();
         UI.limparErros(form);
@@ -398,11 +460,11 @@ import { BarcodeDetector } from 'https://cdn.jsdelivr.net/npm/barcode-detector@3
         el('ent-fornecedor-info').textContent = '';
         el('ent-tipo-info').textContent = '';
         atualizarDevolucao();
-        el('nf-previa').classList.add('d-none');
         el('nf-resultado').classList.add('d-none');
         el('nf-input').value = '';
         el('nf-input').focus();
-    });
+    }
+    el('btn-limpar-entrada').addEventListener('click', limparFormulario);
 
     // já deixa o histórico da planilha em cache enquanto a pessoa pega a nota
     fetch(`${URL_CONSULTA}?cnpj=0&nf=0`, { credentials: 'same-origin' }).catch(() => {});

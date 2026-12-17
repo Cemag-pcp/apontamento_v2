@@ -1,0 +1,77 @@
+{# Tabela + rodapé das entradas de NF. Devolvido sozinho ao filtrar/paginar/salvar (UI.carregarParcial). #}
+<div class="ui-card">
+    <div class="table-responsive">
+        <table class="table ui-tabela">
+            <thead>
+                <tr>
+                    <th>Data</th>
+                    <th>Nº NF</th>
+                    <th>Pedido</th>
+                    <th>Fornecedor</th>
+                    <th>Tipo de material</th>
+                    <th>Recebedor</th>
+                    <th>Planilha</th>
+                    <th style="width: 48px;"><span class="visually-hidden">Ações</span></th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for e in page_obj %}
+                    <tr>
+                        <td class="text-nowrap">{{ e.data|date:"d/m/Y" }}</td>
+                        <td class="ui-destaque">{{ e.numero_nf }}</td>
+                        <td class="ui-cinza">{{ e.pedido|default:"-" }}</td>
+                        <td>{{ e.fornecedor|default:"-" }}{% if e.cnpj %}<div class="small ui-cinza">{{ e.cnpj }}</div>{% endif %}</td>
+                        <td>{{ e.tipo_material }}</td>
+                        <td>{{ e.recebedor }}</td>
+                        <td>
+                            {% if e.situacao_planilha == 'gravada' %}
+                                <span class="ui-pill ui-pill-verde">Linha {{ e.linha_planilha }}</span>
+                            {% else %}
+                                <span class="ui-pill ui-pill-laranja">Pendente</span>
+                                {% if e.erro_planilha %}<div class="small ui-cinza">{{ e.erro_planilha }}</div>{% endif %}
+                            {% endif %}
+                        </td>
+                        <td class="text-end">
+                            {% if e.situacao_planilha != 'gravada' %}
+                            <div class="dropdown">
+                                <button type="button" class="ui-acoes" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false" aria-label="Ações da NF {{ e.numero_nf }}">
+                                    <i class="bi bi-three-dots"></i>
+                                </button>
+                                <ul class="dropdown-menu dropdown-menu-end ui-menu">
+                                    <li>
+                                        <button type="button" class="dropdown-item" data-entrada-reenviar="{% url 'core:api_reenviar_entrada_nf' e.id %}">
+                                            <i class="bi bi-arrow-repeat"></i> Enviar para a planilha
+                                        </button>
+                                    </li>
+                                </ul>
+                            </div>
+                            {% endif %}
+                        </td>
+                    </tr>
+                {% empty %}
+                    <tr>
+                        <td colspan="8" class="ui-vazio">
+                            {% if search or situacao %}
+                                Nenhuma entrada encontrada.
+                                <div class="mt-2"><button type="button" class="ui-btn ui-btn-claro" data-entradas-limpar>Limpar filtros</button></div>
+                            {% else %}
+                                Nenhuma entrada lançada pelo sistema ainda.
+                            {% endif %}
+                        </td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mt-3 ui-rodape">
+    <div>Resultados: {% if page_obj.paginator.count %}{{ page_obj.start_index }} - {{ page_obj.end_index }} de {{ page_obj.paginator.count }}{% else %}0{% endif %}</div>
+    <nav class="ui-paginas" aria-label="Paginação">
+        <a class="ui-paginacao-item {% if not page_obj.has_previous %}desabilitada{% endif %}" aria-label="Página anterior"
+           href="{% if page_obj.has_previous %}?{% if query_string %}{{ query_string }}&{% endif %}page={{ page_obj.previous_page_number }}{% else %}#{% endif %}"><i class="bi bi-chevron-left"></i></a>
+        <span class="ui-paginacao-item ativa" aria-current="page">{{ page_obj.number }}</span>
+        <a class="ui-paginacao-item {% if not page_obj.has_next %}desabilitada{% endif %}" aria-label="Próxima página"
+           href="{% if page_obj.has_next %}?{% if query_string %}{{ query_string }}&{% endif %}page={{ page_obj.next_page_number }}{% else %}#{% endif %}"><i class="bi bi-chevron-right"></i></a>
+    </nav>
+</div>

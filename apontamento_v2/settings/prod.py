@@ -105,3 +105,6 @@ LOGGING = {
         },
     },
 }
+
+# Planilha "RQ AL-005-000 (Controle de Entrada de Materiais 2026)"
+ENTRADA_NF_PLANILHA_ID = env('ENTRADA_NF_PLANILHA_ID', default='1SCoRVsTgA9JDvxib5D1I8N718hFZjsWqo6sXMWloFos')

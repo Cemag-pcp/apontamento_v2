@@ -232,3 +232,7 @@ else:
 INNOVARO_REQUISITANTE_SUBSTITUTOS = env('INNOVARO_REQUISITANTE_SUBSTITUTOS', default='')
 
 # CHANNEL_LAYERS removido junto com o Channels/Daphne (ver core/routing.py).
+
+# Controle de entrada de NF: planilha onde a entrada é lançada (aba gid 0).
+# Vazio = não grava na planilha (desenvolvimento); a produção define em prod.py.
+ENTRADA_NF_PLANILHA_ID = env('ENTRADA_NF_PLANILHA_ID', default='')

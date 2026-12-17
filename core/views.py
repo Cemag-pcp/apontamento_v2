@@ -7,13 +7,13 @@ from django.contrib.auth.decorators import login_required, permission_required
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 from django.core.exceptions import ObjectDoesNotExist
-from django.utils.timezone import now
+from django.utils.timezone import localdate, now
 from django.utils.timesince import timesince
 from django.db import transaction, IntegrityError
 from django.db.models import Prefetch, Count, Q
 from django.contrib.auth.models import User
 
-from core.respostas import resposta_erro, resposta_ok
+from core.respostas import requisicao_fetch, resposta_erro, resposta_ok
 from django.contrib import messages
 from django.views.decorators.http import require_GET, require_POST
 from django.core.paginator import Paginator
@@ -22,6 +22,7 @@ from django.db.utils import OperationalError
 
 from .models import Ordem, Versao
 from cadastro.models import MotivoExclusao,MotivoMaquinaParada,MotivoInterrupcao,Pecas,Maquina,CarretasExplodidas,Setor,Conjuntos
+from core_almox.models import EntradaNF
 from core.models import Ordem,MaquinaParada,OrdemProcesso,Profile,PropriedadesOrdem,RotaAcesso, Notificacao
 from apontamento_corte.models import PecasOrdem as PecasOrdemCorte
 from apontamento_serra.models import PecasOrdem as PecasOrdemSerra
@@ -31,6 +32,8 @@ from apontamento_estamparia.models import PecasOrdem as PecasOrdemEstamparia
 import json
 import re
 import time
+from datetime import date
+from urllib.parse import urlencode
 
 @login_required  # Garante que apenas usuários autenticados possam acessar a view
 def excluir_ordem(request):
@@ -1270,12 +1273,32 @@ def retornar_processo(request):
 
 @login_required
 def leitor_nf(request):
-    """Controle de entrada de NF (teste de viabilidade): lê a chave de acesso do
-    DANFE (câmera ou leitor USB) e preenche o formulário. Ainda não grava nada."""
+    """Controle de entrada de NF: lê a chave de acesso do DANFE (câmera ou leitor
+    USB), preenche o formulário e lança a entrada no banco e na planilha AL-005."""
+    contexto = _contexto_entradas_nf(request)
+    if requisicao_fetch(request):
+        return render(request, 'home/_leitor_nf_lista.html', contexto)
     return render(request, 'home/leitor-nf.html', {
+        **contexto,
         'tipos_material': LEITOR_NF_TIPOS_MATERIAL,
         'recebedores': LEITOR_NF_RECEBEDORES,
     })
+
+
+def _contexto_entradas_nf(request):
+    busca = (request.GET.get('search') or '').strip()
+    situacao = request.GET.get('situacao') or ''
+    entradas = EntradaNF.objects.select_related('criado_por')
+    if busca:
+        entradas = entradas.filter(
+            Q(numero_nf__icontains=busca) | Q(fornecedor__icontains=busca)
+            | Q(pedido__icontains=busca) | Q(cnpj__icontains=busca)
+        )
+    if situacao in ('pendente', 'gravada'):
+        entradas = entradas.filter(situacao_planilha=situacao)
+    page_obj = Paginator(entradas, 10).get_page(request.GET.get('page'))
+    filtros = {k: v for k, v in (('search', busca), ('situacao', situacao)) if v}
+    return {'page_obj': page_obj, 'search': busca, 'situacao': situacao, 'query_string': urlencode(filtros)}
 
 
 # Valores usados hoje na planilha "AL-005-000 (Controle de Entrada de notas)".
@@ -1283,7 +1306,7 @@ LEITOR_NF_TIPOS_MATERIAL = [
     'Mat. Almoxarifado', 'Mat. Manutenção', 'Mat. Adm Geral', 'Mat. Projetos', 'SESMT',
     'Mat. Devolução', 'Mat. Manu. Predial', 'Mat. Adm. Industrial', 'Mat. Qualidade', 'Mat. Marketing',
 ]
-LEITOR_NF_RECEBEDORES = ['Emanuel', 'Evandro', 'Eric', 'Vinicius', 'Metusael', 'SESMT', 'Outro']
+LEITOR_NF_RECEBEDORES = ['Emanuel', 'Evandro', 'Eric', 'SESMT', 'Outro']  # a lista que a coluna P aceita
 _CACHE_ENTRADAS_NF = 'leitor_nf:entradas_planilha'
 
 
@@ -1388,6 +1411,14 @@ def _fornecedor_brasilapi(cnpj):
     return {}
 
 
+def _nf_repetida_na_planilha(resumo, nf, cnpj, nome):
+    """Mesma NF do mesmo emitente; sem CNPJ na planilha, compara pelo fornecedor."""
+    return [
+        l for l in (resumo['nfs'].get(nf, []) if nf else [])
+        if (l['cnpj'] and l['cnpj'] == cnpj) or (not l['cnpj'] and nome and l['fornecedor'] == nome)
+    ]
+
+
 @login_required
 def api_leitor_nf_consulta(request):
     """Fornecedor do CNPJ e lançamentos anteriores da mesma NF (só leitura).
@@ -1405,11 +1436,12 @@ def api_leitor_nf_consulta(request):
         nome = resumo['fornecedor'].get(cnpj, '')
         origem = 'planilha' if nome else ''
         tipo = resumo['tipo'].get(cnpj, '')
-        lancamentos = resumo['nfs'].get(nf, []) if nf else []
-        # mesma NF do mesmo emitente; sem CNPJ na planilha, compara pelo fornecedor
+        duplicadas = _nf_repetida_na_planilha(resumo, nf, cnpj, nome)
+    if nf and not duplicadas:
+        # lançadas pelo sistema depois que a planilha entrou no cache
         duplicadas = [
-            l for l in lancamentos
-            if (l['cnpj'] and l['cnpj'] == cnpj) or (not l['cnpj'] and nome and l['fornecedor'] == nome)
+            {'data': e.data.strftime('%d/%m/%Y'), 'pedido': e.pedido}
+            for e in _entradas_nf_repetidas(nf, _formatar_documento(cnpj) or '', nome)[:5]
         ]
     if not nome:
         receita = _fornecedor_brasilapi(cnpj)
@@ -1427,6 +1459,137 @@ def api_leitor_nf_consulta(request):
         total_planilha=resumo['total'] if resumo else 0,
         erro_planilha=f'Não foi possível consultar a planilha: {erro}' if erro else '',
     )
+
+def _formatar_documento(valor):
+    """CNPJ/CPF no formato da planilha (a fórmula do Fornecedor procura assim).
+    Aceita o CNPJ alfanumérico. None = quantidade de posições errada."""
+    d = re.sub(r'[^0-9A-Z]', '', (valor or '').upper())
+    if not d:
+        return ''
+    if len(d) == 14:
+        return f'{d[:2]}.{d[2:5]}.{d[5:8]}/{d[8:12]}-{d[12:]}'
+    if len(d) == 11 and d.isdigit():
+        return f'{d[:3]}.{d[3:6]}.{d[6:9]}-{d[9:]}'
+    return None
+
+
+def _validar_entrada_nf(corpo):
+    """(campos do modelo, erros por campo do formulário)."""
+    def texto(nome):
+        return str(corpo.get(nome) or '').strip()
+
+    erros = {}
+    try:
+        data = date.fromisoformat(texto('data'))
+        if data.year < 2020:
+            erros['data'] = 'Confira o ano da data.'
+        elif data > localdate():
+            erros['data'] = 'A data não pode ser futura.'
+    except ValueError:
+        data = None
+        erros['data'] = 'Informe a data.'
+
+    nf = texto('nf')
+    if not nf:
+        erros['nf'] = 'Informe o nº da nota.'
+    elif not re.fullmatch(r'[0-9]{1,20}', nf) or not nf.strip('0'):
+        erros['nf'] = 'O nº da nota deve ter só números.'
+
+    cnpj = _formatar_documento(texto('cnpj'))
+    if cnpj is None:
+        erros['cnpj'] = 'CNPJ incompleto: são 14 posições.'
+
+    for nome, opcoes, mensagem in (
+        ('tipo', LEITOR_NF_TIPOS_MATERIAL, 'Selecione o tipo de material.'),
+        ('mat_conforme', ('SIM', 'NÃO'), 'Informe se o material está conforme.'),
+        ('emb_conforme', ('SIM', 'NÃO'), 'Informe se a embalagem está conforme.'),
+        ('pedido_conforme', ('SIM', 'NÃO', 'NÃO TEM'), 'Informe se o pedido está conforme.'),
+        ('recebedor', LEITOR_NF_RECEBEDORES, 'Selecione o recebedor.'),
+    ):
+        if texto(nome) not in opcoes:
+            erros[nome] = mensagem
+    for nome, limite in (('pedido', 50), ('fornecedor', 255), ('obs', 500)):
+        if len(texto(nome)) > limite:
+            erros[nome] = f'Use no máximo {limite} caracteres.'
+
+    chave = re.sub(r'[^0-9A-Z]', '', texto('chave').upper())
+    return {
+        'data': data, 'numero_nf': nf.lstrip('0'), 'pedido': texto('pedido'), 'cnpj': cnpj or '',
+        'fornecedor': texto('fornecedor'), 'tipo_material': texto('tipo'),
+        'mat_conforme': texto('mat_conforme'), 'emb_conforme': texto('emb_conforme'),
+        'pedido_conforme': texto('pedido_conforme'), 'observacao': texto('obs'),
+        'recebedor': texto('recebedor'), 'visto': corpo.get('visto') is True,
+        'chave_acesso': chave if len(chave) == 44 else '',
+    }, erros
+
+
+def _entradas_nf_repetidas(nf, cnpj, fornecedor):
+    """Mesma NF do mesmo emitente já lançada pelo sistema."""
+    iguais = EntradaNF.objects.filter(numero_nf=nf)
+    if cnpj:
+        return iguais.filter(cnpj=cnpj)
+    if fornecedor:
+        return iguais.filter(fornecedor__iexact=fornecedor)
+    return iguais.none()
+
+
+def _resposta_entrada_nf(entrada):
+    if entrada.situacao_planilha == 'gravada':
+        mensagem = f'NF {entrada.numero_nf} salva no sistema e na linha {entrada.linha_planilha} da planilha.'
+    else:
+        mensagem = f'NF {entrada.numero_nf} salva no sistema, mas ficou pendente na planilha. {entrada.erro_planilha}'
+    return resposta_ok(
+        mensagem, id=entrada.id, linha=entrada.linha_planilha,
+        planilha_ok=entrada.situacao_planilha == 'gravada',
+    )
+
+
+@login_required
+@require_POST
+def api_criar_entrada_nf(request):
+    """Salva a entrada no banco e, em seguida, lança na planilha. A NF repetida só
+    entra com confirmar_repetida."""
+    from core_almox.entrada_nf import gravar_na_planilha
+
+    corpo = _ler_json_corpo(request)
+    if not isinstance(corpo, dict):
+        return resposta_erro('Dados inválidos.')
+    campos, erros = _validar_entrada_nf(corpo)
+    if erros:
+        return resposta_erro('Corrija os campos destacados.', erros=erros)
+
+    if corpo.get('confirmar_repetida') is not True:
+        anteriores = [
+            {'data': f'{e.data:%d/%m/%Y}', 'pedido': e.pedido}
+            for e in _entradas_nf_repetidas(campos['numero_nf'], campos['cnpj'], campos['fornecedor'])[:1]
+        ]
+        resumo = cache.get(_CACHE_ENTRADAS_NF)  # a consulta da tela já deixou em cache
+        if not anteriores and resumo:
+            anteriores = _nf_repetida_na_planilha(
+                resumo, campos['numero_nf'], _so_digitos(campos['cnpj']), campos['fornecedor'])
+        if anteriores:
+            anterior = anteriores[0]
+            detalhe = f'lançada em {anterior["data"]}' + (f', pedido {anterior["pedido"]}' if anterior['pedido'] else '')
+            return resposta_erro(
+                f'A NF {campos["numero_nf"]} deste fornecedor já foi {detalhe}.', status=409, repetida=True)
+
+    entrada = EntradaNF.objects.create(criado_por=request.user, **campos)
+    return _resposta_entrada_nf(gravar_na_planilha(entrada.pk))
+
+
+@login_required
+@require_POST
+def api_reenviar_entrada_nf(request, entrada_id):
+    from core_almox.entrada_nf import gravar_na_planilha
+
+    if not EntradaNF.objects.filter(pk=entrada_id).exists():
+        return resposta_erro('Entrada não encontrada.', status=404)
+    entrada = gravar_na_planilha(entrada_id)
+    if entrada.situacao_planilha != 'gravada':
+        return resposta_erro(f'Ainda não foi para a planilha. {entrada.erro_planilha}', status=502)
+    return resposta_ok(f'NF {entrada.numero_nf} gravada na linha {entrada.linha_planilha} da planilha.',
+                       linha=entrada.linha_planilha)
+
 
 #Consultas de peças
 
