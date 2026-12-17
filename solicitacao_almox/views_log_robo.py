@@ -23,6 +23,9 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from core_almox.models import RegistroAcaoSolicitacaoAlmox
+from django.db.models import Q
+
+from . import innovaro_requisicao
 
 from cadastro_almox.models import Cc, Funcionario, ItensSolicitacao
 from cadastro_almox.models import ClasseRequisicao
@@ -434,6 +437,11 @@ def api_log_robo_retornar_fila(request, solicitacao_id):
         )
         if solicitacao is None:
             return JsonResponse({"status": "erro", "mensagem": "Requisição não encontrada."}, status=404)
+        if _enviando_agora(solicitacao.rpa):
+            return JsonResponse({
+                "status": "erro",
+                "mensagem": "Esta requisição está sendo enviada ao Innovaro agora. Aguarde e atualize a página.",
+            }, status=409)
         if not (solicitacao.rpa or "").upper().startswith("VERIFICAR"):
             return JsonResponse({
                 "status": "erro",
@@ -508,6 +516,11 @@ def api_log_robo_confirmar_ok(request, solicitacao_id):
         if solicitacao is None:
             return JsonResponse({"status": "erro", "mensagem": "Requisição não encontrada."}, status=404)
         rpa_atual = (solicitacao.rpa or "").strip()
+        if _enviando_agora(rpa_atual):
+            return JsonResponse({
+                "status": "erro",
+                "mensagem": "Esta requisição está sendo enviada ao Innovaro agora. Aguarde e atualize a página.",
+            }, status=409)
         if not rpa_atual or rpa_atual.upper() == "OK":
             return JsonResponse({
                 "status": "erro",
@@ -559,6 +572,133 @@ def api_log_robo_confirmar_ok(request, solicitacao_id):
             f"{f' (chave {chave_final})' if chave_final else ' (sem chave)'}."
         ),
         "chave": chave_final or "",
+        "linha": _linha_por_id(solicitacao_id),
+    })
+
+
+# --- Envio direto ao Innovaro (API criaBaixada) pela tela ---
+# As requisições daqui já foram entregues (data_entrega preenchida) e ficaram
+# pendentes ou com erro no robô. Enquanto envia, o retorno começa com
+# "VERIFICAR" para o robô (que ainda pode estar ligado) não pegar a mesma
+# requisição; se o envio morrer no meio, ela aparece em "Verificar no ERP".
+PREFIXO_ENVIANDO_TELA = "VERIFICAR - ENVIANDO AO INNOVARO desde "
+PREFIXO_VERIFICAR_API = "VERIFICAR NO INNOVARO:"
+LIMITE_ENVIO = timedelta(minutes=2)
+
+
+def _pode_enviar_q():
+    """Entregue, sem chave e pendente (sem retorno) ou com erro."""
+    sem_retorno = Q(rpa__isnull=True) | Q(rpa="")
+    com_erro = ~Q(rpa__iexact="OK") & ~Q(rpa__istartswith="VERIFICAR")
+    sem_chave = Q(chave_innovaro__isnull=True) | Q(chave_innovaro="")
+    return Q(data_entrega__isnull=False) & sem_chave & (sem_retorno | com_erro)
+
+
+def _enviando_agora(rpa):
+    """True se outro envio pela tela começou há menos de LIMITE_ENVIO."""
+    rpa = rpa or ""
+    if not rpa.startswith(PREFIXO_ENVIANDO_TELA):
+        return False
+    try:
+        desde = datetime.fromisoformat(rpa[len(PREFIXO_ENVIANDO_TELA):])
+    except ValueError:
+        return False
+    return timezone.now() - desde < LIMITE_ENVIO
+
+
+@login_required
+@require_POST
+def api_log_robo_enviar_innovaro(request, solicitacao_id):
+    """Lança no Innovaro, pela API, uma requisição pendente ou com erro.
+
+    Reserva a requisição (só uma pessoa envia cada uma) e chama
+    ``innovaro_requisicao.lancar``, que antes de criar procura a marca
+    [CMGPROD#id] no Innovaro para não lançar duas vezes. Resultado:
+    OK (rpa='OK' e chave), erro (volta a "Erro" com a mensagem do Innovaro)
+    ou incerto (vai para "Verificar no ERP").
+    """
+    if not innovaro_requisicao.habilitada():
+        return JsonResponse({
+            "status": "erro",
+            "mensagem": "O envio ao Innovaro pela API não está configurado neste servidor.",
+        }, status=400)
+
+    reservada = SolicitacaoRequisicao.objects.filter(_pode_enviar_q(), pk=solicitacao_id).update(
+        chave_innovaro="PROCESSANDO",
+        rpa=PREFIXO_ENVIANDO_TELA + timezone.now().isoformat(),
+    )
+    if not reservada:
+        atual = SolicitacaoRequisicao.objects.filter(pk=solicitacao_id).values(
+            "rpa", "chave_innovaro", "data_entrega"
+        ).first()
+        if atual is None:
+            return JsonResponse({"status": "erro", "mensagem": "Requisição não encontrada."}, status=404)
+        rpa = (atual["rpa"] or "").strip()
+        if _enviando_agora(rpa):
+            msg = f"A requisição #{solicitacao_id} já está sendo enviada por outro usuário. Aguarde."
+        elif rpa.upper() == "OK":
+            msg = f"A requisição #{solicitacao_id} já está lançada no Innovaro. Atualize a página."
+        elif rpa.upper().startswith("VERIFICAR"):
+            msg = (f"A requisição #{solicitacao_id} está em \"Verificar no ERP\": confira no Innovaro e use "
+                   "\"Manual\" ou \"Retornar à fila\" antes de enviar de novo.")
+        elif not atual["data_entrega"]:
+            msg = f"A requisição #{solicitacao_id} ainda não foi entregue."
+        else:
+            msg = (f"A requisição #{solicitacao_id} já tem chave no Innovaro "
+                   f"({atual['chave_innovaro']}). Atualize a página.")
+        return JsonResponse({"status": "erro", "mensagem": msg, "linha": _linha_por_id(solicitacao_id)},
+                            status=409)
+
+    solicitacao = SolicitacaoRequisicao.objects.select_related(
+        "item", "funcionario", "cc", "classe_requisicao"
+    ).get(pk=solicitacao_id)
+    usuario = request.user.get_full_name() or request.user.username
+    quando = timezone.localtime().strftime("%d/%m/%Y %H:%M")
+
+    try:
+        chave = innovaro_requisicao.lancar(solicitacao)
+    except innovaro_requisicao.RequisicaoRecusada as exc:
+        solicitacao.rpa = f"ERRO: {exc}"
+        solicitacao.chave_innovaro = None
+        solicitacao.save(update_fields=["rpa", "chave_innovaro"])
+        return JsonResponse({
+            "status": "erro", "situacao": "erro",
+            "mensagem": f"O Innovaro não lançou a requisição #{solicitacao_id}: {exc}",
+            "linha": _linha_por_id(solicitacao_id),
+        }, status=502)
+    except Exception as exc:  # ResultadoIncerto ou falha inesperada: pode ter gravado
+        print(f"[Innovaro requisicao #{solicitacao_id} (log robô)] incerto: {exc!r}")
+        solicitacao.rpa = f"{PREFIXO_VERIFICAR_API} {quando} | enviada por {usuario} pela tela Log do robô | {exc}"
+        solicitacao.chave_innovaro = None
+        solicitacao.save(update_fields=["rpa", "chave_innovaro"])
+        return JsonResponse({
+            "status": "erro", "situacao": "verificar",
+            "mensagem": (f"O Innovaro não respondeu a tempo para a requisição #{solicitacao_id}: ela pode "
+                         "ter sido lançada. Foi para \"Verificar no ERP\": confira no Innovaro."),
+            "linha": _linha_por_id(solicitacao_id),
+        }, status=502)
+
+    solicitacao.rpa = "OK"
+    solicitacao.chave_innovaro = str(chave)
+    solicitacao.save(update_fields=["rpa", "chave_innovaro"])
+    RegistroAcaoSolicitacaoAlmox.objects.create(
+        tipo_solicitacao="requisicao",
+        acao="envio_api",
+        solicitacao_id_original=solicitacao.pk,
+        motivo=f"Lançada no Innovaro pela API na tela Log do robô em {quando} por {usuario} (chave {chave}).",
+        payload={
+            "item": f"{solicitacao.item.codigo} - {solicitacao.item.nome}",
+            "quantidade": str(solicitacao.quantidade),
+            "funcionario": str(solicitacao.funcionario),
+            "cc": str(solicitacao.cc),
+            "classe_requisicao": str(solicitacao.classe_requisicao),
+            "chave_innovaro": str(chave),
+        },
+        usuario=request.user,
+    )
+    return JsonResponse({
+        "status": "ok", "situacao": "ok", "chave": str(chave),
+        "mensagem": f"Requisição #{solicitacao_id} lançada no Innovaro (chave {chave}).",
         "linha": _linha_por_id(solicitacao_id),
     })
 
