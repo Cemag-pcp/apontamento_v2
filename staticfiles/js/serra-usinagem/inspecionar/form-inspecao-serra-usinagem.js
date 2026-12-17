@@ -123,15 +123,20 @@ function abrirModalInspecaoSerraUsinagem(dados) {
         }
     });
 
-    return fetch(`/inspecao/api/get-execucao-inspecao-serra-usinagem/?id_inspecao=${encodeURIComponent(itemId)}`, {
-        method: 'GET',
-        headers: {
-            'Content-Type': 'application/json',
-            'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]').value
-        },
-    })
-    .then(response => response.json())
-    .then(data => {
+    // Cotas nominais da peça: preenchem e travam os cabeçalhos das medições
+    const cotasNominais = window.CotasNominais ? window.CotasNominais.carregar(itemId) : Promise.resolve();
+
+    return Promise.all([
+        fetch(`/inspecao/api/get-execucao-inspecao-serra-usinagem/?id_inspecao=${encodeURIComponent(itemId)}`, {
+            method: 'GET',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]').value
+            },
+        }).then(response => response.json()),
+        cotasNominais,
+    ])
+    .then(([data]) => {
         Swal.close();
 
         if (data.existe && data.dados && Object.keys(data.dados.tipos_processo).length > 0) {
@@ -141,6 +146,9 @@ function abrirModalInspecaoSerraUsinagem(dados) {
             inspecaoTotal.value = data.dados.inspecao_completa ? "Sim" : "Não";
         }
         travarTipoInspecaoSerraUsinagem(dados.tipo_inspecao);
+        if (typeof window.aplicarCotasSerraUsinagem === 'function') {
+            window.aplicarCotasSerraUsinagem();
+        }
         // Só agora mostrar o modal
         bootstrap.Modal.getOrCreateInstance(modalInspecao).show();
         return true;

@@ -30,7 +30,6 @@ document.addEventListener('DOMContentLoaded', function() {
     measurementRowsWrapper.innerHTML = `
         <div class="col-md-4">
             <label for="measurementRowsCount" class="form-label">Quantidade de pe&ccedil;as medidas</label>
-            <small class="d-block text-muted mb-2" id="measurementRowsAjuda">Uma linha por pe&ccedil;a nas tabelas de medi&ccedil;&atilde;o.</small>
         </div>
     `;
     measurementRowsInput.type = 'number';
@@ -73,12 +72,6 @@ document.addEventListener('DOMContentLoaded', function() {
         measurementRowsInput.max = String(maxRows);
         measurementRowsInput.value = String(linhas);
         measurementRowsInput.disabled = fixo;
-        const ajuda = document.getElementById('measurementRowsAjuda');
-        if (ajuda) {
-            ajuda.textContent = fixo
-                ? `Uma linha por peça (${maxRows} peça${maxRows > 1 ? 's' : ''}).`
-                : `Uma linha por peça; ajuste de 1 a ${maxRows}.`;
-        }
 
         if (shouldRender) {
             updateMeasurementSections();
@@ -132,7 +125,46 @@ document.addEventListener('DOMContentLoaded', function() {
         }
 
         setupConformityCheckboxes();
+        aplicarCotasNominais();
     }
+
+    // --- Cotas nominais da peça (js/geral/cotas-nominais.js) ---
+    // Cabeçalhos travados com "nome · nominal" e valores fora da faixa em vermelho.
+    function avaliarLinhaCotas(tipo, linha, sugerir) {
+        if (!window.CotasNominais) return;
+        const celulas = [];
+        for (let coluna = 1; coluna <= 8; coluna++) {
+            const input = document.querySelector(`input[name="${tipo}_valor${linha}_${coluna}"]`);
+            if (input) celulas.push({ input, cota: window.CotasNominais.cotaDaColuna(tipo, coluna) });
+        }
+        const sugestao = window.CotasNominais.sugestaoDaLinha(celulas);
+        window.CotasNominais.travarConforme(
+            document.querySelector(`input[name="${tipo}_conformity${linha}"][value="conforming"]`),
+            sugestao === 'nonConforming'
+        );
+        if (!sugerir || !sugestao) return;
+        // a marcação acompanha as medidas: todas na faixa = Conforme, alguma fora = Não conforme
+        const alvo = document.querySelector(`input[name="${tipo}_conformity${linha}"][value="${sugestao}"]`);
+        if (alvo && !alvo.disabled && !alvo.checked) {
+            alvo.checked = true;
+            alvo.dispatchEvent(new Event('change'));
+        }
+    }
+
+    function aplicarCotasNominais() {
+        if (!window.CotasNominais) return;
+        document.querySelectorAll('.measurement-section').forEach(section => {
+            const tipo = section.dataset.type;
+            window.CotasNominais.aplicarCabecalhos(section.querySelectorAll('.medida-input'), tipo);
+            section.querySelectorAll('tbody tr').forEach((_, indice) => avaliarLinhaCotas(tipo, indice + 1, false));
+        });
+    }
+    window.aplicarCotasSerraUsinagem = aplicarCotasNominais;
+
+    container.addEventListener('input', function(event) {
+        const partes = (event.target.name || '').match(/^(serra|usinagem|furacao)_valor(\d+)_(\d+)$/);
+        if (partes) avaliarLinhaCotas(partes[1], partes[2], true);
+    });
 
     function saveCurrentValues() {
         document.querySelectorAll('.medida-input').forEach(input => {
@@ -175,7 +207,9 @@ document.addEventListener('DOMContentLoaded', function() {
                 storedValues[sectionType].valores[row].conformity = {
                     conforming: rowCheckboxes[0].checked,
                     nonConforming: rowCheckboxes[1].checked,
-                    disabled: rowCheckboxes[0].disabled
+                    // o "Conforme" pode estar travado pela cota (reaplicada depois); o
+                    // "Não conforme" reflete o bloqueio real da linha
+                    disabled: rowCheckboxes[1].disabled
                 };
             }
         });
