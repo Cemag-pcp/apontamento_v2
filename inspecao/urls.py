@@ -2,6 +2,7 @@ from django.urls import path
 from . import views_general
 from .views import (
     corte,
+    cotas_nominais,
     estamparia,
     estanqueidade,
     garantia,
@@ -147,6 +148,9 @@ urlpatterns += [
     path('api/garantia/chamados-ploomes/', garantia.api_chamados_ploomes, name='api-chamados-ploomes-garantia'),
     path('api/garantia/chamados-ploomes/<int:deal_id>/', garantia.api_detalhes_chamado_ploomes, name='api-detalhe-chamado-ploomes-garantia'),
     path('estamparia/', estamparia.inspecao_estamparia, name='inspecao-estamparia'),
+    path('cotas-nominais/', cotas_nominais.cotas_nominais, name='cotas-nominais'),
+    path('api/cotas-nominais/inspecao/<int:inspecao_id>/', cotas_nominais.api_cotas_inspecao, name='api-cotas-nominais-inspecao'),
+    path('api/cotas-nominais/peca/<int:peca_id>/', cotas_nominais.api_cotas_peca, name='api-cotas-nominais-peca'),
     path('pintura/', pintura.inspecao_pintura, name='inspecao-pintura'),
     path('banhos-ezinger/', pintura.inspecao_banhos_ezinger, name='inspecao-banhos-ezinger'),
     path('registro-limpeza-pintura/', pintura.registro_limpeza_pintura, name='registro-limpeza-pintura'),

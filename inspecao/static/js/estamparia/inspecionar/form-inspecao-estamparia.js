@@ -35,6 +35,42 @@ function definirQtdPecasInspecao(qtd) {
     linhasMedicaoSolicitadas = limitesLinhasMedicao().padrao;
 }
 
+// --- Cotas nominais da peça (js/geral/cotas-nominais.js) ---
+// Cabeçalhos #medida1..4 travados com "nome · nominal" e valores fora da faixa em vermelho.
+function avaliarLinhaCotasEstamparia(linha, sugerir) {
+    if (!window.CotasNominais) return;
+    const celulas = [];
+    for (let coluna = 1; coluna <= 4; coluna++) {
+        const input = document.getElementById(`valor${linha}_${coluna}`);
+        if (input) celulas.push({ input, cota: window.CotasNominais.cotaDaColuna('estamparia', coluna) });
+    }
+    const sugestao = window.CotasNominais.sugestaoDaLinha(celulas);
+    const conforme = document.getElementById(`conforming${linha}`);
+    const naoConforme = document.getElementById(`nonConforming${linha}`);
+    window.CotasNominais.travarConforme(conforme, sugestao === 'nonConforming');
+    if (!sugerir || !sugestao) return;
+    // a marcação acompanha as medidas: todas na faixa = Conforme, alguma fora = Não conforme
+    const alvo = sugestao === 'conforming' ? conforme : naoConforme;
+    if (alvo && !alvo.disabled && !alvo.checked) {
+        alvo.checked = true;
+        alvo.dispatchEvent(new Event('change', { bubbles: true }));
+        updateConformityCounts();
+    }
+}
+
+function aplicarCotasEstamparia() {
+    if (!window.CotasNominais) return;
+    const cabecalhos = [1, 2, 3, 4].map(i => document.getElementById(`medida${i}`)).filter(Boolean);
+    window.CotasNominais.aplicarCabecalhos(cabecalhos, 'estamparia');
+    getLinhasMedicao().forEach((_, indice) => avaliarLinhaCotasEstamparia(indice + 1, false));
+}
+
+document.addEventListener('input', (event) => {
+    if (!event.target.closest || !event.target.closest('#sectionMedicaoTec')) return;
+    const partes = (event.target.id || '').match(/^valor(\d+)_(\d+)$/);
+    if (partes) avaliarLinhaCotasEstamparia(partes[1], true);
+});
+
 function getTabelaMedicaoBody() {
     return document.querySelector("#sectionMedicaoTec table tbody");
 }
@@ -288,6 +324,7 @@ function aplicarRascunhoParcialInspecao(rascunho) {
 
     aplicarCamposRascunho(rascunho.campos);
     aplicarChecksPendentes(rascunho.idsChecksMarcados);
+    aplicarCotasEstamparia(); // o rascunho não muda os cabeçalhos travados
 
     if (document.getElementById("pecaMortaSim")?.checked) {
         togglePecaMortaSection(true);
@@ -348,6 +385,7 @@ function controlarLinhasTabela() {
 
     document.getElementById("sectionMedicaoTec").style.display = "block";
     atualizarContadorLinhasMedicao(linhasExibidas);
+    aplicarCotasEstamparia(); // linhas novas recebem a faixa das cotas
 
     const btnRemoverLinha = document.getElementById("btnRemoverLinhaMedicao");
     if (btnRemoverLinha) {
@@ -1082,6 +1120,7 @@ function abrirModalInspecaoEstamparia(dados) {
     // Remover itens anteriores e resetar o modal
     removeAllNonConformityItems();
     resetModal();
+    if (window.CotasNominais) window.CotasNominais.limpar();
 
     const modalInspecao = document.getElementById('inspectionModal');
 
@@ -1106,6 +1145,9 @@ function abrirModalInspecaoEstamparia(dados) {
     controlarLinhasTabela();
     resetInspetorSelect();
     carregarRascunhoParcialInspecao(dados.id);
+    if (window.CotasNominais) {
+        window.CotasNominais.carregar(dados.id).then(aplicarCotasEstamparia);
+    }
 
     // Mostrar o modal
     bootstrap.Modal.getOrCreateInstance(modalInspecao).show();
