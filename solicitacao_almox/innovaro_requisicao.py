@@ -64,6 +64,20 @@ def requisitante(matricula):
     return _substitutos().get(matricula, matricula)
 
 
+def centro_custo_innovaro(nome):
+    """Nome do centro de custo como o Innovaro conhece.
+
+    No Innovaro todos começam com "CC " (exceto "VERIF CC PROTOTIPOS"); no
+    cadastro do cmgprod alguns estão sem o prefixo ("Corte/Estamparia",
+    "Depto. Pessoal"). Com um nome que o Innovaro não conhece a criaBaixada não
+    cria nada e responde "Não existe(m) requisição(ões) a ser(em) aprovada(s)".
+    """
+    nome = " ".join((nome or "").split())
+    if not nome or nome.upper().startswith(("CC ", "VERIF ")):
+        return nome
+    return f"CC {nome}"
+
+
 def emissao_da(solicitacao):
     """Sempre a mesma data para a mesma solicitação: é por ela que a marca é procurada."""
     return localtime(solicitacao.data_solicitacao).strftime("%Y-%m-%d")
@@ -139,7 +153,15 @@ def criar_requisicao_baixada(
         raise ResultadoIncerto(f"Sem resposta do Innovaro: {exc}") from exc
 
     if 400 <= resp.status_code < 500:
-        raise RequisicaoRecusada(_mensagem(resp))
+        mensagem = _mensagem(resp)
+        if "a ser(em) aprovada" in str(mensagem):
+            # Nada foi criado: algum dado não existe no Innovaro.
+            mensagem = (
+                f"{mensagem} O Innovaro não criou a requisição: confira se o centro de custo "
+                f"\"{centro_custo}\", a classe \"{classe}\", o item {recurso} e o requisitante "
+                f"{requisitante(matricula)} existem no Innovaro com esses nomes."
+            )
+        raise RequisicaoRecusada(mensagem)
     try:
         req = resp.json()["requisicoes"][0]
         if req["movimentacoes"]:
@@ -157,7 +179,7 @@ def lancar(solicitacao):
         quantidade=solicitacao.quantidade,
         recurso=solicitacao.item.codigo,
         matricula=solicitacao.funcionario.matricula,
-        centro_custo=solicitacao.cc.nome,
+        centro_custo=centro_custo_innovaro(solicitacao.cc.nome),
         emissao=emissao_da(solicitacao),
         obs=solicitacao.obs,
     )

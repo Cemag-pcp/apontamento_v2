@@ -299,3 +299,35 @@ class RequisicaoDoOperadorTests(TestCase):
         sol = SolicitacaoRequisicao.objects.get()
         self.assertEqual(sol.chave_innovaro, CHAVE_VERIFICAR)
         self.assertIsNone(sol.entregue_por)
+
+
+class CentroCustoInnovaroTests(TestCase):
+    def test_prefixo_cc(self):
+        f = innovaro_requisicao.centro_custo_innovaro
+        self.assertEqual(f("Corte/Estamparia"), "CC Corte/Estamparia")
+        self.assertEqual(f("Depto. Pessoal"), "CC Depto. Pessoal")
+        self.assertEqual(f("CC Adm Industrial"), "CC Adm Industrial")
+        self.assertEqual(f("VERIF CC PROTOTIPOS"), "VERIF CC PROTOTIPOS")
+        self.assertEqual(f("  cc   Solda "), "cc Solda")
+
+    @override_settings(**LIGADA)
+    def test_lancar_envia_nome_do_innovaro_e_explica_recusa(self):
+        sol = SolicitacaoRequisicao.objects.create(
+            funcionario=Funcionario.objects.create(nome="Op", matricula="4322"),
+            cc=Cc.objects.create(codigo="2213", nome="Corte/Estamparia"),
+            item=ItensSolicitacao.objects.create(codigo="507124", nome="Item"),
+            classe_requisicao=ClasseRequisicao.objects.create(nome="Req p Consumo"),
+            quantidade=4,
+        )
+        recusa = _resposta(400, {"message": "Não existe(m) requisição(ões) a ser(em) aprovada(s)."},
+                           "Não existe(m) requisição(ões) a ser(em) aprovada(s).")
+        with patch(API) as req:
+            req.get.return_value = NADA_ENCONTRADO
+            req.post.return_value = recusa
+            req.RequestException = requests.RequestException
+            req.ConnectTimeout = requests.ConnectTimeout
+            with self.assertRaises(innovaro_requisicao.RequisicaoRecusada) as erro:
+                innovaro_requisicao.lancar(sol)
+        corpo = req.post.call_args.kwargs["json"]["requisicoes"][0]
+        self.assertEqual(corpo["ccustres"], "CC Corte/Estamparia")
+        self.assertIn("centro de custo", str(erro.exception))
