@@ -104,9 +104,15 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // Botões de ação conforme a situação (erro: editar/confirmar; verificar: confirmar/retornar)
+    // Pendente ou com erro: pode ser lançada no Innovaro pela API daqui
+    const ENVIAVEIS = ['pendente', 'erro'];
+
     function htmlAcoes(r) {
         const dados = `data-id="${r.id}" data-chave="${esc(r.chave)}" data-rpa="${esc(r.rpa)}"`;
         const botoes = [];
+        if (ENVIAVEIS.includes(r.situacao)) {
+            botoes.push(`<button type="button" class="btn btn-primary btn-sm py-0 px-2 btn-enviar-req" data-id="${r.id}" data-situacao="${esc(r.situacao)}" title="Lançar no Innovaro agora"><i class="bi bi-send"></i> Enviar</button>`);
+        }
         if (r.situacao === 'erro') {
             botoes.push(`<button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2 btn-editar-req" ${dados}><i class="bi bi-pencil"></i> Editar</button>`);
         }
@@ -127,6 +133,9 @@ document.addEventListener('DOMContentLoaded', () => {
             const msg = r.ultima_mensagem || (r.situacao === 'erro' ? r.rpa : '');
             return `
                 <tr class="linha-sol" data-id="${r.id}" data-situacao="${esc(r.situacao)}">
+                    <td class="text-center celula-selecao">${ENVIAVEIS.includes(r.situacao)
+                        ? `<input class="form-check-input chk-enviar" type="checkbox" value="${r.id}" data-item="${esc(r.item)}" data-quantidade="${esc(r.quantidade ?? '')}" data-solicitante="${esc(r.solicitante)}" data-situacao="${esc(r.situacao)}" aria-label="Selecionar requisição ${r.id}">`
+                        : ''}</td>
                     <td>${r.id}</td>
                     <td class="text-nowrap">${esc(r.data_entrega)}</td>
                     <td>${esc(r.item)}</td>
@@ -162,11 +171,13 @@ document.addEventListener('DOMContentLoaded', () => {
             nova.classList.add('linha-atualizada');
             setTimeout(() => nova.classList.remove('linha-atualizada'), 2500);
         }
+        atualizarSelecao();
     }
 
     async function carregarTabela() {
-        tbody.innerHTML = '<tr><td colspan="12" class="text-center py-4"><span class="spinner-border spinner-border-sm"></span> Carregando...</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="14" class="text-center py-4"><span class="spinner-border spinner-border-sm"></span> Carregando...</td></tr>';
         btnAnterior.disabled = true; btnProxima.disabled = true;
+        atualizarSelecao();
         try {
             const d = await getJSON(`/almox/api/log-robo/solicitacoes/?${parametros({ pagina })}`);
             totalPaginas = d.paginas;
@@ -176,13 +187,14 @@ document.addEventListener('DOMContentLoaded', () => {
             btnProxima.disabled = d.pagina >= d.paginas;
 
             if (!d.dados.length) {
-                tbody.innerHTML = '<tr><td colspan="12" class="text-center text-muted py-4">Nenhuma requisição encontrada</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="14" class="text-center text-muted py-4">Nenhuma requisição encontrada</td></tr>';
                 return;
             }
             tbody.innerHTML = d.dados.map(htmlLinha).join('');
+            atualizarSelecao();
         } catch (err) {
             console.error('Erro ao carregar tabela:', err);
-            tbody.innerHTML = '<tr><td colspan="12" class="text-center text-danger py-4">Erro ao carregar os dados</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="14" class="text-center text-danger py-4">Erro ao carregar os dados</td></tr>';
         }
     }
 
@@ -335,7 +347,7 @@ document.addEventListener('DOMContentLoaded', () => {
     btnProxima.addEventListener('click', () => { if (pagina < totalPaginas) { pagina++; carregarTabela(); } });
 
     tbody.addEventListener('click', (ev) => {
-        if (ev.target.closest('.btn-retornar-fila, .btn-confirmar-ok, .btn-editar-req')) return; // tratado abaixo
+        if (ev.target.closest('.btn-retornar-fila, .btn-confirmar-ok, .btn-editar-req, .btn-enviar-req, .celula-selecao')) return; // tratado abaixo
         const tr = ev.target.closest('tr.linha-sol');
         if (tr) abrirTentativas(tr.dataset.id);
     });
@@ -543,6 +555,158 @@ document.addEventListener('DOMContentLoaded', () => {
             btnSalvarEdicao.disabled = false;
             btnSalvarEdicao.textContent = 'Salvar e devolver para a fila';
         }
+    });
+
+    // ---- Envio ao Innovaro pela API (pendentes e com erro) ----
+    const chkTodas = document.getElementById('chk-todas');
+    const btnEnviarSel = document.getElementById('btn-enviar-selecionadas');
+
+    function selecionadas() {
+        return Array.from(tbody.querySelectorAll('.chk-enviar:checked'));
+    }
+
+    function atualizarSelecao() {
+        const todas = tbody.querySelectorAll('.chk-enviar');
+        const marcadas = selecionadas().length;
+        document.getElementById('qtd-selecionadas').textContent = marcadas;
+        btnEnviarSel.classList.toggle('d-none', marcadas === 0);
+        chkTodas.disabled = todas.length === 0;
+        chkTodas.checked = todas.length > 0 && marcadas === todas.length;
+        chkTodas.indeterminate = marcadas > 0 && marcadas < todas.length;
+    }
+
+    chkTodas.addEventListener('change', () => {
+        tbody.querySelectorAll('.chk-enviar').forEach(c => { c.checked = chkTodas.checked; });
+        atualizarSelecao();
+    });
+    tbody.addEventListener('change', (ev) => {
+        if (ev.target.classList.contains('chk-enviar')) atualizarSelecao();
+    });
+
+    // Envia uma requisição. Retorna { tipo: ok|erro|verificar, texto, linha }.
+    async function enviarUma(id) {
+        let resp;
+        try {
+            resp = await fetch(`/almox/api/log-robo/solicitacao/${id}/enviar-innovaro/`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken() },
+                body: '{}',
+            });
+        } catch (e) {
+            return { tipo: 'verificar', texto: 'Sem resposta do servidor. Atualize a página e confira a situação antes de enviar de novo.' };
+        }
+        const dados = await resp.json().catch(() => ({}));
+        if (resp.ok) return { tipo: 'ok', texto: dados.chave ? `Chave no Innovaro: ${dados.chave}` : (dados.mensagem || 'Lançada.'), linha: dados.linha };
+        if (!dados.mensagem) {
+            return { tipo: 'verificar', texto: 'Sem resposta do servidor. Atualize a página e confira a situação antes de enviar de novo.' };
+        }
+        return { tipo: dados.situacao === 'verificar' ? 'verificar' : 'erro', texto: dados.mensagem, linha: dados.linha };
+    }
+
+    function avisar(texto, tipo) {
+        if (window.UI && UI.toast) UI.toast(texto, tipo === 'danger' ? 'erro' : (tipo === 'warning' ? 'aviso' : 'sucesso'));
+        else mostrarAviso(texto, tipo);
+    }
+
+    // Uma por vez (botão "Enviar" da linha)
+    document.addEventListener('click', async (ev) => {
+        const btn = ev.target.closest('.btn-enviar-req');
+        if (!btn) return;
+        ev.preventDefault();
+        const id = btn.dataset.id;
+        const comErro = btn.dataset.situacao === 'erro';
+        const ok = await UI.confirmar({
+            titulo: `Enviar a requisição #${id} ao Innovaro?`,
+            texto: comErro
+                ? 'Ela será lançada agora pela API. Como o robô deu erro nela, confira no ERP se ela não foi lançada antes, para não duplicar a saída.'
+                : 'Ela será lançada agora no Innovaro pela API.',
+            botao: 'Enviar',
+        });
+        if (!ok) return;
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm" aria-hidden="true"></span> Enviando...';
+        const r = await enviarUma(id);
+        avisar(r.texto, r.tipo === 'ok' ? 'success' : (r.tipo === 'verificar' ? 'warning' : 'danger'));
+        if (r.linha) atualizarLinha(r.linha);
+        else { btn.disabled = false; btn.innerHTML = '<i class="bi bi-send"></i> Enviar'; }
+    });
+
+    // Várias (selecionadas), uma por vez, com fila no modal
+    const modalLoteEl = document.getElementById('modalEnvioLote');
+    let loteRodando = false;
+
+    function situacaoLote(li, tipo, texto) {
+        const cores = { aguardando: 'secondary', enviando: 'info', ok: 'success', erro: 'danger', verificar: 'warning' };
+        const rotulos = { aguardando: 'Aguardando', ok: 'OK', erro: 'Erro', verificar: 'Verificar' };
+        const badge = li.querySelector('.lote-situacao');
+        badge.className = `lote-situacao badge text-bg-${cores[tipo]}`;
+        badge.innerHTML = tipo === 'enviando'
+            ? '<span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>Enviando…'
+            : rotulos[tipo];
+        li.querySelector('.lote-detalhe').textContent = texto || '';
+    }
+
+    function avisarSaida(ev) { ev.preventDefault(); ev.returnValue = ''; }
+
+    btnEnviarSel.addEventListener('click', () => {
+        const marcadas = selecionadas();
+        if (!marcadas.length) return;
+        document.getElementById('lote-fila').innerHTML = marcadas.map(c => `
+            <li class="list-group-item d-flex justify-content-between align-items-start gap-3" data-id="${c.value}">
+                <div class="me-auto">
+                    <div><strong>#${c.value}</strong> ${esc(c.dataset.item)} · qtd ${esc(c.dataset.quantidade)}
+                        ${c.dataset.situacao === 'erro' ? '<span class="badge bg-danger-subtle text-danger-emphasis ms-1">tinha erro</span>' : ''}</div>
+                    <div class="small text-muted">${esc(c.dataset.solicitante)}</div>
+                    <div class="small lote-detalhe"></div>
+                </div>
+                <span class="lote-situacao badge text-bg-secondary">Aguardando</span>
+            </li>`).join('');
+        document.getElementById('lote-antes').classList.remove('d-none');
+        document.getElementById('lote-aviso').classList.add('d-none');
+        document.getElementById('lote-resumo').classList.add('d-none');
+        const btnEnviar = document.getElementById('lote-enviar');
+        btnEnviar.classList.remove('d-none');
+        btnEnviar.textContent = `Enviar ${marcadas.length} requisição(ões)`;
+        ['lote-cancelar', 'lote-fechar-x'].forEach(id => document.getElementById(id).classList.remove('d-none'));
+        document.getElementById('lote-concluir').classList.add('d-none');
+        bootstrap.Modal.getOrCreateInstance(modalLoteEl).show();
+    });
+
+    document.getElementById('lote-enviar').addEventListener('click', async () => {
+        const itens = Array.from(document.querySelectorAll('#lote-fila li'));
+        if (!itens.length || loteRodando) return;
+        loteRodando = true;
+        window.addEventListener('beforeunload', avisarSaida);
+        ['lote-enviar', 'lote-cancelar', 'lote-fechar-x', 'lote-antes'].forEach(id => document.getElementById(id).classList.add('d-none'));
+        document.getElementById('lote-aviso').classList.remove('d-none');
+
+        const contagem = { ok: 0, erro: 0, verificar: 0 };
+        for (let i = 0; i < itens.length; i++) {
+            const li = itens[i];
+            document.getElementById('lote-progresso').textContent = `Enviando ${i + 1} de ${itens.length}...`;
+            situacaoLote(li, 'enviando');
+            li.scrollIntoView({ block: 'nearest' });
+            const r = await enviarUma(li.dataset.id);
+            contagem[r.tipo] += 1;
+            situacaoLote(li, r.tipo, r.texto);
+            if (r.linha) atualizarLinha(r.linha);
+        }
+
+        loteRodando = false;
+        window.removeEventListener('beforeunload', avisarSaida);
+        document.getElementById('lote-aviso').classList.add('d-none');
+        const resumo = document.getElementById('lote-resumo');
+        const tudoOk = contagem.erro === 0 && contagem.verificar === 0;
+        resumo.className = 'alert ' + (tudoOk ? 'alert-success' : 'alert-warning');
+        resumo.textContent = `Concluído: ${contagem.ok} lançada(s) no Innovaro` +
+            (contagem.erro ? `, ${contagem.erro} com erro (continuam na lista para corrigir e enviar de novo)` : '') +
+            (contagem.verificar ? `, ${contagem.verificar} para verificar no ERP` : '') + '.';
+        document.getElementById('lote-concluir').classList.remove('d-none');
+        carregarResumo();
+    });
+
+    modalLoteEl.addEventListener('hide.bs.modal', (ev) => {
+        if (loteRodando) ev.preventDefault(); // não deixa fechar no meio do envio
     });
 
     // Exporta a tabela (todas as páginas) com os filtros aplicados
