@@ -23,7 +23,8 @@ from cadastro_almox.models import (
 )
 from core_almox.models import RegistroAcaoSolicitacaoAlmox
 from core.utils import notificar_acao_almox
-from core_almox.views import _transferir_e_registrar
+from core_almox.views import _lancar_requisicao, _reservar_requisicao, _transferir_e_registrar
+from . import innovaro_requisicao
 
 from .forms import (
     SolicitacaoRequisicaoForm,
@@ -93,10 +94,28 @@ def _salvar_requisicao(request):
     if operador is None:
         return resposta_ok("Requisição enviada ao almoxarifado.", status=201, operador=False, id=solicitacao.id)
 
-    solicitacao.entregue_por = operador
-    solicitacao.data_entrega = datetime.now().strftime("%Y-%m-%dT%H:%M")
-    solicitacao.save()
-    return resposta_ok("Requisição enviada e já entregue (operador do almoxarifado).", status=201, operador=True, id=solicitacao.id)
+    data_entrega = datetime.now().strftime("%Y-%m-%dT%H:%M")
+    if not innovaro_requisicao.habilitada():
+        # sem a API, o robô lança a requisição entregue
+        solicitacao.entregue_por = operador
+        solicitacao.data_entrega = data_entrega
+        solicitacao.save()
+        return resposta_ok("Requisição enviada e já entregue (operador do almoxarifado).", status=201, operador=True, id=solicitacao.id)
+
+    situacao, mensagem = 'ok', ''
+    if _reservar_requisicao(solicitacao.id):
+        solicitacao.refresh_from_db()
+        situacao, mensagem = _lancar_requisicao(solicitacao, operador, data_entrega)
+    if situacao == 'ok':
+        return resposta_ok(
+            f"Requisição entregue e lançada no Innovaro (chave {solicitacao.chave_innovaro}).",
+            status=201, operador=True, id=solicitacao.id,
+        )
+    # a solicitação ficou registrada; o almoxarifado trata pela tela de solicitações
+    return resposta_ok(
+        "Requisição registrada, mas não foi lançada no Innovaro: " + (mensagem or "erro desconhecido."),
+        status=201, operador=True, id=solicitacao.id, aviso=True,
+    )
 
 
 def _salvar_transferencia(request):

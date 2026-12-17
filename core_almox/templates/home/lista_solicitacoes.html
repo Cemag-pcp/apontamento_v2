@@ -3,8 +3,10 @@
 {% block content %}
 
 <div class="d-flex justify-content-between align-items-center mb-3">
-    <h3 class="">Requisições</h3>
-    <!-- <a href="#">Entregar várias requisições</a> -->
+    <h3 class="mb-0">Requisições</h3>
+    <button type="button" id="btnLoteReq" class="btn btn-success btn-sm d-none" onclick="abrirLoteReq()">
+        Entregar selecionadas (<span id="contadorLoteReq">0</span>)
+    </button>
 </div>
 
 
@@ -21,6 +23,7 @@
 <table id="requisicoesTable" class="table table-bordered table-striped table-sm mb-3" style="width:100%">
     <thead>
         <tr>
+            <th><input type="checkbox" id="checkAllRequisicoes" title="Selecionar todas"></th>
             <th>ID</th>
             <th>Funcionário</th>
             <th>Item</th>
@@ -37,6 +40,36 @@
         <!-- Dados serão carregados dinamicamente aqui -->
     </tbody>
 </table>
+
+<!-- Fila de verificação manual: requisições sem resposta do Innovaro (API criaBaixada) -->
+<div id="filaVerificacaoReq" class="card border-warning mb-4 d-none">
+    <div class="card-header bg-warning-subtle d-flex align-items-center justify-content-between">
+        <strong><i class="fas fa-exclamation-triangle me-1"></i> Requisições para verificar no Innovaro (<span id="contadorVerificacaoReq">0</span>)</strong>
+    </div>
+    <div class="card-body">
+        <p class="small mb-3">
+            O Innovaro não respondeu a tempo nestas requisições, mas elas <strong>podem já ter sido lançadas</strong>.
+            Confira no Innovaro: se a requisição já existe, clique em <strong>Já está no Innovaro</strong>;
+            se não existe, clique em <strong>Lançar de novo</strong> (antes de enviar, o sistema procura no Innovaro e não lança duas vezes).
+        </p>
+        <div class="table-responsive">
+            <table class="table table-sm table-bordered mb-0">
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>Funcionário</th>
+                        <th>Item</th>
+                        <th>Quantidade</th>
+                        <th>CC</th>
+                        <th>Ocorrência</th>
+                        <th>Ações</th>
+                    </tr>
+                </thead>
+                <tbody id="filaVerificacaoReqBody"></tbody>
+            </table>
+        </div>
+    </div>
+</div>
 
 <!-- Fila de verificação manual: transferências sem resposta do Innovaro (read timeout) -->
 <div id="filaVerificacao" class="card border-warning mb-4 d-none">
@@ -81,6 +114,7 @@
                     {% csrf_token %}
                     <input type="hidden" name="solicitacao_id" id="verificacaoSolicitacaoId">
                     <input type="hidden" id="verificacaoAcao">
+                    <input type="hidden" name="tipo_solicitacao" id="verificacaoTipo" value="transferencia">
                     <div id="verificacaoAviso" class="alert mb-3"></div>
                     <div class="mb-3">
                         <label for="verificacaoOperador" class="form-label">Operador</label>
@@ -91,7 +125,7 @@
                         <input type="datetime-local" class="form-control" name="data_entrega" id="verificacaoDataEntrega" required>
                     </div>
                     <div class="mb-3" id="verificacaoChaveGrupo">
-                        <label for="verificacaoChave" class="form-label">Chave da transferência no Innovaro <small class="text-muted">(opcional)</small></label>
+                        <label for="verificacaoChave" class="form-label"><span id="verificacaoChaveRotulo">Chave da transferência no Innovaro</span> <small class="text-muted">(opcional)</small></label>
                         <input type="text" class="form-control" name="chave_innovaro" id="verificacaoChave" placeholder="Ex.: 102498868">
                     </div>
                     <div class="text-end">
@@ -164,6 +198,45 @@
             </div>
             </form>
         </div>
+        </div>
+    </div>
+</div>
+
+<!-- Modal: entrega de várias requisições, uma por vez -->
+<div class="modal fade" id="loteReqModal" tabindex="-1" aria-labelledby="loteReqModalLabel" aria-hidden="true"
+     data-bs-backdrop="static" data-bs-keyboard="false">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="loteReqModalLabel">Entregar requisições selecionadas</h5>
+                <button type="button" class="btn-close" id="loteReqFecharX" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <form id="formLoteReq" novalidate>
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-6">
+                            <label for="loteReqOperador" class="form-label">Operador</label>
+                            <select class="form-select" id="loteReqOperador" name="matricula" required></select>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="loteReqData" class="form-label">Data de Entrega</label>
+                            <input type="datetime-local" class="form-control" id="loteReqData" name="data_entrega" required>
+                        </div>
+                    </div>
+                </form>
+                <div id="loteReqAviso" class="alert alert-warning d-none">
+                    <strong><i class="fas fa-exclamation-triangle me-1"></i> Não feche esta janela nem a página.</strong>
+                    As requisições estão sendo enviadas ao Innovaro uma por vez.
+                    <div class="mt-2 small" id="loteReqProgresso"></div>
+                </div>
+                <div id="loteReqResumo" class="alert d-none"></div>
+                <ul class="list-group" id="loteReqFila"></ul>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="loteReqCancelar" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="btn btn-sm btn-success" id="loteReqEnviar">Enviar</button>
+                <button type="button" class="btn btn-sm btn-primary d-none" id="loteReqConcluir" data-bs-dismiss="modal">Fechar</button>
+            </div>
         </div>
     </div>
 </div>
@@ -444,9 +517,13 @@
                 tableReq.ajax.reload();
 
                 if (modoLote && response.erros && response.erros.length > 0) {
-                    let msg = `Lote processado: ${response.sucesso.length} entregue(s).\n\nErros:\n`;
-                    response.erros.forEach(e => { msg += `- ID ${e.id}: ${e.erro}\n`; });
-                    alert(msg);
+                    let msg = `Lote processado: ${response.sucesso.length} entregue(s). Erros: `;
+                    msg += response.erros.map(e => `#${e.id}: ${e.erro}`).join(' | ');
+                    UI.toast(msg, 'aviso');
+                } else if (response.chave) {
+                    UI.toast(`Entrega registrada. Lançada no Innovaro com a chave ${response.chave}.`);
+                } else {
+                    UI.toast('Entrega registrada.');
                 }
 
                 // Desmarcar checkboxes
@@ -460,9 +537,13 @@
                     var resp = JSON.parse(xhr.responseText);
                     if (resp.mensagem) mensagem = resp.mensagem;
                 } catch(e) {}
-                alert(mensagem);
-                // sem resposta do Innovaro a transferencia vai pra fila de verificacao
+                // fecha o modal: a solicitação pode ter ido para a fila de verificação
+                var modalEntrega = bootstrap.Modal.getInstance(document.getElementById('entregaModal'));
+                if (modalEntrega) modalEntrega.hide();
+                UI.toast(mensagem, xhr.status === 502 ? 'aviso' : 'erro');
+                // sem resposta do Innovaro a solicitacao vai pra fila de verificacao
                 tableTra.ajax.reload();
+                tableReq.ajax.reload();
             },
             complete: function() {
                 buttonEntregaModal.textContent = 'Confirmar Entrega';
@@ -487,10 +568,12 @@
         return div.innerHTML;
     }
 
-    function renderizarFilaVerificacao(itens) {
-        const card = document.getElementById('filaVerificacao');
-        const body = document.getElementById('filaVerificacaoBody');
-        document.getElementById('contadorVerificacao').textContent = itens.length;
+    function renderizarFilaVerificacao(itens, tipo) {
+        const sufixo = tipo === 'requisicao' ? 'Req' : '';
+        const reenviar = tipo === 'requisicao' ? 'Lançar de novo' : 'Transferir de novo';
+        const card = document.getElementById('filaVerificacao' + sufixo);
+        const body = document.getElementById('filaVerificacao' + sufixo + 'Body');
+        document.getElementById('contadorVerificacao' + sufixo).textContent = itens.length;
         card.classList.toggle('d-none', itens.length === 0);
         body.innerHTML = itens.map((t) => `
             <tr>
@@ -498,33 +581,43 @@
                 <td>${escaparHtml(t.funcionario)}</td>
                 <td>${escaparHtml(t.item)}</td>
                 <td>${escaparHtml(t.quantidade)}</td>
-                <td>${escaparHtml(t.deposito_destino)}</td>
+                <td>${escaparHtml(t.detalhe)}</td>
                 <td class="small">${escaparHtml(t.ocorrencia)}</td>
                 <td class="text-nowrap">
-                    <button type="button" class="badge rounded-pill btn btn-sm btn-success" onclick="abrirVerificacao(${t.id}, 'confirmar')">Já está no Innovaro</button>
-                    <button type="button" class="badge rounded-pill btn btn-sm btn-outline-danger" onclick="abrirVerificacao(${t.id}, 'reenviar')">Transferir de novo</button>
+                    <button type="button" class="badge rounded-pill btn btn-sm btn-success" onclick="abrirVerificacao(${t.id}, 'confirmar', '${tipo}')">Já está no Innovaro</button>
+                    <button type="button" class="badge rounded-pill btn btn-sm btn-outline-danger" onclick="abrirVerificacao(${t.id}, 'reenviar', '${tipo}')">${reenviar}</button>
                 </td>
             </tr>`).join('');
     }
 
-    function abrirVerificacao(id, acao) {
+    function abrirVerificacao(id, acao, tipo) {
+        tipo = tipo === 'requisicao' ? 'requisicao' : 'transferencia';
+        const requisicao = tipo === 'requisicao';
         const confirmar = acao === 'confirmar';
         document.getElementById('verificacaoSolicitacaoId').value = id;
         document.getElementById('verificacaoAcao').value = acao;
+        document.getElementById('verificacaoTipo').value = tipo;
+        const nome = requisicao ? 'Requisição' : 'Transferência';
+        const textoReenviar = requisicao ? 'Lançar de novo' : 'Transferir de novo';
         document.getElementById('verificacaoModalLabel').textContent =
-            confirmar ? `Transferência #${id} já está no Innovaro` : `Transferir de novo a #${id}`;
+            confirmar ? `${nome} #${id} já está no Innovaro` : `${textoReenviar} a #${id}`;
 
         const aviso = document.getElementById('verificacaoAviso');
-        aviso.className = 'alert mb-3 ' + (confirmar ? 'alert-success' : 'alert-danger');
-        aviso.innerHTML = confirmar
-            ? 'A solicitação será marcada como <strong>entregue</strong> sem enviar nada ao Innovaro.'
-            : 'Só continue se você <strong>conferiu no Innovaro</strong> que esta transferência <strong>não</strong> foi registrada. Senão ela ficará duplicada.';
+        aviso.className = 'alert mb-3 ' + (confirmar ? 'alert-success' : (requisicao ? 'alert-warning' : 'alert-danger'));
+        if (confirmar) {
+            aviso.innerHTML = 'A solicitação será marcada como <strong>entregue</strong> sem enviar nada ao Innovaro.';
+        } else if (requisicao) {
+            aviso.innerHTML = 'Antes de enviar, o sistema procura esta requisição no Innovaro. Se ela já foi lançada, só registra a entrega com a chave encontrada.';
+        } else {
+            aviso.innerHTML = 'Só continue se você <strong>conferiu no Innovaro</strong> que esta transferência <strong>não</strong> foi registrada. Senão ela ficará duplicada.';
+        }
 
         document.getElementById('verificacaoChaveGrupo').classList.toggle('d-none', !confirmar);
+        document.getElementById('verificacaoChaveRotulo').textContent = `Chave da ${requisicao ? 'requisição' : 'transferência'} no Innovaro`;
         document.getElementById('verificacaoChave').value = '';
 
         const submit = document.getElementById('verificacaoSubmit');
-        submit.textContent = confirmar ? 'Confirmar entrega' : 'Transferir de novo';
+        submit.textContent = confirmar ? 'Confirmar entrega' : textoReenviar;
         submit.className = 'btn btn-sm ' + (confirmar ? 'btn-success' : 'btn-danger');
 
         const select = document.getElementById('verificacaoOperador');
@@ -558,8 +651,9 @@
                 submit.textContent = 'Carregando...';
                 submit.disabled = true;
             },
-            success: function() {
+            success: function(response) {
                 bootstrap.Modal.getInstance(document.getElementById('verificacaoModal')).hide();
+                UI.toast(response.chave ? `Entrega registrada. Chave no Innovaro: ${response.chave}.` : 'Entrega registrada.');
             },
             error: function(xhr) {
                 let mensagem = 'Erro ao processar a verificação.';
@@ -568,16 +662,164 @@
                     if (resp.mensagem) mensagem = resp.mensagem;
                 } catch (e) {}
                 bootstrap.Modal.getInstance(document.getElementById('verificacaoModal')).hide();
-                alert(mensagem);
+                UI.toast(mensagem, 'erro');
             },
             complete: function() {
                 submit.textContent = textoOriginal;
                 submit.disabled = false;
                 tableTra.ajax.reload();
+                tableReq.ajax.reload();
             }
         });
     });
     // --- Fim fila de verificação ---
+
+    // --- Lote de requisições: envia uma por vez e mostra a fila ---
+    let loteReqRodando = false;
+
+    function requisicoesSelecionadas() {
+        return Array.from(document.querySelectorAll('.checkRequisicao:checked'));
+    }
+
+    function atualizarContadorLoteReq() {
+        const total = document.querySelectorAll('.checkRequisicao').length;
+        const selecionados = requisicoesSelecionadas().length;
+        document.getElementById('contadorLoteReq').textContent = selecionados;
+        document.getElementById('btnLoteReq').classList.toggle('d-none', selecionados === 0);
+        const todos = document.getElementById('checkAllRequisicoes');
+        todos.indeterminate = selecionados > 0 && selecionados < total;
+        todos.checked = selecionados === total && total > 0;
+    }
+
+    $(document).on('change', '.checkRequisicao', atualizarContadorLoteReq);
+    document.getElementById('checkAllRequisicoes').addEventListener('change', function() {
+        document.querySelectorAll('.checkRequisicao').forEach(cb => cb.checked = this.checked);
+        atualizarContadorLoteReq();
+    });
+
+    function situacaoLoteReq(li, tipo, texto) {
+        const cores = { aguardando: 'secondary', enviando: 'info', ok: 'success', erro: 'danger', verificar: 'warning' };
+        const rotulos = { aguardando: 'Aguardando', enviando: 'Enviando…', ok: 'OK', erro: 'Erro', verificar: 'Verificar' };
+        li.querySelector('.lote-situacao').className = `lote-situacao badge text-bg-${cores[tipo]}`;
+        li.querySelector('.lote-situacao').innerHTML = tipo === 'enviando'
+            ? '<span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>Enviando…'
+            : rotulos[tipo];
+        li.querySelector('.lote-detalhe').textContent = texto || '';
+    }
+
+    function abrirLoteReq() {
+        const selecionadas = requisicoesSelecionadas();
+        if (selecionadas.length === 0) return;
+
+        const select = document.getElementById('loteReqOperador');
+        select.innerHTML = '<option value="">Selecione...</option>';
+        (operadores || []).forEach((op) => {
+            const option = document.createElement('option');
+            option.value = op.matricula;
+            option.textContent = `${op.matricula} - ${op.nome}`;
+            select.appendChild(option);
+        });
+        const agora = new Date();
+        agora.setMinutes(agora.getMinutes() - agora.getTimezoneOffset());
+        document.getElementById('loteReqData').value = agora.toISOString().slice(0, 16);
+        UI.limparErros(document.getElementById('formLoteReq'));
+
+        document.getElementById('loteReqFila').innerHTML = selecionadas.map((cb) => `
+            <li class="list-group-item d-flex justify-content-between align-items-start gap-3" data-id="${cb.value}">
+                <div class="me-auto">
+                    <div><strong>#${cb.value}</strong> ${escaparHtml(cb.dataset.item)} · qtd ${escaparHtml(cb.dataset.quantidade)}</div>
+                    <div class="small text-muted">${escaparHtml(cb.dataset.funcionario)}</div>
+                    <div class="small lote-detalhe"></div>
+                </div>
+                <span class="lote-situacao badge text-bg-secondary">Aguardando</span>
+            </li>`).join('');
+
+        document.getElementById('formLoteReq').classList.remove('d-none');
+        document.getElementById('loteReqAviso').classList.add('d-none');
+        document.getElementById('loteReqResumo').classList.add('d-none');
+        document.getElementById('loteReqEnviar').classList.remove('d-none');
+        document.getElementById('loteReqEnviar').textContent = `Enviar ${selecionadas.length} requisições`;
+        document.getElementById('loteReqCancelar').classList.remove('d-none');
+        document.getElementById('loteReqConcluir').classList.add('d-none');
+        document.getElementById('loteReqFecharX').classList.remove('d-none');
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('loteReqModal')).show();
+    }
+
+    function avisarSaidaLoteReq(event) {
+        event.preventDefault();
+        event.returnValue = '';
+    }
+
+    async function enviarUmaRequisicao(id, matricula, dataEntrega) {
+        const corpo = new FormData();
+        corpo.append('csrfmiddlewaretoken', '{{ csrf_token }}');
+        corpo.append('entregar', '1');
+        corpo.append('solicitacao_id', id);
+        corpo.append('tipo_solicitacao', 'requisicao');
+        corpo.append('matricula', matricula);
+        corpo.append('data_entrega', dataEntrega);
+        let resposta;
+        try {
+            resposta = await fetch(`{% url "lista_solicitacoes" %}`, { method: 'POST', body: corpo });
+        } catch (e) {
+            return { tipo: 'verificar', texto: 'Sem resposta do servidor. Se não aparecer como entregue, ela vai para a fila de verificação.' };
+        }
+        let dados = {};
+        try { dados = await resposta.json(); } catch (e) {}
+        if (resposta.ok) {
+            return { tipo: 'ok', texto: dados.chave ? `Chave no Innovaro: ${dados.chave}` : 'Entrega registrada.' };
+        }
+        if (!dados.mensagem) {
+            // resposta que não veio da aplicação (ex.: servidor derrubou a requisição)
+            return { tipo: 'verificar', texto: 'Sem resposta do servidor. Se não aparecer como entregue, ela vai para a fila de verificação.' };
+        }
+        return { tipo: dados.verificar ? 'verificar' : 'erro', texto: dados.mensagem };
+    }
+
+    document.getElementById('loteReqEnviar').addEventListener('click', async function() {
+        const form = document.getElementById('formLoteReq');
+        UI.limparErros(form);
+        const erros = UI.validarObrigatorios(form);
+        if (Object.keys(erros).length) return;
+
+        const matricula = document.getElementById('loteReqOperador').value;
+        const dataEntrega = document.getElementById('loteReqData').value;
+        const itens = Array.from(document.querySelectorAll('#loteReqFila li'));
+
+        loteReqRodando = true;
+        window.addEventListener('beforeunload', avisarSaidaLoteReq);
+        form.classList.add('d-none');
+        ['loteReqEnviar', 'loteReqCancelar', 'loteReqFecharX'].forEach(id => document.getElementById(id).classList.add('d-none'));
+        document.getElementById('loteReqAviso').classList.remove('d-none');
+
+        const contagem = { ok: 0, erro: 0, verificar: 0 };
+        for (let i = 0; i < itens.length; i++) {
+            const li = itens[i];
+            document.getElementById('loteReqProgresso').textContent = `Enviando ${i + 1} de ${itens.length}...`;
+            situacaoLoteReq(li, 'enviando');
+            li.scrollIntoView({ block: 'nearest' });
+            const resultado = await enviarUmaRequisicao(li.dataset.id, matricula, dataEntrega);
+            contagem[resultado.tipo] += 1;
+            situacaoLoteReq(li, resultado.tipo, resultado.texto);
+        }
+
+        loteReqRodando = false;
+        window.removeEventListener('beforeunload', avisarSaidaLoteReq);
+        document.getElementById('loteReqAviso').classList.add('d-none');
+        const resumo = document.getElementById('loteReqResumo');
+        const tudoOk = contagem.erro === 0 && contagem.verificar === 0;
+        resumo.className = 'alert ' + (tudoOk ? 'alert-success' : 'alert-warning');
+        resumo.textContent = `Concluído: ${contagem.ok} entregue(s)` +
+            (contagem.erro ? `, ${contagem.erro} com erro (continuam na lista para tentar de novo)` : '') +
+            (contagem.verificar ? `, ${contagem.verificar} para verificar no Innovaro (foram para a fila de verificação)` : '') + '.';
+        document.getElementById('loteReqConcluir').classList.remove('d-none');
+        tableReq.ajax.reload(null, false);
+    });
+
+    document.getElementById('loteReqModal').addEventListener('hide.bs.modal', function(event) {
+        if (loteReqRodando) event.preventDefault();  // não deixa fechar no meio do envio
+    });
+    // --- Fim lote de requisições ---
 
     // --- Lote de transferências ---
     let modoLote = false;
@@ -1076,7 +1318,7 @@
             pageLength: 10,  // Define que a página inicial mostrará 10 registros
             serverSide: true,
             processing: true,
-            order: [[0, 'asc']],
+            order: [[1, 'asc']],
             ajax: {
                 url: url,
                 type: 'POST',
@@ -1088,10 +1330,21 @@
                 dataSrc: function (json) {
                     data_saldo = json.data_ultimo_saldo;
                     operadores = json.operadores;
+                    renderizarFilaVerificacao(json.verificacao_manual || [], 'requisicao');
                     return json.requisicoes;  // Retorna apenas a parte de "requisicoes" do JSON
                 }
             },
             columns:[
+                {
+                    data: null,
+                    orderable: false,
+                    render: function(data, type, row) {
+                        return `<input type="checkbox" class="checkRequisicao" value="${row.id}"
+                                    data-item="${escaparHtml(row.item).replace(/"/g,'&quot;')}"
+                                    data-funcionario="${escaparHtml(row.funcionario).replace(/"/g,'&quot;')}"
+                                    data-quantidade="${row.quantidade}">`;
+                    }
+                },
                 { data: 'id' },
                 { data: 'funcionario'},
                 { data: 'item'},
@@ -1124,6 +1377,9 @@
                 {
                     data: 'acoes',
                     render: function(data,type,row){
+                        let btnErro = row.rpa
+                            ? `<button type="button" class="badge rounded-pill btn btn-sm btn-secondary" onclick="verErroInnovaro(this)" data-erro="${escaparHtml(row.rpa).replace(/"/g,'&quot;')}">Ver erro</button>`
+                            : '';
                         return `<input type="hidden" name="solicitacao_id" value="${row.id}" class="solicitacao_id">
                                 <input type="hidden" name="tipo_solicitacao" value="requisicao" class="tipo_solicitacao">
                                 <button type="button" class="badge rounded-pill btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#entregaModal"
@@ -1132,7 +1388,8 @@
                                 <button class="badge rounded-pill btn btn-sm btn-warning" id="buttonEditRequisicao${row.id}"type="button" data-tipo-solicitacao="requisicao" data-solicitacao-id="${row.id}" onclick="prepararEditar(this)">
                                     <span class="spinner-border spinner-border-sm spinnerRequisicao" role="status" aria-hidden="true" style="display: none;"></span>
                                     <span class="editRequisicaoText">Editar</span>
-                                </button>`;
+                                </button>
+                                ${btnErro}`;
                     }
                 }
                 ],
@@ -1164,7 +1421,7 @@
                     // Aqui é onde você manipula os dados retornados para o DataTable
                     data_saldo = json.data_ultimo_saldo;
                     operadores = json.operadores;
-                    renderizarFilaVerificacao(json.verificacao_manual || []);
+                    renderizarFilaVerificacao(json.verificacao_manual || [], 'transferencia');
                     return json.transferencias;  // Retorna apenas a parte de "requisicoes" do JSON
                 }
             },
@@ -1231,6 +1488,7 @@
         
         );
         tableReq.on('draw', function() {
+            atualizarContadorLoteReq();
         // Aqui você pode carregar ou executar algo após o carregamento do DataTable
             $('#data_saldo').text("Última verificação de saldo: "+data_saldo);
         });

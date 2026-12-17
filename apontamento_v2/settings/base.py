@@ -217,4 +217,18 @@ PLOOMES_USER_KEY = env('PLOOMES_USER_KEY', default='')
 ERP_USER = env('ERP_USER', default='')
 ERP_PASSWORD = env('ERP_PASSWORD', default='')
 
+# API de requisição do Innovaro (criaBaixada): a entrega da requisição lança
+# direto no ERP. Vazio = desligada (a entrega só marca e o robô lança).
+# Fora da produção só valem as variáveis *_TESTE (base hcemag); a produção usa
+# as *_PRODUCAO (base cemag). Assim nenhum teste local baixa estoque de verdade.
+if os.getenv('DJANGO_ENV', 'dev') == 'prod':
+    INNOVARO_REQUISICAO_URL = env('INNOVARO_INTEGRA_URL_PRODUCAO', default='')
+    INNOVARO_REQUISICAO_TOKEN = env('INNOVARO_INTEGRA_TOKEN_PRODUCAO', default='')
+else:
+    INNOVARO_REQUISICAO_URL = env('INNOVARO_INTEGRA_URL_TESTE', default='')
+    INNOVARO_REQUISICAO_TOKEN = env('INNOVARO_INTEGRA_TOKEN_TESTE', default='')
+# Matrículas que o Innovaro conhece por outro identificador, no formato
+# "matricula:identificador,matricula:identificador" (o robô fazia a troca).
+INNOVARO_REQUISITANTE_SUBSTITUTOS = env('INNOVARO_REQUISITANTE_SUBSTITUTOS', default='')
+
 # CHANNEL_LAYERS removido junto com o Channels/Daphne (ver core/routing.py).

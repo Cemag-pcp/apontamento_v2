@@ -9,6 +9,7 @@ from django.core.paginator import Paginator
 
 
 from solicitacao_almox.models import SolicitacaoRequisicao, SolicitacaoTransferencia
+from solicitacao_almox import innovaro_requisicao
 from solicitacao_almox.forms import SolicitacaoRequisicaoForm, SolicitacaoTransferenciaForm
 from cadastro_almox.forms import FuncionarioAlmoxForm, RegraSlaAlmoxForm
 from cadastro_almox.models import (
@@ -25,7 +26,7 @@ from core_almox.models import RegistroAcaoSolicitacaoAlmox
 from core.utils import notificar_acao_almox
 from core.respostas import requisicao_fetch, resposta_erro, resposta_ok
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from urllib.parse import urlencode
 from automacoes.conexao_plan import busca_saldo_recurso_central
 from time import time
@@ -105,12 +106,13 @@ MSG_VERIFICAR = (
 )
 
 
-def _marcar_verificacao_manual(solicitacao, detalhe, entregue_por=None, data_entrega=None):
+def _marcar_verificacao_manual(solicitacao, detalhe, entregue_por=None, data_entrega=None,
+                               prefixo="[VERIFICAR NO INNOVARO]"):
     quando = localtime(now()).strftime('%d/%m/%Y %H:%M')
     quem = f" | operador {entregue_por.matricula} - {entregue_por.nome}" if entregue_por else ""
     data = f" | entrega {data_entrega}" if data_entrega else ""
     solicitacao.chave_innovaro = CHAVE_VERIFICAR
-    solicitacao.rpa = f"[VERIFICAR NO INNOVARO] {quando}{quem}{data} | {detalhe}"
+    solicitacao.rpa = f"{prefixo} {quando}{quem}{data} | {detalhe}"
     solicitacao.save(update_fields=["rpa", "chave_innovaro"])
 
 
@@ -135,6 +137,96 @@ def _transferir_e_registrar(solicitacao, entregue_por, data_entrega):
     solicitacao.save()
     notificar_acao_almox("entregar", "transferencia", solicitacao.id)
     return 'ok', ''
+
+
+# --- Requisição lançada direto no Innovaro (API criaBaixada) ---
+# Só vale com a API configurada (innovaro_requisicao.habilitada()); sem ela a
+# entrega só marca a requisição e o robô (automacao_adm/requisicao) lança.
+# O robô pega toda requisição com data_entrega preenchida e rpa diferente de
+# 'OK' ou 'VERIFICAR...': por isso o sucesso grava rpa='OK', a fila de
+# verificação usa o prefixo 'VERIFICAR' e só se grava data_entrega no fim.
+MSG_VERIFICAR_REQUISICAO = (
+    'O Innovaro não respondeu a tempo, mas a requisição pode ter sido lançada. '
+    'Ela foi para a fila de verificação manual: confira no Innovaro antes de lançar de novo.'
+)
+PREFIXO_VERIFICAR_REQUISICAO = 'VERIFICAR NO INNOVARO:'
+PREFIXO_ENVIANDO = 'ENVIANDO AO INNOVARO desde '
+# O envio leva no máximo ~30 s; reserva mais velha que isso é um envio que
+# morreu no meio (worker derrubado, deploy): vai para a fila de verificação.
+LIMITE_ENVIO_REQUISICAO = timedelta(minutes=2)
+
+
+def _reservar_requisicao(solicitacao_id, da_fila=False):
+    """Claim atômico: só uma pessoa envia cada requisição. Parte da chave nula
+    (entrega normal) ou de VERIFICAR (fila de verificação)."""
+    filtro = Q(chave_innovaro=CHAVE_VERIFICAR) if da_fila else Q(chave_innovaro__isnull=True)
+    with transaction.atomic():
+        return SolicitacaoRequisicao.objects.filter(
+            filtro, id=solicitacao_id, entregue_por__isnull=True
+        ).update(chave_innovaro='PROCESSANDO', rpa=PREFIXO_ENVIANDO + now().isoformat())
+
+
+def _motivo_requisicao_nao_reservada(solicitacao):
+    solicitacao.refresh_from_db()
+    chave_atual = solicitacao.chave_innovaro or ''
+    if solicitacao.entregue_por_id:
+        return f'A requisição #{solicitacao.id} já foi entregue.'
+    if chave_atual == 'PROCESSANDO':
+        return 'Requisição em processamento por outro usuário. Aguarde.'
+    if chave_atual == CHAVE_VERIFICAR:
+        return MSG_VERIFICAR_REQUISICAO
+    return f'A requisição #{solicitacao.id} já foi lançada no Innovaro (chave: {chave_atual}).'
+
+
+def _lancar_requisicao(solicitacao, entregue_por, data_entrega):
+    """Lança uma requisição já reservada (PROCESSANDO) e registra o resultado.
+    Retorna (situacao, mensagem): 'ok' | 'erro' (liberada para tentar de novo)
+    | 'verificar' (fila manual)."""
+    try:
+        chave = innovaro_requisicao.lancar(solicitacao)
+    except innovaro_requisicao.RequisicaoRecusada as exc:
+        solicitacao.rpa = f"ERRO: {exc}"
+        solicitacao.chave_innovaro = None  # libera o claim
+        solicitacao.save(update_fields=["rpa", "chave_innovaro"])
+        return 'erro', f'O Innovaro não lançou a requisição: {exc}'
+    except Exception as exc:  # ResultadoIncerto ou falha inesperada: pode ter gravado
+        print(f"[Innovaro requisicao #{solicitacao.id}] incerto: {exc!r}")
+        _marcar_verificacao_manual(
+            solicitacao, str(exc), entregue_por, data_entrega, prefixo=PREFIXO_VERIFICAR_REQUISICAO
+        )
+        return 'verificar', MSG_VERIFICAR_REQUISICAO
+
+    solicitacao.entregue_por = entregue_por
+    solicitacao.data_entrega = data_entrega
+    solicitacao.chave_innovaro = str(chave)
+    solicitacao.rpa = 'OK'  # impede o robô de lançar de novo
+    solicitacao.save()
+    notificar_acao_almox("entregar", "requisicao", solicitacao.id)
+    return 'ok', ''
+
+
+def _requisicoes_com_envio_travado():
+    """Manda para a fila de verificação as reservas que passaram do limite."""
+    limite = now() - LIMITE_ENVIO_REQUISICAO
+    travadas = SolicitacaoRequisicao.objects.filter(
+        chave_innovaro='PROCESSANDO', entregue_por__isnull=True, rpa__startswith=PREFIXO_ENVIANDO,
+    ).only("id", "rpa")
+    for sol in travadas:
+        try:
+            desde = datetime.fromisoformat(sol.rpa[len(PREFIXO_ENVIANDO):])
+        except ValueError:
+            continue
+        if desde >= limite:
+            continue
+        quando = localtime(desde).strftime('%d/%m/%Y %H:%M')
+        # condicional: se o envio terminar agora, o resultado dele vale
+        SolicitacaoRequisicao.objects.filter(
+            id=sol.id, chave_innovaro='PROCESSANDO', rpa=sol.rpa
+        ).update(
+            chave_innovaro=CHAVE_VERIFICAR,
+            rpa=(f"{PREFIXO_VERIFICAR_REQUISICAO} {quando} | O envio ao Innovaro começou e não "
+                 "terminou (sem resposta ou o servidor caiu no meio)."),
+        )
 
 
 def _chamar_innovaro_transferir(solicitacao):
@@ -329,6 +421,41 @@ def lista_solicitacoes(request):
                 'erros': erros,
             })
 
+        elif ("verificacao_confirmar" in request.POST or "verificacao_reenviar" in request.POST) \
+                and request.POST.get("tipo_solicitacao") == "requisicao":
+            # Fila de verificacao manual das requisicoes (API criaBaixada).
+            solicitacao = get_object_or_404(
+                SolicitacaoRequisicao.objects.select_related("item", "funcionario", "cc", "classe_requisicao"),
+                id=request.POST.get("solicitacao_id"),
+            )
+            entregue_por = get_object_or_404(OperadorAlmox, matricula=request.POST.get("matricula"))
+            data_entrega = request.POST.get("data_entrega")
+            reenviar = "verificacao_reenviar" in request.POST
+
+            if not _reservar_requisicao(solicitacao.id, da_fila=True):
+                return JsonResponse({
+                    'status': 'Erro',
+                    'mensagem': 'Esta requisição não está mais na fila de verificação (já foi resolvida por outro usuário).',
+                }, status=409)
+            solicitacao.refresh_from_db()
+
+            if reenviar:
+                # seguro: antes de enviar, procura a marca [CMGPROD#id] no Innovaro
+                situacao, mensagem = _lancar_requisicao(solicitacao, entregue_por, data_entrega)
+                if situacao == 'ok':
+                    return JsonResponse({'status': 'Sucesso', 'tipo': 'requisicao', 'chave': solicitacao.chave_innovaro})
+                return JsonResponse({'status': 'Erro', 'mensagem': mensagem}, status=502)
+
+            # Ja estava no Innovaro: marca como entregue sem chamar a API de novo
+            chave = (request.POST.get("chave_innovaro") or "").strip()
+            solicitacao.entregue_por = entregue_por
+            solicitacao.data_entrega = data_entrega
+            solicitacao.chave_innovaro = chave or CHAVE_CONFIRMADA_MANUAL
+            solicitacao.rpa = 'OK'  # impede o robô de lançar
+            solicitacao.save()
+            notificar_acao_almox("entregar", "requisicao", solicitacao.id)
+            return JsonResponse({'status': 'Sucesso', 'tipo': 'requisicao'})
+
         elif "verificacao_confirmar" in request.POST or "verificacao_reenviar" in request.POST:
             # Fila de verificacao manual (transferencias sem resposta do Innovaro).
             solicitacao = get_object_or_404(
@@ -375,7 +502,10 @@ def lista_solicitacoes(request):
             solicitacao_id = request.POST.get("solicitacao_id")
             tipo_solicitacao = request.POST.get("tipo_solicitacao")
             if tipo_solicitacao == "requisicao":
-                solicitacao = get_object_or_404(SolicitacaoRequisicao, id=solicitacao_id)
+                solicitacao = get_object_or_404(
+                    SolicitacaoRequisicao.objects.select_related("item", "funcionario", "cc", "classe_requisicao"),
+                    id=solicitacao_id,
+                )
             else:
                 solicitacao = get_object_or_404(SolicitacaoTransferencia, id=solicitacao_id)
 
@@ -407,6 +537,21 @@ def lista_solicitacoes(request):
                     return JsonResponse({'status': 'Erro', 'mensagem': mensagem}, status=502)
 
                 return JsonResponse({'status': 'Sucesso', 'tipo': tipo_solicitacao})
+
+            if innovaro_requisicao.habilitada():
+                if not _reservar_requisicao(solicitacao.id):
+                    return JsonResponse({
+                        'status': 'Erro', 'mensagem': _motivo_requisicao_nao_reservada(solicitacao),
+                    }, status=409)
+                solicitacao.refresh_from_db()
+                situacao, mensagem = _lancar_requisicao(solicitacao, entregue_por, data_entrega)
+                if situacao != 'ok':
+                    return JsonResponse({
+                        'status': 'Erro', 'mensagem': mensagem, 'verificar': situacao == 'verificar',
+                    }, status=502)
+                return JsonResponse({
+                    'status': 'Sucesso', 'tipo': tipo_solicitacao, 'chave': solicitacao.chave_innovaro,
+                })
 
             solicitacao.entregue_por = entregue_por
             solicitacao.data_entrega = data_entrega
@@ -487,7 +632,23 @@ def lista_solicitacoes(request):
 
     # Uso do set que evita codigos repetidos
     if tipo_sol == "requisicao":
-        if order_column == 0:
+        # Fila de verificacao manual fora da tabela normal, como nas transferencias
+        _requisicoes_com_envio_travado()
+        verificacao_manual = [
+            {
+                "id": req.id,
+                "funcionario": f"{req.funcionario.matricula} - {req.funcionario.nome}",
+                "item": f"{req.item.codigo} - {req.item.nome}",
+                "quantidade": req.quantidade,
+                "detalhe": str(req.cc) if req.cc else "",
+                "data_solicitacao": req.data_solicitacao.isoformat(),
+                "ocorrencia": req.rpa or "",
+            }
+            for req in requisicoes.filter(chave_innovaro=CHAVE_VERIFICAR).select_related("cc").order_by('id')
+        ]
+        requisicoes = requisicoes.exclude(chave_innovaro=CHAVE_VERIFICAR)
+
+        if order_column == 1:  # coluna 0 é a caixa de seleção
             requisicoes = requisicoes.order_by('id' if order_dir == 'asc' else '-id')
         total = requisicoes.count()
         requisicoes_paginadas = list(requisicoes[start:start + length])
@@ -507,6 +668,8 @@ def lista_solicitacoes(request):
                 "cc": str(req.cc) if req.cc else "",
                 "saldo": saldos.get(req.item.codigo, '0'),
                 "data_solicitacao": req.data_solicitacao.isoformat(),
+                # recusa do Innovaro na última tentativa (a requisição continua pendente)
+                "rpa": req.rpa if (req.rpa or "").startswith("ERRO") else "",
                 "acoes": 'acoes'
             }
             for req in requisicoes_paginadas
@@ -515,6 +678,7 @@ def lista_solicitacoes(request):
         return JsonResponse({
             "operadores": list(operadores_entrega.values()),
             "requisicoes": requisicoes_data,
+            "verificacao_manual": verificacao_manual,
             "data_ultimo_saldo": data,
             "draw": draw,
             "recordsTotal": total,
@@ -531,6 +695,7 @@ def lista_solicitacoes(request):
                 "item": f"{trans.item.codigo} - {trans.item.nome}",
                 "quantidade": trans.quantidade,
                 "deposito_destino": str(trans.deposito_destino) if trans.deposito_destino else "",
+                "detalhe": str(trans.deposito_destino) if trans.deposito_destino else "",
                 "data_solicitacao": trans.data_solicitacao.isoformat(),
                 "ocorrencia": trans.rpa or "",
             }
