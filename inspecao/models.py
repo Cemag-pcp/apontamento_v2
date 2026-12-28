@@ -160,6 +160,7 @@ class CausasNaoConformidade(models.Model):
     DESTINO_CHOICES = (
         ("retrabalho", "Retrabalho"),
         ("sucata", "Sucata"),
+        ("aprovacao", "Aprovação"),
     )
 
     dados_execucao = models.ForeignKey(
@@ -172,6 +173,78 @@ class CausasNaoConformidade(models.Model):
     destino = models.CharField(
         max_length=10, choices=DESTINO_CHOICES, null=True, blank=True, default=None
     )
+
+
+class AprovacaoNaoConforme(models.Model):
+    """Pedido de liberação de saída não conforme (destino "Aprovação").
+
+    O inspetor escolhe o destino "Aprovação" numa não conformidade (ex.: saiu
+    1 mm da cota) e ela fica pendente aqui até um gestor com o sub-acesso
+    "<tela>#aprovar-nao-conforme" decidir. Aprovada: a peça segue (o destino
+    continua "aprovacao"). Reprovada: o gestor escolhe sucata ou retrabalho e
+    esse passa a ser o destino da não conformidade (retrabalho abre reinspeção).
+    """
+
+    SETOR_CHOICES = (
+        ("estamparia", "Estamparia"),
+        ("serra", "Serra"),
+        ("usinagem", "Usinagem"),
+    )
+    STATUS_PENDENTE = "pendente"
+    STATUS_APROVADO = "aprovado"
+    STATUS_REPROVADO = "reprovado"
+    STATUS_CHOICES = (
+        (STATUS_PENDENTE, "Pendente"),
+        (STATUS_APROVADO, "Aprovado"),
+        (STATUS_REPROVADO, "Reprovado"),
+    )
+    DESTINO_REPROVADO_CHOICES = (
+        ("sucata", "Sucata"),
+        ("retrabalho", "Retrabalho"),
+    )
+
+    inspecao = models.ForeignKey(
+        Inspecao, on_delete=models.CASCADE, related_name="aprovacoes_nao_conforme"
+    )
+    setor = models.CharField(max_length=20, choices=SETOR_CHOICES)
+    # Uma das duas, conforme o setor (estamparia tem o próprio modelo de não conformidade)
+    nc_estamparia = models.OneToOneField(
+        "apontamento_estamparia.DadosNaoConformidade",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="aprovacao",
+    )
+    nc_serra_usinagem = models.OneToOneField(
+        CausasNaoConformidade,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="aprovacao",
+    )
+    quantidade = models.PositiveIntegerField()
+    status = models.CharField(
+        max_length=10, choices=STATUS_CHOICES, default=STATUS_PENDENTE, db_index=True
+    )
+    solicitado_por = models.ForeignKey(
+        Profile, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    criado_em = models.DateTimeField(auto_now_add=True, db_index=True)
+    decidido_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    decidido_em = models.DateTimeField(null=True, blank=True)
+    destino_reprovado = models.CharField(
+        max_length=10, choices=DESTINO_REPROVADO_CHOICES, null=True, blank=True
+    )
+    observacao = models.TextField(blank=True, default="")
+
+    class Meta:
+        verbose_name = "Aprovação de saída não conforme"
+        verbose_name_plural = "Aprovações de saída não conforme"
+
+    def __str__(self):
+        return f"Aprovação {self.id} - {self.get_setor_display()} - {self.get_status_display()}"
 
 
 class ArquivoCausa(models.Model):

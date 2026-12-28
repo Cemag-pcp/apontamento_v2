@@ -41,9 +41,19 @@ from apontamento_estamparia.models import (
     RascunhoInspecaoEstamparia,
 )
 
+from apontamento_estamparia.models import DESTINO_CHOICES as DESTINO_CHOICES_ESTAMPARIA
+from ..aprovacao import (
+    aprovacao_da_nc,
+    criar_pedido_estamparia,
+    pode_aprovar,
+    rotulo_destino,
+)
+
 from datetime import datetime, timedelta
 from collections import defaultdict
 import json
+
+DESTINOS_VALIDOS_ESTAMPARIA = {valor for valor, _ in DESTINO_CHOICES_ESTAMPARIA}
 
 # Abas "A inspecionar" e "Reinspeção": sem nenhum filtro aplicado a lista
 # mostra so os registros dos ultimos DIAS_PADRAO_LISTA dias. Qualquer filtro
@@ -84,6 +94,8 @@ def inspecao_estamparia(request):
         "motivos": motivos,
         "inspetores": inspetores,
         "inspetor_logado": inspetor_logado,
+        "aprovacao_tela": "estamparia",
+        "pode_aprovar": pode_aprovar(request.user, "estamparia"),
     }
 
     return render(request, "inspecao_estamparia.html", context)
@@ -139,6 +151,13 @@ def inspecionar_estamparia(request):
         nao_conformidades = (
             json.loads(nao_conformidades_raw) if nao_conformidades_raw else []
         )
+        # Linha vazia (inspeção 100% conforme) chega sem destino: segue como antes
+        for index, nao_conformidade in enumerate(nao_conformidades, start=1):
+            destino = nao_conformidade.get("destino")
+            if destino and destino not in DESTINOS_VALIDOS_ESTAMPARIA:
+                return JsonResponse(
+                    {"error": f"Destino inválido na não conformidade #{index}."}, status=400
+                )
 
         # model: DadosExecucaoInspecao
         conformidade_linhas = int(request.POST.get("qtdConformidadeLinhas", 0) or 0)
@@ -257,7 +276,9 @@ def inspecionar_estamparia(request):
                 )
                 destino = nao_conformidade.get("destino")
 
-                if destino != "sucata":
+                # Sucata encerra; "aprovacao" espera o gestor na aba Aprovação.
+                # Só retrabalho vai para a reinspeção.
+                if destino == "retrabalho":
                     soma_qtd_nao_conformidade += qt_nao_conformidade
 
                 causas = nao_conformidade.get(
@@ -288,6 +309,8 @@ def inspecionar_estamparia(request):
 
                 # Salva o objeto principal
                 new_dados_nao_conformidade.save()
+
+                criar_pedido_estamparia(inspecao, new_dados_nao_conformidade, inspetor)
 
             # Reinspecao
             if soma_qtd_nao_conformidade > 0:
@@ -602,10 +625,13 @@ def get_itens_reinspecao_estamparia(request):
             - qtd_mortas
         )
 
-        # Se houver info adicionais, buscar nao conformidades destino sucata
+        # Se houver info adicionais, descontar o que nao volta pra reinspecao:
+        # sucata e saida nao conforme ("aprovacao", pendente ou aprovada; a
+        # reprovada para retrabalho ja teve o destino trocado para "retrabalho")
         if info_adicionais:
             dados_nao_conformidade = DadosNaoConformidade.objects.filter(
-                informacoes_adicionais_estamparia=info_adicionais, destino="sucata"
+                informacoes_adicionais_estamparia=info_adicionais,
+                destino__in=["sucata", "aprovacao"],
             )
             total_sucata = (
                 dados_nao_conformidade.aggregate(total=Sum("qt_nao_conformidade"))[
@@ -911,7 +937,7 @@ def get_historico_causas_estamparia(request, id):
     try:
         dados_nao_conformidades = DadosNaoConformidade.objects.filter(
             informacoes_adicionais_estamparia__dados_exec_inspecao__id=id
-        ).prefetch_related("causas", "imagens")
+        ).select_related("aprovacao").prefetch_related("causas", "imagens")
 
         causas_dict = defaultdict(
             lambda: {
@@ -926,7 +952,9 @@ def get_historico_causas_estamparia(request, id):
         for dados in dados_nao_conformidades:
             if causas_dict[dados.id]["id_nc"] is None:
                 causas_dict[dados.id]["id_nc"] = dados.id
-                causas_dict[dados.id]["destino"] = dados.destino
+                causas_dict[dados.id]["destino"] = rotulo_destino(
+                    dados.destino, aprovacao_da_nc(dados)
+                )
                 causas_dict[dados.id]["quantidade"] = dados.qt_nao_conformidade
                 causas_dict[dados.id]["imagens"] = [
                     {"id": imagem.id, "url": imagem.imagem.url}

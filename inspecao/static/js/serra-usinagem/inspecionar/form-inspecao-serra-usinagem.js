@@ -426,6 +426,7 @@ function addNonConformityItem() {
                     <option value="">Selecione</option>
                     <option value="sucata">Sucata</option>
                     <option value="retrabalho">Retrabalho</option>
+                    <option value="aprovacao">Aprovação (liberação pelo gestor)</option>
                 </select>
             </div>
         </div>
