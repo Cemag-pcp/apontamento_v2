@@ -402,12 +402,24 @@ function togglePecaMortaSection(mostrar) {
     const secao = document.getElementById('pecaMortaSection');
     const statusBadge = document.getElementById('statusPecasDefeituosas');
     const qtMorta = document.getElementById('numPecaDefeituosa');
-    
+    const mortaInicio = document.getElementById('qtdMortaInicioOperacao');
+
     if (mostrar) {
         secao.style.display = 'block';
         statusBadge.textContent = 'Peças com defeito';
         statusBadge.className = 'badge bg-danger text-white';
+        // "Sim": tira o 0 posto automaticamente pelo "Não" (se ninguém mexeu)
+        if (mortaInicio && mortaInicio.dataset.zeroAutomatico === '1' && mortaInicio.value === '0') {
+            mortaInicio.value = '';
+        }
+        if (mortaInicio) delete mortaInicio.dataset.zeroAutomatico;
     } else {
+        // "Não": já deixa 0 em peças mortas no início da operação, sem apagar o que foi digitado
+        if (mortaInicio && mortaInicio.value.trim() === '') {
+            mortaInicio.value = '0';
+            mortaInicio.dataset.zeroAutomatico = '1';
+            mortaInicio.classList.remove('is-invalid', 'campo-faltando');
+        }
         secao.style.display = 'none';
         statusBadge.textContent = 'Sem defeitos';
         statusBadge.className = 'badge bg-success text-white';
@@ -631,6 +643,7 @@ function addNonConformityItem() {
                     <option value="">Selecione</option>
                     <option value="sucata">Sucata</option>
                     <option value="retrabalho">Retrabalho</option>
+                    <option value="aprovacao">Aprovação (liberação pelo gestor)</option>
                 </select>
             </div>
         </div>
