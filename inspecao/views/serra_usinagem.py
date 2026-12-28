@@ -42,6 +42,13 @@ from ..models import (
     CausasNaoConformidade,
     ArquivoCausa,
 )
+from ..aprovacao import (
+    DESTINO_APROVACAO,
+    aprovacao_da_nc,
+    criar_pedido_serra_usinagem,
+    pode_aprovar,
+    rotulo_destino,
+)
 from core.models import Profile, Maquina
 
 from collections import defaultdict
@@ -236,6 +243,8 @@ def inspecao_serra_usinagem(request):
         "motivos": motivos,
         "inspetores": inspetores,
         "inspetor_logado": inspetor_logado,
+        "aprovacao_tela": "serra-usinagem",
+        "pode_aprovar": pode_aprovar(request.user, "serra-usinagem"),
     }
 
     return render(request, "inspecao_serra_usinagem.html", context=context)
@@ -1064,19 +1073,23 @@ def envio_inspecao_serra_usinagem(request):
                 # Processar não conformidades (limpar existentes primeiro)
                 CausasNaoConformidade.objects.filter(dados_execucao=dados_execucao).delete()
 
-                bool_destino = False
                 nao_conformidades = json.loads(request.POST.get("naoConformidades", "[]"))
-                
-                # Verificar se pelo menos um destino é "sucata"
-                for nc_data in nao_conformidades:
-                    if nc_data.get("destino", "").lower() == "sucata":
-                        bool_destino = True
-                        break  # Se encontrou um, pode parar de verificar
+                destinos = {
+                    (nc_data.get("destino") or "").lower() for nc_data in nao_conformidades
+                }
 
-                reinspecao, _ = Reinspecao.objects.get_or_create(
-                    inspecao=inspecao,
-                    reinspecionado=bool_destino,
-                )
+                if destinos - {DESTINO_APROVACAO}:
+                    # Verificar se pelo menos um destino é "sucata"
+                    bool_destino = "sucata" in destinos
+                    reinspecao, _ = Reinspecao.objects.get_or_create(
+                        inspecao=inspecao,
+                        reinspecionado=bool_destino,
+                    )
+                else:
+                    # Só saída não conforme ("aprovacao"): espera o gestor na aba
+                    # Aprovação, não vai pra reinspeção. Desfaz a reinspeção aberta
+                    # por um "salvar parcial" anterior que tinha retrabalho.
+                    Reinspecao.objects.filter(inspecao=inspecao, reinspecionado=False).delete()
                 nao_conformidades = json.loads(request.POST.get("naoConformidades", "[]"))
                 for nc_data in nao_conformidades:
                     if nc_data.get("causas"):
@@ -1085,7 +1098,8 @@ def envio_inspecao_serra_usinagem(request):
                             quantidade=int(nc_data.get("quantidadeAfetada", 1)),
                             destino=nc_data.get("destino"),
                         )
-                        
+                        criar_pedido_serra_usinagem(inspecao, causa_nc, inspetor)
+
                         # Adiciona causas
                         for causa_id in nc_data.get("causas", []):
                             try:
@@ -1306,7 +1320,7 @@ def get_historico_causas_serra_usinagem(request, id):
     try:
         dados_nao_conformidades = CausasNaoConformidade.objects.filter(
             dados_execucao__id=id
-        ).prefetch_related("causa", "arquivos")
+        ).select_related("aprovacao").prefetch_related("causa", "arquivos")
 
         causas_dict = defaultdict(
             lambda: {
@@ -1321,7 +1335,9 @@ def get_historico_causas_serra_usinagem(request, id):
         for dados in dados_nao_conformidades:
             if causas_dict[dados.id]["id_nc"] is None:
                 causas_dict[dados.id]["id_nc"] = dados.id
-                causas_dict[dados.id]["destino"] = dados.destino
+                causas_dict[dados.id]["destino"] = rotulo_destino(
+                    dados.destino, aprovacao_da_nc(dados)
+                )
                 causas_dict[dados.id]["quantidade"] = dados.quantidade
                 causas_dict[dados.id]["imagens"] = [
                     {"id": arquivo.id, "url": arquivo.arquivo.url}

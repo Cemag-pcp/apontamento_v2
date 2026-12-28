@@ -164,22 +164,27 @@
 <div data-pct-inspecao='[{"titulo": "Serra", "meta": 20, "api": "/inspecao/serra/api/indicador-serra-resumo-analise-temporal/", "prod": "N° de peças produzidas", "insp": "N° de inspeções"}, {"titulo": "Usinagem", "meta": 20, "api": "/inspecao/usinagem/api/indicador-usinagem-resumo-analise-temporal/", "prod": "Quantidade de pç produzidas", "insp": "Quantidade pç inspecionada"}]'></div>
 
 <ul class="nav nav-tabs mt-3" style="background-color:  #f4f4f5">
-    <li class="nav-item" style="width: 33%;">
+    <li class="nav-item" style="width: 25%;">
         <a id="itens-inspecionar" class="nav-link tab-active active text-center" style="font-size: 0.875rem;"  onclick="activeRow('inspecao-serra-usinagem','reinspecao-serra-usinagem','inspecionados-serra-usinagem', this)">
             <span class="mx-2"></span>
             <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
         </a>
     </li>
-    <li class="nav-item" style="width: 33%;">
+    <li class="nav-item" style="width: 25%;">
         <a id="itens-reinspecao" class="nav-link tab-active text-center text-center" style="font-size: 0.875rem;" onclick="activeRow('reinspecao-serra-usinagem','inspecao-serra-usinagem','inspecionados-serra-usinagem', this)">
             <span class="mx-2"></span>
             <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
         </a>
     </li>
-    <li class="nav-item" style="width: 33%;">
+    <li class="nav-item" style="width: 25%;">
         <a id="itens-inspecionados" class="nav-link tab-active text-center text-center" style="font-size: 0.875rem;" onclick="activeRow('inspecionados-serra-usinagem','inspecao-serra-usinagem','reinspecao-serra-usinagem', this)">
             <span class="mx-2"></span>
             <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+        </a>
+    </li>
+    <li class="nav-item" style="width: 25%;">
+        <a id="itens-aprovacao" class="nav-link tab-active text-center" style="font-size: 0.875rem;" onclick="activeRow('aprovacao-serra-usinagem', this)">
+            Aprovação
         </a>
     </li>
 </ul>
@@ -449,6 +454,8 @@
     <div id="paginacao-inspecionados-serra-usinagem"></div>
 </div>
 
+{% include 'aprovacao/_aba.html' %}
+
 {% include 'modal_inspecao/modal_inspecionar_serra_usinagem.html' %}
 
 <div class="modal fade" id="reinspectionModal" data-bs-backdrop="static" tabindex="-1" aria-labelledby="reinspectionModalLabel">
@@ -613,11 +620,13 @@
 
 <script>
 
-    function activeRow(rowVisible, firstRowInvisible, secondRowInvisible, clickedElement) {
-        
-        document.getElementById(rowVisible).style.display = "flex";
-        document.getElementById(firstRowInvisible).style.display = "none";
-        document.getElementById(secondRowInvisible).style.display = "none";
+    // Mostra a seção da aba clicada e esconde as outras (último argumento = a aba clicada)
+    function activeRow(rowVisible) {
+        const clickedElement = arguments[arguments.length - 1];
+        ["inspecao-serra-usinagem", "reinspecao-serra-usinagem", "inspecionados-serra-usinagem", "aprovacao-serra-usinagem"].forEach((id) => {
+            const secao = document.getElementById(id);
+            if (secao) secao.style.display = id === rowVisible ? "flex" : "none";
+        });
 
         const tabs = document.querySelectorAll(".nav-tabs .nav-link");
 

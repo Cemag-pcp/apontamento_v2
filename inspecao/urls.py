@@ -1,6 +1,7 @@
 from django.urls import path
 from . import views_general
 from .views import (
+    aprovacao,
     corte,
     cotas_nominais,
     estamparia,
@@ -151,6 +152,10 @@ urlpatterns += [
     path('cotas-nominais/', cotas_nominais.cotas_nominais, name='cotas-nominais'),
     path('api/cotas-nominais/inspecao/<int:inspecao_id>/', cotas_nominais.api_cotas_inspecao, name='api-cotas-nominais-inspecao'),
     path('api/cotas-nominais/peca/<int:peca_id>/', cotas_nominais.api_cotas_peca, name='api-cotas-nominais-peca'),
+
+    # Aba "Aprovação" (saída não conforme) da estamparia e da serra/usinagem
+    path('api/aprovacao-nao-conforme/<str:tela>/', aprovacao.lista_aprovacao, name='api-aprovacao-lista'),
+    path('api/aprovacao-nao-conforme/decidir/<int:aprovacao_id>/', aprovacao.decidir_aprovacao, name='api-aprovacao-decidir'),
     path('pintura/', pintura.inspecao_pintura, name='inspecao-pintura'),
     path('banhos-ezinger/', pintura.inspecao_banhos_ezinger, name='inspecao-banhos-ezinger'),
     path('registro-limpeza-pintura/', pintura.registro_limpeza_pintura, name='registro-limpeza-pintura'),

@@ -1,0 +1,209 @@
+{# Aba "Aprovação" (saída não conforme). Uso: {% include 'aprovacao/_aba.html' %} com aprovacao_tela ("estamparia" | "serra-usinagem") no contexto. #}
+{# A lista vem de inspecao:api-aprovacao-lista (HTML parcial). Aprovar/reprovar só aparece para quem tem o sub-acesso "<tela>#aprovar-nao-conforme". #}
+<style>
+    .aprov-contador { padding: 14px 16px; height: 100%; }
+    .aprov-contador-valor { font-size: 22px; font-weight: 700; color: #101828; margin: 6px 0 2px; }
+    .aprov-contador-valor small { font-size: 13px; font-weight: 500; color: #667085; }
+    #aprovacao-{{ aprovacao_tela }} .ui-toolbar input[type="date"] { width: auto; }
+</style>
+
+<div id="aprovacao-{{ aprovacao_tela }}" class="row mt-3 ui-pagina" style="display: none;">
+    <div class="col-12">
+        <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mt-3 mb-3">
+            <h4 class="mb-0">Saída não conforme</h4>
+            <span class="ui-cinza small">
+                {% if pode_aprovar %}Você pode aprovar ou reprovar os pedidos pendentes.{% else %}Só gestores com acesso aprovam ou reprovam.{% endif %}
+            </span>
+        </div>
+
+        <form class="d-flex flex-wrap align-items-center gap-2 mb-3 ui-toolbar" data-aprovacao-filtros role="search" onsubmit="return false;">
+            {% if aprovacao_tela == "serra-usinagem" %}
+                <select name="setor" class="form-select" aria-label="Setor" style="width: auto;">
+                    <option value="">Serra e usinagem</option>
+                    <option value="serra">Só serra</option>
+                    <option value="usinagem">Só usinagem</option>
+                </select>
+            {% endif %}
+            <div class="ui-busca">
+                <i class="bi bi-search"></i>
+                <input type="search" name="busca" class="form-control" placeholder="Buscar peça" aria-label="Buscar peça" autocomplete="off">
+            </div>
+            <label class="ui-cinza small mb-0" for="aprovacaoDe{{ aprovacao_tela }}">De</label>
+            <input type="date" name="de" id="aprovacaoDe{{ aprovacao_tela }}" class="form-control" aria-label="Pedidos a partir de">
+            <label class="ui-cinza small mb-0" for="aprovacaoAte{{ aprovacao_tela }}">até</label>
+            <input type="date" name="ate" id="aprovacaoAte{{ aprovacao_tela }}" class="form-control" aria-label="Pedidos até">
+            <button type="button" class="ui-btn ui-btn-claro d-none" data-aprovacao-limpar>Limpar</button>
+        </form>
+
+        <div data-aprovacao-lista data-url="{% url 'inspecao:api-aprovacao-lista' aprovacao_tela %}">
+            <div class="ui-card p-4 text-center ui-cinza">Carregando…</div>
+        </div>
+    </div>
+</div>
+
+{% if pode_aprovar %}
+<div class="modal fade" id="modalAprovacao{{ aprovacao_tela }}" tabindex="-1" aria-labelledby="modalAprovacaoLabel{{ aprovacao_tela }}" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title fs-6 fw-bold" id="modalAprovacaoLabel{{ aprovacao_tela }}">Aprovar saída não conforme</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <div class="border rounded p-2 mb-3 small">
+                    <div class="fw-semibold" data-aprovacao-peca></div>
+                    <div class="ui-cinza"><span data-aprovacao-qtd></span> peça(s) não conforme(s)</div>
+                </div>
+                <form novalidate onsubmit="return false;" data-aprovacao-form>
+                    <div class="mb-3" data-aprovacao-destino-wrap>
+                        <div class="form-label small fw-semibold">Destino das peças reprovadas <span class="ui-obrigatorio">*</span></div>
+                        <div class="ui-grupo d-flex gap-3">
+                            <div class="form-check">
+                                <input class="form-check-input" type="radio" name="destino" id="aprovDestinoSucata{{ aprovacao_tela }}" value="sucata" required data-ui-mensagem="Escolha sucata ou retrabalho.">
+                                <label class="form-check-label" for="aprovDestinoSucata{{ aprovacao_tela }}">Sucata</label>
+                            </div>
+                            <div class="form-check">
+                                <input class="form-check-input" type="radio" name="destino" id="aprovDestinoRetrabalho{{ aprovacao_tela }}" value="retrabalho" required data-ui-mensagem="Escolha sucata ou retrabalho.">
+                                <label class="form-check-label" for="aprovDestinoRetrabalho{{ aprovacao_tela }}">Retrabalho <span class="ui-cinza">(vai para a aba Reinspeção)</span></label>
+                            </div>
+                        </div>
+                    </div>
+                    <label for="aprovObservacao{{ aprovacao_tela }}" class="form-label small fw-semibold">Observação <span class="ui-obrigatorio">*</span></label>
+                    <textarea class="form-control form-control-sm" name="observacao" id="aprovObservacao{{ aprovacao_tela }}" rows="3" maxlength="500" required data-ui-mensagem="Informe o motivo da decisão." placeholder="Ex.: 1 mm fora da cota, não afeta a montagem"></textarea>
+                </form>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="ui-btn ui-btn-claro" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="ui-btn ui-btn-primario" data-aprovacao-confirmar>Aprovar</button>
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    var TELA = '{{ aprovacao_tela|escapejs }}';
+    var URL_DECIDIR = '{% url "inspecao:api-aprovacao-decidir" 0 %}'.replace(/0\/$/, '');
+    var secao = document.getElementById('aprovacao-' + TELA);
+    var lista = secao.querySelector('[data-aprovacao-lista]');
+    var filtros = secao.querySelector('[data-aprovacao-filtros]');
+    var btnLimpar = filtros.querySelector('[data-aprovacao-limpar]');
+    var aba = document.getElementById('itens-aprovacao');
+    var paginaAtual = '';
+
+    function valoresFiltro() {
+        var p = new URLSearchParams();
+        filtros.querySelectorAll('[name]').forEach(function (campo) {
+            var v = String(campo.value || '').trim();
+            if (v) p.set(campo.name, v);
+        });
+        return p;
+    }
+    function urlLista(pagina) {
+        var p = valoresFiltro();
+        if (pagina && pagina !== '1') p.set('page', pagina);
+        var qs = p.toString();
+        return lista.dataset.url + (qs ? '?' + qs : '');
+    }
+    function atualizarAba() {
+        var marcador = lista.querySelector('[data-aprovacao-pendentes]');
+        if (!aba || !marcador) return;
+        var n = parseInt(marcador.dataset.aprovacaoPendentes, 10) || 0;
+        aba.textContent = 'Aprovação';
+        if (n > 0) {
+            var badge = document.createElement('span');
+            badge.className = 'badge rounded-pill text-bg-warning ms-1';
+            badge.textContent = n;
+            aba.appendChild(badge);
+        }
+    }
+    function recarregar(pagina) {
+        paginaAtual = pagina || '';
+        btnLimpar.classList.toggle('d-none', !valoresFiltro().toString());
+        return UI.carregarParcial(lista, urlLista(paginaAtual), { atualizarUrl: false }).then(function (ok) {
+            if (ok) atualizarAba();
+            return ok;
+        });
+    }
+
+    var buscar = UI.debounce(function () {
+        var termo = filtros.querySelector('[name="busca"]').value.trim();
+        if (termo.length === 1) return; // espera 2 caracteres (ou vazio para limpar)
+        recarregar('');
+    }, 300);
+    filtros.querySelector('[name="busca"]').addEventListener('input', buscar);
+    filtros.querySelectorAll('select, input[type="date"]').forEach(function (campo) {
+        campo.addEventListener('change', function () { recarregar(''); });
+    });
+    function limparFiltros() {
+        filtros.reset();
+        recarregar('');
+    }
+    btnLimpar.addEventListener('click', limparFiltros);
+
+    lista.addEventListener('click', function (ev) {
+        var link = ev.target.closest('.ui-paginacao-item[href]');
+        if (link) {
+            ev.preventDefault();
+            if (link.classList.contains('desabilitada')) return;
+            var pagina = new URL(link.href, location.href).searchParams.get('page') || '';
+            recarregar(pagina).then(function () { lista.scrollIntoView({ block: 'start', behavior: 'smooth' }); });
+            return;
+        }
+        if (ev.target.closest('[data-aprovacao-limpar]')) { limparFiltros(); return; }
+        var botao = ev.target.closest('[data-aprovacao-decidir]');
+        if (botao) abrirDecisao(botao);
+    });
+
+    // ---------- decisão (só para quem pode aprovar) ----------
+    var modalEl = document.getElementById('modalAprovacao' + TELA);
+    var modal = modalEl ? bootstrap.Modal.getOrCreateInstance(modalEl) : null;
+    var form = modalEl ? modalEl.querySelector('[data-aprovacao-form]') : null;
+    var btnConfirmar = modalEl ? modalEl.querySelector('[data-aprovacao-confirmar]') : null;
+    var decisaoAtual = null;
+
+    function abrirDecisao(botao) {
+        if (!modal) return;
+        var reprovar = botao.dataset.aprovacaoDecidir === 'reprovar';
+        decisaoAtual = { id: botao.dataset.id, decisao: reprovar ? 'reprovar' : 'aprovar' };
+        form.reset();
+        UI.limparErros(form);
+        modalEl.querySelector('[data-aprovacao-peca]').textContent = botao.dataset.peca;
+        modalEl.querySelector('[data-aprovacao-qtd]').textContent = botao.dataset.qtd;
+        modalEl.querySelector('.modal-title').textContent = reprovar ? 'Reprovar saída não conforme' : 'Aprovar saída não conforme';
+        var destinoWrap = form.querySelector('[data-aprovacao-destino-wrap]');
+        destinoWrap.classList.toggle('d-none', !reprovar);
+        form.querySelectorAll('[name="destino"]').forEach(function (r) { r.disabled = !reprovar; });
+        btnConfirmar.textContent = reprovar ? 'Reprovar' : 'Aprovar saída';
+        btnConfirmar.classList.toggle('ui-btn-perigo', reprovar);
+        btnConfirmar.classList.toggle('ui-btn-primario', !reprovar);
+        modal.show();
+    }
+
+    if (btnConfirmar) {
+        btnConfirmar.addEventListener('click', async function () {
+            if (!decisaoAtual) return;
+            if (Object.keys(UI.validarObrigatorios(form)).length) return;
+            var destino = form.querySelector('[name="destino"]:checked');
+            try {
+                var resp = await UI.enviar(URL_DECIDIR + decisaoAtual.id + '/', {
+                    decisao: decisaoAtual.decisao,
+                    destino: destino ? destino.value : null,
+                    observacao: form.querySelector('[name="observacao"]').value,
+                }, { botao: btnConfirmar });
+                modal.hide();
+                UI.toast(resp.mensagem, 'sucesso');
+                recarregar(paginaAtual);
+            } catch (e) {
+                if (e.name === 'AbortError') return;
+                if (e.erros && Object.keys(e.erros).length) UI.marcarErros(form, e.erros);
+                UI.toast(e.message, 'erro');
+                if (e.status === 409 || e.status === 404) { modal.hide(); recarregar(paginaAtual); }
+            }
+        });
+    }
+
+    recarregar('');
+});
+</script>

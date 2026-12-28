@@ -6,7 +6,7 @@ from cadastro.models import Pecas,Operador,Setor
 from core.models import Ordem
 from inspecao.models import DadosExecucaoInspecao, Causas, Inspecao
 
-DESTINO_CHOICES=(('retrabalho','Retrabalho'),('sucata','Sucata'))
+DESTINO_CHOICES=(('retrabalho','Retrabalho'),('sucata','Sucata'),('aprovacao','Aprovação'))
 
 class PecasOrdem(models.Model):
 
